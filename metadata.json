@@ -1,0 +1,6 @@
+{
+  "name": "Impuls",
+  "description": "Rozwijaj się osobiście i zawodowo dzięki codziennym spersonalizowanym wyzwaniom oraz wsparciu społeczności.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

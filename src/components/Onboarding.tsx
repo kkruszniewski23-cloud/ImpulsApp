@@ -1,0 +1,609 @@
+import React, { useState, useEffect } from "react";
+import { UserPreferences } from "../types";
+import { Briefcase, TrendingUp, DollarSign, Dumbbell, Clock, Heart, Users, Cpu, Palette, Flame, BookOpen, Key, ChevronRight, User, Mail, Phone, Lock, Eye, EyeOff, Loader, AlertCircle, CheckCircle2 } from "lucide-react";
+import { db } from "../firebase";
+import { collection, query, where, getDocs } from "firebase/firestore";
+
+interface OnboardingProps {
+  onComplete: (prefs: UserPreferences) => void;
+  onBackToWelcome?: () => void;
+}
+
+export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingProps) {
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [selectedInterests, setSelectedInterests] = useState<string[]>([]);
+  const [selectedGoals, setSelectedGoals] = useState<string[]>([]);
+  
+  // Form fields
+  const [name, setName] = useState("");
+  const [nickname, setNickname] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [ageRange, setAgeRange] = useState("25-34");
+
+  // Nickname checking states
+  const [isCheckingNickname, setIsCheckingNickname] = useState(false);
+  const [isNicknameTaken, setIsNicknameTaken] = useState(false);
+  const [nicknameError, setNicknameError] = useState("");
+  const [nicknameSuccess, setNicknameSuccess] = useState("");
+
+  const checkNicknameUnique = async (nick: string) => {
+    const normalizedNickname = nick.trim().toLowerCase();
+    if (!normalizedNickname || normalizedNickname.length < 3) {
+      return true;
+    }
+    const usersRef = collection(db, "users");
+    const q = query(usersRef, where("nicknameLowercase", "==", normalizedNickname));
+    const querySnapshot = await getDocs(q);
+    return querySnapshot.empty;
+  };
+
+  useEffect(() => {
+    const normalized = nickname.trim().toLowerCase();
+    if (!normalized || normalized.length < 3) {
+      setIsCheckingNickname(false);
+      setIsNicknameTaken(false);
+      setNicknameError(normalized.length > 0 ? "Nazwa użytkownika musi mieć co najmniej 3 znaki." : "");
+      setNicknameSuccess("");
+      return;
+    }
+
+    setIsCheckingNickname(true);
+    setIsNicknameTaken(false);
+    setNicknameError("");
+    setNicknameSuccess("");
+
+    const delayDebounceFn = setTimeout(async () => {
+      try {
+        const isUnique = await checkNicknameUnique(normalized);
+        if (!isUnique) {
+          setIsNicknameTaken(true);
+          setNicknameError("Ta nazwa użytkownika jest już zajęta.");
+          setNicknameSuccess("");
+        } else {
+          setIsNicknameTaken(false);
+          setNicknameError("");
+          setNicknameSuccess("Nazwa jest dostępna!");
+        }
+      } catch (error: any) {
+        console.error("FIREBASE NICKNAME CHECK ERROR:", error?.code, error?.message);
+        if (error?.code === "permission-denied") {
+          setNicknameError("Błąd uprawnień bazy danych. Sprawdź reguły Firebase.");
+        } else {
+          setNicknameError("Nie udało się zweryfikować nazwy użytkownika.");
+        }
+      } finally {
+        setIsCheckingNickname(false);
+      }
+    }, 500);
+
+    return () => clearTimeout(delayDebounceFn);
+  }, [nickname]);
+
+  // Walidacja haseł w czasie rzeczywistym
+  const hasMinLength = password.length >= 8;
+  const hasUppercase = /[A-Z]/.test(password);
+  const hasDigit = /[0-9]/.test(password);
+  const hasSpecialChar = /[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(password);
+  const passwordsMatch = password === confirmPassword && password.length > 0;
+  
+  const isPasswordValid = hasMinLength && hasUppercase && hasDigit && hasSpecialChar && passwordsMatch;
+  const [difficulty, setDifficulty] = useState<"beginner" | "intermediate" | "advanced" | "expert">("intermediate");
+
+  const interestsList = [
+    { name: "Biznes", icon: Briefcase },
+    { name: "Sprzedaż", icon: TrendingUp },
+    { name: "Finanse", icon: DollarSign },
+    { name: "Fitness", icon: Dumbbell },
+    { name: "Produktywność", icon: Clock },
+    { name: "Relacje", icon: Heart },
+    { name: "Przywództwo", icon: Users },
+    { name: "Technologia", icon: Cpu },
+    { name: "Kreatywność", icon: Palette },
+    { name: "Uważność", icon: Flame },
+    { name: "Edukacja", icon: BookOpen },
+    { name: "Przedsiębiorczość", icon: Briefcase },
+  ];
+
+  const goalsList = [
+    "Budować lepsze codzienne nawyki",
+    "Awansować w karierze",
+    "Poprawić zdrowie i kondycję",
+    "Rozwijać swój biznes",
+    "Wzmocnić siłę psychiczną",
+    "Budować silniejsze relacje",
+    "Uczyć się nowych umiejętności każdego dnia"
+  ];
+
+  const toggleInterest = (interest: string) => {
+    if (selectedInterests.includes(interest)) {
+      setSelectedInterests(selectedInterests.filter(i => i !== interest));
+    } else {
+      setSelectedInterests([...selectedInterests, interest]);
+    }
+  };
+
+  const toggleGoal = (goal: string) => {
+    if (selectedGoals.includes(goal)) {
+      setSelectedGoals(selectedGoals.filter(g => g !== goal));
+    } else {
+      setSelectedGoals([...selectedGoals, goal]);
+    }
+  };
+
+  const currentYear = new Date().getFullYear();
+
+  return (
+    <div className="flex flex-col h-full bg-slate-950 text-white">
+      {/* Progress Bar / Indicator */}
+      <div className="pt-6 px-6">
+        <div className="flex justify-between text-xs text-slate-400 mb-2">
+          <span>Krok {step} z 3</span>
+          <span className="font-mono text-indigo-400 font-semibold">
+            {step === 1 ? "Przesiew zainteresowań" : step === 2 ? "Konfiguracja celów" : "Rejestracja profilu"}
+          </span>
+        </div>
+        <div className="h-1 bg-slate-800 rounded-full overflow-hidden">
+          <div 
+            className="h-full bg-gradient-to-r from-indigo-500 to-indigo-600 transition-all duration-300"
+            style={{ width: `${(step / 3) * 100}%` }}
+          />
+        </div>
+      </div>
+
+      {step === 1 && (
+        <div className="flex flex-col flex-1 px-6 pt-8 pb-6 overflow-y-auto justify-between">
+          <div>
+            {onBackToWelcome && (
+              <div className="mb-4">
+                <button
+                  id="btn-back-to-welcome"
+                  type="button"
+                  onClick={onBackToWelcome}
+                  className="text-xs text-slate-400 hover:text-white cursor-pointer bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-lg flex items-center gap-1 font-sans"
+                >
+                  &larr; Wyjdź do ekranu logowania
+                </button>
+              </div>
+            )}
+            <h2 id="q-interests-title" className="text-2xl font-bold tracking-tight text-white mb-2 font-sans">
+              Co Cię interesuje?
+            </h2>
+            <p className="text-sm text-slate-400 mb-6">
+              Wybierz zainteresowania — dopasujemy do nich Twoje codzienne wyzwania.
+            </p>
+
+            <div className="grid grid-cols-2 gap-3">
+              {interestsList.map((interest) => {
+                const Icon = interest.icon;
+                const isSelected = selectedInterests.includes(interest.name);
+                return (
+                  <button
+                    key={interest.name}
+                    id={`interest-btn-${interest.name}`}
+                    type="button"
+                    onClick={() => toggleInterest(interest.name)}
+                    className={`flex items-center gap-3 px-4 py-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      isSelected 
+                        ? "bg-gradient-to-br from-indigo-500/20 to-indigo-600/10 border-indigo-500 text-white shadow-lg shadow-indigo-500/10" 
+                        : "bg-slate-900 border-slate-800/80 hover:border-slate-700 hover:bg-slate-800/60 text-slate-300"
+                    }`}
+                  >
+                    <Icon className={`w-5 h-5 ${isSelected ? "text-indigo-400" : "text-slate-400"}`} />
+                    <span className="text-sm font-medium">{interest.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="mt-8 pt-4 border-t border-slate-900">
+            <div className="text-xs text-slate-500 mb-3 text-center">
+              {selectedInterests.length === 0 
+                ? "Wybierz co najmniej 1 zainteresowanie" 
+                : `Wybrano zainteresowań: ${selectedInterests.length}`}
+            </div>
+            <button
+              id="next-step-1"
+              type="button"
+              disabled={selectedInterests.length === 0}
+              onClick={() => setStep(2)}
+              className={`w-full flex items-center justify-center gap-2 py-4 rounded-xl font-semibold text-base transition-all duration-300 ${
+                selectedInterests.length > 0 
+                  ? "bg-white text-slate-950 hover:bg-indigo-50 shadow-lg shadow-indigo-500/10 cursor-pointer" 
+                  : "bg-slate-800 text-slate-500 cursor-not-allowed"
+              }`}
+            >
+              Dalej <ChevronRight className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {step === 2 && (
+        <div className="flex flex-col flex-1 px-6 pt-8 pb-6 overflow-y-auto justify-between">
+          <div>
+            <div className="flex items-center gap-2 mb-2">
+              <button 
+                id="back-to-step-1"
+                onClick={() => setStep(1)} 
+                className="text-slate-400 hover:text-white text-xs cursor-pointer"
+              >
+                &larr; Wróć
+              </button>
+            </div>
+            <h2 id="q-goals-title" className="text-2xl font-bold tracking-tight text-white mb-2">
+              Jakie masz cele?
+            </h2>
+            <p className="text-sm text-slate-400 mb-6">
+              Wybierz wszystko, nad czym chcesz aktywnie popracować w tym miesiącu.
+            </p>
+
+            <div className="flex flex-col gap-3">
+              {goalsList.map((goal) => {
+                const isSelected = selectedGoals.includes(goal);
+                return (
+                  <button
+                    key={goal}
+                    id={`goal-btn-${goal.replace(/\s+/g, '-')}`}
+                    type="button"
+                    onClick={() => toggleGoal(goal)}
+                    className={`flex items-center justify-between p-4 rounded-xl border text-left transition-all cursor-pointer ${
+                      isSelected 
+                        ? "bg-gradient-to-r from-indigo-500/10 to-transparent border-indigo-500 text-white" 
+                        : "bg-slate-900 border-slate-800/80 hover:border-slate-700 text-slate-300"
+                    }`}
+                  >
+                    <span className="text-sm font-medium pr-4">{goal}</span>
+                    <div className={`w-5 h-5 rounded-md flex items-center justify-center border transition-all ${
+                      isSelected ? "bg-indigo-500 border-indigo-500" : "border-slate-700"
+                    }`}>
+                      {isSelected && (
+                        <svg className="w-3.5 h-3.5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
+                           <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                        </svg>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="mt-8 pt-4 border-t border-slate-900">
+            <div className="text-xs text-slate-500 mb-3 text-center">
+              {selectedGoals.length === 0 
+                ? "Wybierz przynajmniej 1 cel" 
+                : `Wybrano celów: ${selectedGoals.length}`}
+            </div>
+            <button
+              id="next-step-2"
+              type="button"
+              disabled={selectedGoals.length === 0}
+              onClick={() => setStep(3)}
+              className={`w-full flex items-center justify-center gap-2 py-4 rounded-xl font-semibold text-base transition-all duration-300 ${
+                selectedGoals.length > 0 
+                  ? "bg-white text-slate-950 hover:bg-slate-50 shadow-lg cursor-pointer" 
+                  : "bg-slate-800 text-slate-500 cursor-not-allowed"
+              }`}
+            >
+              Dalej <ChevronRight className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {step === 3 && (
+        <div className="flex flex-col flex-1 px-6 pt-6 pb-6 overflow-y-auto">
+          <div className="flex items-center gap-2 mb-2">
+            <button 
+              id="back-to-step-2"
+              onClick={() => setStep(2)} 
+              className="text-slate-400 hover:text-white text-xs cursor-pointer"
+            >
+              &larr; Wróć
+            </button>
+          </div>
+          <h2 id="register-title" className="text-2xl font-bold tracking-tight text-white mb-1">
+            Prawie gotowe
+          </h2>
+          <p className="text-sm text-slate-400 mb-5">
+            Uzupełnij dane, aby stworzyć spersonalizowane konto i rozpocząć swoją drogę rozwoju.
+          </p>
+
+          <form onSubmit={(e) => { e.preventDefault(); }} className="space-y-4 flex-1">
+            {/* Name */}
+            <div>
+              <label id="lbl-name" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
+                Twoje imię
+              </label>
+              <div className="relative">
+                <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4.5 h-4.5 text-slate-500" />
+                <input
+                  id="input-name"
+                  type="text"
+                  required
+                  placeholder=""
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className="w-full pl-11 pr-4 py-3 bg-slate-900 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 transition-all text-white placeholder-slate-600"
+                />
+              </div>
+            </div>
+
+            {/* Nickname */}
+            <div>
+              <label id="lbl-nickname" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5 flex items-center justify-between">
+                <span>Twój pseudonim (nick)</span>
+                <span className="text-[10px] text-slate-500 lowercase font-mono">tylko litery, cyfry i podkreślenia</span>
+              </label>
+              <div className="relative">
+                <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4.5 h-4.5 text-indigo-400" />
+                <input
+                  id="input-nickname"
+                  type="text"
+                  required
+                  placeholder=""
+                  value={nickname}
+                  onChange={(e) => setNickname(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ""))}
+                  className="w-full pl-11 pr-4 py-3 bg-slate-900 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 transition-all text-white font-mono placeholder-slate-600"
+                />
+              </div>
+              {/* Sprawdzanie unikalności nicku */}
+              {isCheckingNickname && (
+                <div className="flex items-center gap-1.5 mt-1.5 text-xs text-slate-400 font-mono">
+                  <Loader className="w-3.5 h-3.5 animate-spin text-indigo-400" />
+                  <span>Sprawdzanie dostępności...</span>
+                </div>
+              )}
+              {!isCheckingNickname && nicknameError && (
+                <div className="flex items-center gap-1.5 mt-1.5 text-xs text-red-400 font-mono">
+                  <AlertCircle className="w-3.5 h-3.5 text-red-400" />
+                  <span>{nicknameError}</span>
+                </div>
+              )}
+              {!isCheckingNickname && nicknameSuccess && (
+                <div className="flex items-center gap-1.5 mt-1.5 text-xs text-emerald-400 font-mono">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>{nicknameSuccess}</span>
+                </div>
+              )}
+            </div>
+
+            {/* Email */}
+            <div>
+              <label id="lbl-email" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
+                Adres email
+              </label>
+              <div className="relative">
+                <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4.5 h-4.5 text-slate-500" />
+                <input
+                  id="input-email"
+                  type="email"
+                  required
+                  placeholder=""
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="w-full pl-11 pr-4 py-3 bg-slate-900 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 transition-all text-white placeholder-slate-600"
+                />
+              </div>
+            </div>
+
+            {/* Password */}
+            <div>
+              <label id="lbl-password" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5 flex justify-between">
+                <span>Hasło</span>
+                <span className="text-[10px] text-slate-500 font-mono">Wymagana silna kombinacja</span>
+              </label>
+              <div className="relative">
+                <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4.5 h-4.5 text-slate-500" />
+                <input
+                  id="input-password"
+                  type={showPassword ? "text" : "password"}
+                  required
+                  placeholder="Utwórz silne hasło"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full pl-11 pr-11 py-3 bg-slate-900 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 transition-all text-white placeholder-slate-600"
+                />
+                <button
+                  id="toggle-pass-visibility"
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+
+              {/* Dynamic Real-time strength check list */}
+              {password.length > 0 && (
+                <div className="mt-2.5 p-3 rounded-xl bg-slate-900/30 border border-slate-900/60 space-y-1.5 text-[11px] font-sans">
+                  <div className="text-[10px] uppercase font-bold tracking-wider text-slate-500 mb-1">Bezpieczeństwo hasła:</div>
+                  <div className="flex items-center gap-2">
+                    <span id="chk-length" className={`w-2 h-2 rounded-full ${hasMinLength ? "bg-emerald-500 animate-pulse" : "bg-red-500"}`} />
+                    <span className={hasMinLength ? "text-slate-300" : "text-slate-500"}>Co najmniej 8 znaków ({password.length}/8)</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span id="chk-uppercase" className={`w-2 h-2 rounded-full ${hasUppercase ? "bg-emerald-500 animate-pulse" : "bg-red-500"}`} />
+                    <span className={hasUppercase ? "text-slate-300" : "text-slate-500"}>Co najmniej jedna duża litera (A-Z)</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span id="chk-digit" className={`w-2 h-2 rounded-full ${hasDigit ? "bg-emerald-500 animate-pulse" : "bg-red-500"}`} />
+                    <span className={hasDigit ? "text-slate-300" : "text-slate-500"}>Co najmniej jedna cyfra (0-9)</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span id="chk-special" className={`w-2 h-2 rounded-full ${hasSpecialChar ? "bg-emerald-500 animate-pulse" : "bg-red-500"}`} />
+                    <span className={hasSpecialChar ? "text-slate-300" : "text-slate-500"}>Co najmniej jeden znak specjalny (np. !@#$%^&*)</span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Confirm Password */}
+            <div>
+              <label id="lbl-confirm-password" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5 flex justify-between">
+                <span>Powtórz hasło</span>
+                {confirmPassword.length > 0 && !passwordsMatch && (
+                  <span className="text-[10px] text-red-400 font-semibold font-mono">Hasła nie są identyczne</span>
+                )}
+                {confirmPassword.length > 0 && passwordsMatch && (
+                  <span className="text-[10px] text-emerald-400 font-semibold font-mono">Zgodność potwierdzona ✓</span>
+                )}
+              </label>
+              <div className="relative">
+                <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4.5 h-4.5 text-slate-500" />
+                <input
+                  id="input-confirm-password"
+                  type={showConfirmPassword ? "text" : "password"}
+                  required
+                  placeholder="Wpisz hasło ponownie"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className={`w-full pl-11 pr-11 py-3 bg-slate-900 border rounded-xl text-sm focus:outline-none transition-all text-white placeholder-slate-600 ${
+                    confirmPassword.length > 0 
+                      ? passwordsMatch 
+                        ? "border-emerald-500/50 focus:border-emerald-500" 
+                        : "border-red-500/50 focus:border-red-500"
+                      : "border-slate-800 focus:border-indigo-500"
+                  }`}
+                />
+                <button
+                  id="toggle-confirm-pass-visibility"
+                  type="button"
+                  onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white cursor-pointer"
+                >
+                  {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            {/* Age Segment */}
+            <div>
+              <label id="lbl-age" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
+                Przedział wiekowy
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {["Poniżej 18", "18-24", "25-34", "35-44", "45-54", "55+"].map((age) => (
+                  <button
+                    key={age}
+                    id={`age-btn-${age.replace(/\s+/g, '-')}`}
+                    type="button"
+                    onClick={() => setAgeRange(age)}
+                    className={`py-2 rounded-lg text-xs font-medium border cursor-pointer transition-all ${
+                      ageRange === age 
+                        ? "border-indigo-500 bg-indigo-500/10 text-white" 
+                        : "border-slate-800 bg-slate-900/60 text-slate-400 hover:text-white hover:border-slate-700"
+                    }`}
+                  >
+                    {age}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Difficulty Level with Details */}
+            <div>
+              <label id="lbl-diff" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">
+                Poziom trudności wyzwań
+              </label>
+              <div className="p-3 bg-indigo-500/10 border border-indigo-500/20 rounded-xl mb-3 text-[11px] text-indigo-300 leading-normal">
+                ⚡ <strong>System premiowania XP:</strong> Wybrana trudność wpływa bezpośrednio na wielkość zdobywanego doświadczenia (XP). Wyższy poziom trudności daje większą stawkę punktową za wyzwania, przyspieszając zdobywanie kolejnych, nieograniczonych poziomów!
+              </div>
+              <div className="space-y-2">
+                {[
+                  { key: "beginner", name: "Łatwy", desc: "Budowanie podstaw — łagodne codzienne nawyki", reward: "Zysk: ok. 50 XP" },
+                  { key: "intermediate", name: "Średni", desc: "Stały rozwój — potrzebne prawdziwe zaangażowanie", reward: "Zysk: ok. 75 XP" },
+                  { key: "advanced", name: "Zaawansowany", desc: "Przekraczanie granic — znaczny codzienny wysiłek", reward: "Zysk: ok. 100 XP" },
+                  { key: "expert", name: "Ekspert", desc: "Maksymalne wyzwanie — dla naprawdę zdeterminowanych", reward: "Zysk: ok. 135 XP" }
+                ].map((diffLevel) => (
+                  <button
+                    key={diffLevel.key}
+                    id={`diff-btn-${diffLevel.key}`}
+                    type="button"
+                    onClick={() => setDifficulty(diffLevel.key as any)}
+                    className={`w-full text-left p-3 rounded-xl border flex items-start gap-3 transition-all cursor-pointer ${
+                      difficulty === diffLevel.key
+                        ? "border-indigo-500 bg-gradient-to-r from-indigo-500/10 to-transparent text-white"
+                        : "border-slate-800/80 bg-slate-900/60 text-slate-400 hover:text-white hover:border-slate-750"
+                    }`}
+                  >
+                    <div className="pt-0.5">
+                      <div className={`w-3.5 h-3.5 rounded-full border-2 flex items-center justify-center ${
+                        difficulty === diffLevel.key ? "border-indigo-500" : "border-slate-700"
+                      }`}>
+                        {difficulty === diffLevel.key && <div className="w-1.5 h-1.5 rounded-full bg-indigo-500" />}
+                      </div>
+                    </div>
+                    <div className="flex-1">
+                      <div className="flex justify-between items-baseline mb-0.5">
+                        <div className="text-sm font-semibold text-white">{diffLevel.name}</div>
+                        <div className="text-[10px] font-mono font-bold text-indigo-400">{diffLevel.reward}</div>
+                      </div>
+                      <div className="text-xs text-slate-400 leading-snug">{diffLevel.desc}</div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="pt-4 pb-2">
+              <button
+                id="submit-onboarding"
+                type="button"
+                disabled={
+                  !name.trim() || 
+                  !nickname.trim() || 
+                  nickname.trim().length < 3 || 
+                  isNicknameTaken || 
+                  isCheckingNickname || 
+                  !email.trim() || 
+                  !isPasswordValid
+                }
+                onClick={() => {
+                  if (
+                    name.trim() && 
+                    nickname.trim() && 
+                    nickname.trim().length >= 3 && 
+                    !isNicknameTaken && 
+                    !isCheckingNickname && 
+                    email.trim() && 
+                    isPasswordValid
+                  ) {
+                    onComplete({
+                      name: name.trim(),
+                      nickname: nickname.trim().toLowerCase(),
+                      email: email.trim(),
+                      password,
+                      interests: selectedInterests,
+                      goals: selectedGoals,
+                      ageRange,
+                      difficulty
+                    });
+                  }
+                }}
+                className={`w-full py-4 rounded-xl font-bold text-center text-base transition-all ${
+                  name.trim() && 
+                  nickname.trim() && 
+                  nickname.trim().length >= 3 && 
+                  !isNicknameTaken && 
+                  !isCheckingNickname && 
+                  email.trim() && 
+                  isPasswordValid
+                    ? "bg-white text-slate-950 hover:bg-slate-50 shadow-lg cursor-pointer"
+                    : "bg-slate-800 text-slate-500 cursor-not-allowed"
+                }`}
+              >
+                Utwórz konto i zacznij
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

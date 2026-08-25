@@ -1,0 +1,338 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Safety Net (Default Deny Catch-all)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Primitives & Reuseable Helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (request.auth.token.email == 'krzychuproplay@gmail.com' || request.auth.uid == 'GuPt0JwGrvVRntj5gVAVDcKQZgP2');
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // Validation Helpers
+    function isValidUserPublic(data) {
+      return (!data.keys().hasAny(['name']) || (data.name is string && data.name.size() <= 500))
+        && (!data.keys().hasAny(['level']) || (data.level is int || data.level is float || data.level == null))
+        && (!data.keys().hasAny(['xp']) || (data.xp is int || data.xp is float || data.xp == null))
+        && (!data.keys().hasAny(['streak']) || (data.streak is int || data.streak is float || data.streak == null))
+        && (!data.keys().hasAny(['avatarUrl']) || (data.avatarUrl is string && data.avatarUrl.size() <= 2000000))
+        && (!data.keys().hasAny(['notification_time']) || (data.notification_time is string && data.notification_time.size() <= 100))
+        && (!data.keys().hasAny(['email']) || (data.email is string && data.email.size() <= 300))
+        && (!data.keys().hasAny(['emailLowercase']) || (data.emailLowercase is string && data.emailLowercase.size() <= 300))
+        && (!data.keys().hasAny(['monthlyXp']) || (data.monthlyXp is int || data.monthlyXp is float || data.monthlyXp == null))
+        && (!data.keys().hasAny(['lastXpUpdateMonth']) || (data.lastXpUpdateMonth is string || data.lastXpUpdateMonth == null))
+        && (!data.keys().hasAny(['aiInsight']) || (data.aiInsight is string && data.aiInsight.size() <= 10000))
+        && (!data.keys().hasAny(['lastCompletedAt']) || (data.lastCompletedAt is timestamp || data.lastCompletedAt is string || data.lastCompletedAt == null))
+        && (!data.keys().hasAny(['isGoldenDay']) || (data.isGoldenDay is bool || data.isGoldenDay == null))
+        && (!data.keys().hasAny(['xpMultiplier']) || (data.xpMultiplier is int || data.xpMultiplier is float || data.xpMultiplier == null))
+        && (!data.keys().hasAny(['goldenDayDate']) || (data.goldenDayDate is string || data.goldenDayDate == null))
+        && (!data.keys().hasAny(['weeklyXp']) || (data.weeklyXp is int || data.weeklyXp is float || data.weeklyXp == null))
+        && (!data.keys().hasAny(['lastXpUpdateWeek']) || (data.lastXpUpdateWeek is string || data.lastXpUpdateWeek == null))
+        && (!data.keys().hasAny(['walkthroughCompleted']) || (data.walkthroughCompleted is bool || data.walkthroughCompleted == null))
+        && (!data.keys().hasAny(['isRestDayActive']) || (data.isRestDayActive is bool || data.isRestDayActive == null))
+        && (!data.keys().hasAny(['restDayDate']) || (data.restDayDate is string || data.restDayDate == null))
+        && (!data.keys().hasAny(['availableRestDays']) || (data.availableRestDays is int || data.availableRestDays is float || data.availableRestDays == null))
+        && (!data.keys().hasAny(['leagueTier']) || (data.leagueTier is string || data.leagueTier == null))
+        && (!data.keys().hasAny(['leagueGroupId']) || (data.leagueGroupId is string || data.leagueGroupId == null));
+    }
+
+    // Isolated PII split collection
+    function isValidUserPrivate(data) {
+      return (!data.keys().hasAny(['email']) || (data.email is string && data.email.size() <= 200))
+        && (!data.keys().hasAny(['isEmailConfirmed']) || data.isEmailConfirmed is bool);
+    }
+
+    function isValidFeedPost(data) {
+      return data.keys().hasAll(['authorId', 'authorName', 'content', 'visibility', 'createdAt'])
+        && data.authorId is string && data.authorId.size() <= 128
+        && data.authorName is string && data.authorName.size() <= 100
+        && data.content is string && data.content.size() <= 5000
+        && data.visibility is string && data.visibility.size() <= 20;
+    }
+
+    function isValidSmartGoal(data) {
+      return data.keys().hasAll(['userId', 'title', 'createdAt'])
+        && data.userId is string && data.userId.size() <= 128
+        && data.title is string && data.title.size() <= 300;
+    }
+
+    function isValidDailyReflection(data) {
+      return data.keys().hasAll(['userId', 'challengeId', 'challengeTitle', 'content', 'createdAt'])
+        && data.userId is string && data.userId.size() <= 128
+        && data.challengeId is string && data.challengeId.size() <= 128
+        && data.challengeTitle is string && data.challengeTitle.size() <= 300
+        && data.content is string && data.content.size() <= 5000;
+    }
+
+    function isValidInAppNotification(data) {
+      return data.keys().hasAll(['recipientId', 'senderName', 'type', 'postId', 'postContentSnippet', 'read', 'createdAt'])
+        && data.recipientId is string && data.recipientId.size() <= 128
+        && data.senderName is string && data.senderName.size() <= 100
+        && data.type is string && data.type.size() <= 30
+        && data.postId is string && data.postId.size() <= 128
+        && data.postContentSnippet is string && data.postContentSnippet.size() <= 100
+        && data.read is bool;
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll(['reportedBy', 'reporterName', 'reason', 'postContent', 'postAuthor', 'createdAt'])
+        && data.reportedBy is string && data.reportedBy.size() <= 128
+        && data.reporterName is string && data.reporterName.size() <= 100
+        && data.reason is string && data.reason.size() <= 100
+        && data.postContent is string && data.postContent.size() <= 5000
+        && data.postAuthor is string && data.postAuthor.size() <= 100
+        && (data.keys().hasAny(['postId', 'reportedPostId']));
+    }
+
+    function isValidDeletionFeedback(data) {
+      return data.keys().hasAll(['reason', 'createdAt'])
+        && data.reason is string && data.reason.size() <= 300;
+    }
+
+    function isValidDailyTask(data) {
+      return data.keys().hasAll(['id', 'user_id', 'task_description', 'date', 'is_completed'])
+        && data.id is string && data.id.size() <= 128
+        && data.user_id is string && data.user_id.size() <= 128
+        && data.task_description is string && data.task_description.size() <= 1000
+        && data.date is string && data.date.size() <= 50
+        && data.is_completed is bool;
+    }
+
+    function isValidNotificationLog(data) {
+      return data.keys().hasAll(['id', 'user_id', 'notification_type', 'title', 'body', 'sent_at', 'opened'])
+        && data.id is string && data.id.size() <= 128
+        && data.user_id is string && data.user_id.size() <= 128
+        && data.notification_type is string && data.notification_type.size() <= 100
+        && data.title is string && data.title.size() <= 300
+        && data.body is string && data.body.size() <= 2000
+        && data.opened is bool;
+    }
+
+    function isValidTimelineItem(data) {
+      return data.keys().hasAll(['postId', 'createdAt', 'authorId', 'authorName'])
+        && data.keys().size() == 4
+        && data.postId is string && data.postId.size() <= 128
+        && data.createdAt is string && data.createdAt.size() <= 100
+        && data.authorId is string && data.authorId.size() <= 128
+        && data.authorName is string && data.authorName.size() <= 100;
+    }
+
+    function isValidDuel(data) {
+      return data.keys().hasAll(['player1Id', 'player2Id', 'challengeTitle', 'xpPool', 'status'])
+        && data.player1Id is string && data.player1Id.size() <= 128
+        && data.player2Id is string && data.player2Id.size() <= 128
+        && data.challengeTitle is string && data.challengeTitle.size() <= 1000
+        && data.xpPool is int
+        && data.status is string && data.status.size() <= 50;
+    }
+
+    function isValidDailyReview(data) {
+      return data.keys().hasAll(['userId', 'energyLevel', 'submittedAt', 'date'])
+        && data.userId is string && data.userId.size() <= 128
+        && (data.energyLevel is int || data.energyLevel is float)
+        && data.submittedAt is string && data.submittedAt.size() <= 100
+        && data.date is string && data.date.size() <= 100;
+    }
+
+    // Collection Level Gates
+
+    // A. Users collection
+    match /users/{userId} {
+      allow read: if true;
+      allow create: if isOwner(userId) && isValidId(userId) 
+                    && request.resource.data.keys().hasAll(['name', 'level', 'xp', 'streak'])
+                    && isValidUserPublic(request.resource.data);
+      allow update: if isAdmin() || (isOwner(userId) && isValidId(userId) && isValidUserPublic(request.resource.data)
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                      'name', 'level', 'xp', 'streak', 'completedCount', 'interests', 'goals', 'difficulty', 'ageRange', 'updatedAt', 'badges', 'nickname', 'currentChallenge', 'drawnChallengesThisDay', 'contactsShared', 'phone', 'friends', 'savedQuotes',
+                      'paymentPlan', 'premiumPlan', 'subscriptionStartDate', 'subscriptionCancelled', 'subscriptionEndDate',
+                      'notifications_enabled', 'current_streak', 'last_app_open_date', 'notification_token', 'created_at', 'avatarUrl', 'notification_time', 'isBanned', 'email', 'emailLowercase',
+                      'monthlyXp', 'lastXpUpdateMonth', 'lastCompletedAt', 'aiInsight',
+                      'isGoldenDay', 'xpMultiplier', 'goldenDayDate', 'weeklyXp', 'lastXpUpdateWeek',
+                      'walkthroughCompleted', 'isRestDayActive', 'restDayDate', 'availableRestDays', 'leagueTier', 'leagueGroupId'
+                    ])) || (
+                      // Action: React to posts and update author's legacy level and experience points
+                      isSignedIn() && isValidId(userId)
+                      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['xp', 'level'])
+                    );
+      allow delete: if isOwner(userId);
+
+      // Isolated PII split collection
+      match /private/pii {
+        allow get: if isOwner(userId);
+        allow create: if isOwner(userId) 
+                      && request.resource.data.keys().hasAll(['email', 'isEmailConfirmed'])
+                      && isValidUserPrivate(request.resource.data);
+        allow update: if isOwner(userId) && isValidUserPrivate(request.resource.data)
+                      && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                        'email', 'phone', 'isEmailConfirmed', 'updatedAt'
+                      ]);
+        allow delete: if isOwner(userId);
+      }
+
+      // Nested timeline subcollection
+      match /timeline/{postId} {
+        allow read, write: if isSignedIn();
+      }
+    }
+
+    // B. Posts (Community Feed)
+    match /posts/{postId} {
+      allow read, list: if isSignedIn();
+
+      allow create: if isSignedIn() && isValidId(postId) 
+                    && request.resource.data.authorId == request.auth.uid 
+                    && isValidFeedPost(request.resource.data);
+
+      allow update: if isSignedIn() && isValidId(postId) && (
+        // Tier 1: Author updating original post
+        (resource.data.authorId == request.auth.uid && isValidFeedPost(request.resource.data)
+         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['content', 'category', 'visibility', 'targetGroup'])) ||
+        // Tier 2: Non-authors altering likes, reactions, comments, commentsCount
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes', 'commentsCount', 'reactions', 'comments']))
+      );
+
+      allow delete: if isSignedIn() && isValidId(postId);
+
+      // Nested comments subcollection
+      match /comments/{commentId} {
+        allow read: if isSignedIn() && isValidId(commentId);
+        allow create: if isSignedIn() && isValidId(commentId) && request.resource.data.authorId == request.auth.uid;
+        allow delete: if isSignedIn() && isValidId(commentId) && resource.data.authorId == request.auth.uid;
+      }
+
+      // Nested likes subcollection
+      match /likes/{userId} {
+        allow read, write: if isOwner(userId) && isValidId(userId);
+      }
+    }
+
+    // C. Goals collection
+    match /goals/{goalId} {
+      allow get: if isSignedIn() && isValidId(goalId) && resource.data.userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(goalId) 
+                    && request.resource.data.userId == request.auth.uid 
+                    && isValidSmartGoal(request.resource.data);
+      allow update: if isSignedIn() && isValidId(goalId) 
+                    && resource.data.userId == request.auth.uid 
+                    && isValidSmartGoal(request.resource.data)
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                      'title', 'measurable', 'achievable', 'relevance', 'category', 'targetDate', 'steps', 'progress'
+                    ]);
+      allow delete: if isSignedIn() && isValidId(goalId) && resource.data.userId == request.auth.uid;
+    }
+
+    // D. Daily Reflections
+    match /reflections/{reflectionId} {
+      allow get: if isSignedIn() && isValidId(reflectionId) 
+                 && (resource.data.userId == request.auth.uid || resource.data.sharedWithPartner == true || resource.data.sharedWithCoach == true);
+      allow list: if isSignedIn() 
+                  && (resource.data.userId == request.auth.uid || resource.data.sharedWithPartner == true || resource.data.sharedWithCoach == true);
+      allow create: if isSignedIn() && isValidId(reflectionId) 
+                    && request.resource.data.userId == request.auth.uid 
+                    && isValidDailyReflection(request.resource.data);
+      allow update: if isSignedIn() && isValidId(reflectionId) 
+                    && resource.data.userId == request.auth.uid 
+                    && isValidDailyReflection(request.resource.data)
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                      'content', 'sharedWithPartner', 'sharedWithCoach'
+                    ]);
+      allow delete: if isSignedIn() && isValidId(reflectionId) && resource.data.userId == request.auth.uid;
+    }
+
+    // E. Notifications
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn() && isValidId(notificationId) && resource.data.recipientId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.recipientId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(notificationId) && isValidInAppNotification(request.resource.data);
+      allow update: if isSignedIn() && isValidId(notificationId) && resource.data.recipientId == request.auth.uid
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+      allow delete: if isSignedIn() && isValidId(notificationId) && resource.data.recipientId == request.auth.uid;
+    }
+
+    // F. Reports
+    match /reports/{reportId} {
+      allow create: if isSignedIn() && isValidId(reportId) && isValidReport(request.resource.data) && request.resource.data.reportedBy == request.auth.uid;
+      allow read, delete: if isAdmin();
+    }
+
+    // H. Friend Requests collection
+    match /friend_requests/{requestId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(requestId) && request.resource.data.senderId == request.auth.uid;
+      allow update, delete: if isSignedIn() && isValidId(requestId) && (resource.data.senderId == request.auth.uid || resource.data.receiverId == request.auth.uid);
+    }
+
+    // I. Secure Hashed Phones (RODO lookup directory)
+    match /hashed_phones/{phoneHash} {
+      allow get: if isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
+      allow update: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    // J. Deletion Feedback Logs
+    match /deletions_feedback/{feedbackId} {
+      allow create: if isSignedIn() && isValidId(feedbackId) && isValidDeletionFeedback(request.resource.data);
+    }
+
+    // K. Daily Tasks collection
+    match /daily_tasks/{taskId} {
+      allow get: if isSignedIn() && resource.data.user_id == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.user_id == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.user_id == request.auth.uid && isValidDailyTask(request.resource.data);
+      allow update: if isSignedIn() && resource.data.user_id == request.auth.uid && isValidDailyTask(request.resource.data)
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['id', 'user_id', 'task_description', 'date', 'is_completed']);
+      allow delete: if isSignedIn() && resource.data.user_id == request.auth.uid;
+    }
+
+    // L. Notification Logs collection
+    match /notification_logs/{logId} {
+      allow get: if isSignedIn() && resource.data.user_id == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.user_id == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.user_id == request.auth.uid && isValidNotificationLog(request.resource.data);
+      allow update: if isSignedIn() && resource.data.user_id == request.auth.uid && isValidNotificationLog(request.resource.data)
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['opened']);
+      allow delete: if isSignedIn() && resource.data.user_id == request.auth.uid;
+    }
+
+    // M. Duels (1v1 PvP)
+    match /duels/{duelId} {
+      allow read, list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(duelId) && request.resource.data.player1Id == request.auth.uid && isValidDuel(request.resource.data);
+      allow update: if isSignedIn() && isValidId(duelId) && (
+        resource.data.player1Id == request.auth.uid || resource.data.player2Id == request.auth.uid
+      );
+      allow delete: if isSignedIn() && isValidId(duelId) && (
+        resource.data.player1Id == request.auth.uid || resource.data.player2Id == request.auth.uid
+      );
+    }
+
+    // N. Daily Energy Reviews
+    match /dailyReviews/{reviewId} {
+      allow get: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid && isValidDailyReview(request.resource.data);
+      allow update: if isSignedIn() && resource.data.userId == request.auth.uid && isValidDailyReview(request.resource.data)
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['energyLevel', 'submittedAt', 'date']);
+      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+  }
+}

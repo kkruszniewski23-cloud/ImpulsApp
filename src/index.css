@@ -1,0 +1,487 @@
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;700&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Re-mapping Slate shades to Starbucks Reserve Cream & Espresso palette */
+  --color-slate-50: #FAF6F0;   /* Ciepły, kremowy alabaster / Warm Cream */
+  --color-slate-100: #2D2926;  /* Głęboki espresso do tekstu i nagłówków */
+  --color-slate-200: #2D2926;  /* Głęboki espresso */
+  --color-slate-300: #1E3932;  /* Starbucks Forest Green */
+  --color-slate-400: #1E3932;  /* Starbucks Forest Green */
+  --color-slate-500: rgba(45, 41, 38, 0.78); /* Tekst pomocniczy espresso */
+  --color-slate-600: rgba(45, 41, 38, 0.6);  /* Etykiety espresso o niższej widoczności */
+  --color-slate-700: #D4E9E2;  /* Rozbielona mięta / Mint track */
+  --color-slate-750: #D4E9E2;  /* Rozbielona mięta */
+  --color-slate-800: #EFEAE2;  /* Ciepłe latte do ramek */
+  --color-slate-850: #EFEAE2;  /* Ciepłe latte do ramek */
+  --color-slate-900: #FFFFFF;  /* Śnieżnobiałe tło kart / Crisp White */
+  --color-slate-950: #FAF6F0;  /* Ciepły kremowy podkład / Warm Cream */
+
+  /* Ciepły karmel i złoto Starbucks Reserve do głównych akcji */
+  --color-indigo-600: #C19A6B;
+  --color-indigo-500: #C19A6B;
+  --color-indigo-400: #1E3932; /* Ciemnozielony do aktywnych ikon nawigacyjnych */
+  --color-indigo-300: #C19A6B; /* Złoty karmel do wyróżnień */
+
+  /* Żywa, głęboka zieleń Starbucks do ukończonych zadań i sukcesów */
+  --color-emerald-600: #00704A;
+  --color-emerald-500: #00704A;
+  --color-emerald-400: #00704A;
+  --color-emerald-300: #00704A;
+}
+
+:root {
+  --safe-padding-top: 0px;
+}
+@media (min-width: 768px) {
+  :root {
+    --safe-padding-top: 24px;
+  }
+}
+
+/* Custom visual polish */
+@layer utilities {
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+  .scrollbar-none {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  .custom-scrollbar::-webkit-scrollbar {
+    width: 6px;
+  }
+  .custom-scrollbar::-webkit-scrollbar-track {
+    background: rgba(15, 23, 42, 0.6);
+    border-radius: 8px;
+  }
+  .custom-scrollbar::-webkit-scrollbar-thumb {
+    background: rgba(51, 65, 85, 0.8);
+    border-radius: 8px;
+  }
+  .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+    background: rgba(71, 85, 105, 1);
+  }
+  .custom-scrollbar {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(51, 65, 85, 0.8) rgba(15, 23, 42, 0.6);
+  }
+}
+
+@keyframes slideIn {
+  from {
+    transform: translateY(-1rem);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-slide-in {
+  animation: slideIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.25s ease-out forwards;
+}
+
+/* ==========================================
+   ROBUSTE NADPISYWANIE DLA OPCJI 2: Starbucks Reserve
+   ========================================== */
+
+/* 1. Globalne tło aplikacji i paska bocznego */
+body,
+#desktop-sidebar-container,
+div.bg-slate-950,
+div.bg-slate-50,
+div.bg-\[\#0b0914\],
+.bg-slate-950,
+.bg-slate-50,
+.bg-\[\#0b0914\] {
+  background-color: #FAF6F0 !important;
+  color: #2D2926 !important;
+}
+
+/* 2. Karty i Kontenery - Czysta biel z ramką latte i delikatnym cieniem */
+div.bg-slate-900,
+div.bg-slate-900\/60,
+div.bg-slate-900\/20,
+div.bg-slate-900\/30,
+div.bg-slate-950\/40,
+div.bg-slate-950\/20,
+.bg-slate-900,
+.bg-slate-900\/60,
+.bg-slate-900\/20,
+.bg-slate-900\/30,
+.bg-slate-950\/40,
+.bg-slate-950\/20,
+#daily-challenge-card,
+#reflection-journal-card,
+#leaderboard-widget-card,
+#pool-selection-block,
+#profile-user-card,
+#dashboard-streak-card,
+#incoming-requests-dashboard-tile {
+  background-color: #FFFFFF !important;
+  background-image: none !important;
+  border: 1px solid #EFEAE2 !important; /* Ramka latte */
+  color: #2D2926 !important;
+  box-shadow: 0 4px 18px rgba(45, 41, 38, 0.04) !important;
+}
+
+/* 3. Czytelność tekstu wewnątrz kart i kontenerów społeczności */
+#daily-challenge-card *,
+#reflection-journal-card *,
+#leaderboard-widget-card *,
+#profile-user-card *,
+#dashboard-streak-card * {
+  color: #2D2926;
+}
+
+/* Nagłówki, tytuły oraz pogrubione teksty */
+h1, h2, h3, h4, h5, h6,
+.text-white,
+.text-slate-50,
+.text-slate-100,
+.text-slate-200,
+.text-slate-300,
+.text-slate-400,
+.text-slate-450,
+.text-indigo-400,
+.text-indigo-300,
+.text-cyan-400,
+.text-purple-400,
+.text-rose-400,
+div[class*="text-white"],
+span[class*="text-white"] {
+  color: #1E3932 !important; /* Ciemnozielony Starbucks Forest Green */
+}
+
+/* Nadpisanie białego tekstu, który zlewał się z jasnym tłem w sekcji społeczności */
+.text-white:not(button):not(button *):not(.bg-indigo-600 *):not(.bg-indigo-500 *):not(.bg-emerald-500 *):not([class*="bg-emerald"] *):not([class*="bg-indigo"] *) {
+  color: #2D2926 !important;
+}
+
+p,
+.text-slate-500,
+.text-slate-600,
+.text-slate-650,
+.text-slate-550 {
+  color: rgba(45, 41, 38, 0.85) !important; /* Ciemny czytelny espresso do akapitów */
+}
+
+.text-slate-500,
+.text-slate-600,
+.text-slate-650 {
+  color: rgba(45, 41, 38, 0.62) !important; /* Przyjemny beżowo-brązowy kolor etykiet pomocniczych */
+}
+
+/* Wszystkie standardowe ikony systemowe */
+svg, 
+.lucide {
+  color: #1E3932 !important;
+}
+
+/* 4. Sukcesy, ukończone nawyki i statusy (Żywa Zieleń Starbucks) */
+.text-emerald-400,
+.text-emerald-500,
+.text-emerald-300,
+.text-emerald-600,
+.text-green-400,
+.text-green-500,
+svg.text-emerald-400,
+svg.text-emerald-500,
+svg.text-green-400 {
+  color: #00704A !important;
+}
+
+div.bg-emerald-500\/10,
+div.bg-emerald-600\/10,
+div.bg-emerald-950\/20,
+div.bg-green-500\/10,
+span.bg-emerald-500\/10,
+span.bg-emerald-600\/10,
+span.bg-emerald-950\/20 {
+  background-color: rgba(0, 112, 74, 0.08) !important;
+  border-color: rgba(0, 112, 74, 0.2) !important;
+}
+
+/* 5. Tory postępu, wykresy i tła statystyk (Rozbielona Mięta) */
+.bg-slate-850,
+.bg-slate-800,
+.bg-slate-950\/60,
+.bg-indigo-950\/40,
+.bg-indigo-950\/20,
+.bg-indigo-500\/10,
+.bg-indigo-600\/10,
+div.bg-slate-950\/60 {
+  background-color: #D4E9E2 !important;
+  border-color: rgba(30, 57, 50, 0.12) !important;
+}
+
+.h-full.bg-gradient-to-r.from-indigo-500.to-cyan-500,
+.h-full.bg-indigo-500,
+.h-full.bg-emerald-500,
+.bg-indigo-500:not(.text-indigo-400),
+.bg-indigo-600:not(.text-indigo-400),
+.bg-emerald-500 {
+  background: #00704A !important;
+}
+
+/* 6. Przyciski akcji (Główny trigger): Ciepły karmel Starbucks Reserve z białym tekstem */
+button.bg-white,
+button#tutorial-next-btn,
+button#initial-generate-challenge,
+button#complete-challenge-main,
+button#btn-save-reflection,
+button#relaunch-tutorial-btn,
+button#form-submit-goal,
+button#submit-new-post,
+button#trigger-delete-account-btn,
+button#next-delete-step-btn,
+button#confirm-delete-account-btn,
+button#btn-open-add-goal-modal,
+button[class*="bg-indigo-600"],
+button[class*="bg-indigo-500"],
+button[class*="bg-emerald-500"],
+.bg-indigo-600,
+.bg-indigo-500,
+.bg-emerald-500,
+.bg-white:not([class*="/"]) {
+  background-color: #C19A6B !important; /* Caramel / Brass Gold */
+  color: #FFFFFF !important;
+  border: none !important;
+  box-shadow: 0 4px 12px rgba(193, 154, 107, 0.2) !important;
+}
+
+/* Teksty i ikony wewnątrz głównych przycisków zawsze mają kolor biały */
+button.bg-white svg,
+button.bg-white i,
+button#tutorial-next-btn svg,
+button#complete-challenge-main svg,
+button#btn-open-add-goal-modal svg,
+button[class*="bg-indigo-600"] svg,
+button[class*="bg-indigo-500"] svg,
+button[class*="bg-emerald-500"] svg,
+.bg-indigo-600 svg,
+.bg-indigo-500 svg,
+.bg-emerald-500 svg,
+.bg-white:not([class*="/"]) svg {
+  color: #FFFFFF !important;
+}
+
+button.bg-white *,
+button#tutorial-next-btn *,
+button#complete-challenge-main *,
+button#btn-open-add-goal-modal * {
+  color: #FFFFFF !important;
+}
+
+button.bg-white:hover,
+button#tutorial-next-btn:hover,
+button#complete-challenge-main:hover,
+button#btn-open-add-goal-modal:hover,
+.bg-indigo-600:hover,
+.bg-indigo-500:hover {
+  background-color: #B0895A !important; /* Głęboki karmel po najechaniu */
+  color: #FFFFFF !important;
+}
+
+/* Poboczne przyciski (Cofnij, Zamknij) */
+button#tutorial-prev-btn,
+button#tutorial-close-btn {
+  background-color: rgba(30, 57, 50, 0.08) !important;
+  color: #1E3932 !important;
+}
+
+/* 7. Dolna belka nawigacji na telefonie */
+.absolute.bottom-0.inset-x-0 {
+  background-color: #FAF6F0 !important;
+  border-top: 1px solid #EFEAE2 !important;
+  padding-bottom: calc(env(safe-area-inset-bottom) + 12px) !important;
+}
+
+.absolute.bottom-0.inset-x-0 button {
+  color: rgba(30, 57, 50, 0.5) !important;
+}
+
+.absolute.bottom-0.inset-x-0 button svg {
+  color: rgba(30, 57, 50, 0.5) !important;
+  fill: none !important;
+}
+
+.absolute.bottom-0.inset-x-0 button.text-indigo-400,
+.absolute.bottom-0.inset-x-0 button[class*="text-indigo-400"],
+.absolute.bottom-0.inset-x-0 button.text-white {
+  color: #1E3932 !important; /* Ciemnozielony Starbucks dla aktywnej zakładki */
+}
+
+.absolute.bottom-0.inset-x-0 button.text-indigo-400 svg,
+.absolute.bottom-0.inset-x-0 button.text-indigo-400 svg path,
+.absolute.bottom-0.inset-x-0 button[class*="text-indigo-400"] svg,
+.absolute.bottom-0.inset-x-0 button.text-white svg {
+  color: #1E3932 !important;
+  fill: rgba(30, 57, 50, 0.08) !important;
+}
+
+/* 8. Zakładki Społeczności (Publikacje, Znajomi, Prywatne) */
+#community-sub-tabs,
+#community-sub-tabs div {
+  background-color: #EFEAE2 !important; /* Ciepłe latte tło dla całego zasobnika */
+  border: 1px solid rgba(45, 41, 38, 0.08) !important;
+  border-radius: 12px !important;
+}
+
+#community-sub-tabs button {
+  background-color: transparent !important;
+  color: rgba(45, 41, 38, 0.65) !important; /* Muted espresso dla nieaktywnych kafelków */
+  border: none !important;
+  border-radius: 8px !important;
+  font-weight: 600 !important;
+  box-shadow: none !important;
+  transition: all 0.2s ease-in-out !important;
+}
+
+#community-sub-tabs button:hover {
+  background-color: rgba(45, 41, 38, 0.05) !important;
+  color: #1E3932 !important; /* Starbucks green po najechaniu */
+}
+
+/* Wybrany, aktywny kafelek (Publikacje / Znajomi / Prywatne) */
+#community-sub-tabs button[class*="bg-indigo-600"],
+#community-sub-tabs button.bg-indigo-600 {
+  background-color: #1E3932 !important; /* Głęboki leśny zielony Starbucks */
+  color: #FFFFFF !important;
+  box-shadow: 0 4px 12px rgba(30, 57, 50, 0.15) !important;
+}
+
+/* Zapewnienie białego koloru tekstu w aktywnym kafelku */
+#community-sub-tabs button[class*="bg-indigo-600"] *,
+#community-sub-tabs button.bg-indigo-600 * {
+  color: #FFFFFF !important;
+}
+
+/* 9. Kontrolki formularzy (input, textarea, select) */
+input,
+textarea,
+select {
+  background-color: #FFFFFF !important;
+  color: #2D2926 !important;
+  border: 1px solid #EFEAE2 !important;
+}
+
+input:focus,
+textarea:focus,
+select:focus {
+  border-color: #C19A6B !important; /* Karmelowe podświetlenie */
+  outline: none !important;
+}
+
+/* 10. Modale i nakładki */
+.fixed.inset-0.bg-black\/85,
+.fixed.inset-0.bg-black\/80,
+.fixed.inset-0.bg-slate-950\/40,
+.fixed.inset-0.bg-slate-950\/85 {
+  background-color: rgba(45, 41, 38, 0.75) !important; /* Ciepła powiata espresso z blurem */
+}
+
+/* 11. Dedykowana stylizacja dla pływającej ikonki dzwonka powiadomień */
+#bell-notification-btn {
+  background-color: #FFFFFF !important;
+  border: 1px solid #C19A6B !important; /* Eleganckie złoto/karmel Starbucks Reserve */
+  box-shadow: 0 4px 16px rgba(193, 154, 107, 0.15) !important;
+  top: max(calc(env(safe-area-inset-top, 0px) + 14px), 62px) !important;
+}
+
+#bell-notification-btn svg,
+#bell-notification-btn .lucide {
+  color: #C19A6B !important; /* Złoty karmel zamiast czerni */
+}
+
+#bell-notification-btn:hover {
+  background-color: #FAF6F0 !important;
+  border-color: #1E3932 !important;
+}
+
+#bell-notification-btn:hover svg,
+#bell-notification-btn:hover .lucide {
+  color: #1E3932 !important; /* Ciemnozielony po najechaniu */
+}
+
+#bell-notification-btn span {
+  background-color: #E05A47 !important; /* Ciepła terakota na dzwonku powiadomień */
+  color: #FFFFFF !important;
+  border: 2px solid #FAF6F0 !important;
+}
+
+/* 11b. Całkowite wyeliminowanie ciemnych gradientów w sekcji społeczności */
+div[class*="bg-gradient-to-b"].from-slate-900,
+div[class*="bg-gradient-to-b"].to-slate-950,
+.bg-gradient-to-b.from-slate-900.to-slate-950 {
+  background: #FAF6F0 !important;
+  background-image: none !important;
+}
+
+div.bg-gradient-to-br.from-indigo-950\/40,
+.bg-gradient-to-br.from-indigo-950\/40 {
+  background: #FFFFFF !important;
+  background-image: none !important;
+  border-color: #EFEAE2 !important;
+}
+
+/* Wymuszenie jasnego tła w kontenerach wpisów */
+div[id^="post-card-"] {
+  background-color: #FFFFFF !important;
+  border-color: #EFEAE2 !important;
+}
+
+/* 12. Płomień serii dni / licznik streaków */
+.bg-orange-500\/10,
+.bg-amber-500\/10 {
+  background-color: rgba(193, 154, 107, 0.12) !important;
+}
+
+.text-orange-400,
+.text-amber-400,
+.text-yellow-400 {
+  color: #C19A6B !important; /* Złoty karmel */
+}
+
+#dashboard-streak-card .text-slate-500 {
+  color: rgba(45, 41, 38, 0.65) !important;
+}
+
+#dashboard-streak-card .text-white {
+  color: #1E3932 !important;
+}
+
+/* 13. Elegancki pasek przewijania dla rankingu */
+#leaderboard-widget-card div::-webkit-scrollbar {
+  width: 6px;
+}
+#leaderboard-widget-card div::-webkit-scrollbar-track {
+  background: transparent;
+}
+#leaderboard-widget-card div::-webkit-scrollbar-thumb {
+  background-color: rgba(193, 154, 107, 0.3) !important;
+  border-radius: 10px;
+}
+#leaderboard-widget-card div::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(30, 57, 50, 0.3) !important;
+}
+

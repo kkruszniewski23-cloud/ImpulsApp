@@ -1,0 +1,302 @@
+import { Purchases, LOG_LEVEL } from "@revenuecat/purchases-capacitor";
+import { RevenueCatUI } from "@revenuecat/purchases-capacitor-ui";
+import { isNativeApp } from "./api";
+
+// Configuration for RevenueCat
+export const REVENUECAT_CONFIG = {
+  apiKey: (import.meta as any).env.VITE_REVENUECAT_API_KEY || "test_lOMjkymnjoYSuQLUapdlxDlpbLw",
+  entitlementId: "Impuls App Pro",
+  products: {
+    monthly: "monthly",
+    threeMonths: "3Months",
+    sixMonths: "6Months"
+  }
+};
+
+class RevenueCatService {
+  private isInitialized = false;
+
+  /**
+   * Initializes the RevenueCat SDK if running natively.
+   */
+  async initialize(appUserID?: string): Promise<void> {
+    if (this.isInitialized) return;
+
+    const isNative = isNativeApp();
+    console.log(`[RevenueCat] Initializing SDK... Native: ${isNative}, App User ID: ${appUserID || "Anonymous"}`);
+
+    if (!isNative) {
+      console.log("[RevenueCat] Web environment detected. Native initialization bypassed. Enabling web simulation.");
+      this.isInitialized = true;
+      return;
+    }
+
+    try {
+      // Configure LogLevel for debugging during development
+      await Purchases.setLogLevel({ level: LOG_LEVEL.DEBUG });
+
+      // Configure the SDK with API key and optional appUserID
+      await Purchases.configure({
+        apiKey: REVENUECAT_CONFIG.apiKey,
+        appUserID: appUserID || null,
+      });
+
+      this.isInitialized = true;
+      console.log("[RevenueCat] Native SDK configured successfully!");
+    } catch (error) {
+      console.error("[RevenueCat] Error during native SDK configuration:", error);
+    }
+  }
+
+  /**
+   * Logs in the current user with their identified appUserID in RevenueCat.
+   */
+  async logIn(appUserID: string): Promise<{ hasActiveEntitlement: boolean }> {
+    await this.initialize(appUserID);
+
+    console.log(`[RevenueCat] User logging in: ${appUserID}`);
+
+    if (!isNativeApp()) {
+      // Web Simulation
+      const simulatedPro = localStorage.getItem(`is_pro_simulated_${appUserID}`) === "true";
+      return { hasActiveEntitlement: simulatedPro };
+    }
+
+    try {
+      const result = await Purchases.logIn({ appUserID });
+      console.log("[RevenueCat] Logged in successfully. Result:", result);
+
+      const customerInfo = (result as any).customerInfo || result;
+      const entitlements = customerInfo.entitlements?.active || {};
+      const hasActive = REVENUECAT_CONFIG.entitlementId in entitlements;
+
+      return { hasActiveEntitlement: hasActive };
+    } catch (error) {
+      console.error("[RevenueCat] Error logging in user:", error);
+      return { hasActiveEntitlement: false };
+    }
+  }
+
+  /**
+   * Logs out the current user, reverting to an anonymous user ID.
+   */
+  async logOut(): Promise<void> {
+    if (!this.isInitialized) return;
+
+    console.log("[RevenueCat] User logging out");
+
+    if (!isNativeApp()) {
+      return;
+    }
+
+    try {
+      await Purchases.logOut();
+      console.log("[RevenueCat] Logged out successfully");
+    } catch (error) {
+      console.error("[RevenueCat] Error logging out:", error);
+    }
+  }
+
+  /**
+   * Check premium/entitlement status dynamically.
+   */
+  async checkPremiumStatus(appUserID?: string): Promise<boolean> {
+    if (appUserID) {
+      await this.initialize(appUserID);
+    }
+
+    if (!isNativeApp()) {
+      const activeUser = appUserID || "anonymous";
+      return localStorage.getItem(`is_pro_simulated_${activeUser}`) === "true";
+    }
+
+    try {
+      const customerInfo = await Purchases.getCustomerInfo();
+      const activeEntitlements = (customerInfo as any).entitlements?.active || {};
+      const hasActive = REVENUECAT_CONFIG.entitlementId in activeEntitlements;
+      console.log(`[RevenueCat] Entitlement check for "${REVENUECAT_CONFIG.entitlementId}": ${hasActive}`);
+      return hasActive;
+    } catch (error) {
+      console.error("[RevenueCat] Failed to retrieve customer info:", error);
+      return false;
+    }
+  }
+/**
+   * Retrieves detail info of offerings and packages configured in RevenueCat.
+   */
+  async getOfferings(): Promise<any> {
+    if (!isNativeApp()) {
+      // Zwracamy pusty obiekt na Web, aby wyłączyć testowy Paywall w przeglądarce
+      console.log("[RevenueCat] Web environment detected. Paywall disabled - returning empty offerings.");
+      return {
+        current: null,
+        all: {}
+      };
+    }
+
+    try {
+      const offerings = await Purchases.getOfferings();
+      console.log("[RevenueCat] Fetched offerings:", offerings);
+      return offerings;
+    } catch (error) {
+      console.error("[RevenueCat] Failed to fetch offerings:", error);
+      throw error;
+    }
+  }
+
+  /**
+   * Initiate a purchase for a specific RevenueCat Package.
+   */
+  async purchasePackage(pkg: any, appUserID?: string): Promise<boolean> {
+    console.log(`[RevenueCat] Initiating purchase for package: ${pkg.identifier || pkg}`);
+
+    if (!isNativeApp()) {
+      // Web Simulation purchase success flow
+      const activeUser = appUserID || "anonymous";
+      localStorage.setItem(`is_pro_simulated_${activeUser}`, "true");
+      return true;
+    }
+
+    try {
+      const result = await Purchases.purchasePackage({ aPackage: pkg });
+      console.log("[RevenueCat] Purchase completed successfully:", result);
+
+      const customerInfo = (result as any).customerInfo || result;
+      const entitlements = customerInfo.entitlements?.active || {};
+      return REVENUECAT_CONFIG.entitlementId in entitlements;
+    } catch (error: any) {
+      if (error.userCancelled) {
+        console.log("[RevenueCat] Purchase was cancelled by the user.");
+        return false;
+      }
+      console.error("[RevenueCat] Error during purchase flow:", error);
+      throw error;
+    }
+  }
+
+  /**
+   * Restore purchases for returning users.
+   */
+  async restorePurchases(appUserID?: string): Promise<boolean> {
+    console.log("[RevenueCat] Initiating restore purchases");
+
+    if (!isNativeApp()) {
+      const activeUser = appUserID || "anonymous";
+      localStorage.setItem(`is_pro_simulated_${activeUser}`, "true");
+      return true;
+    }
+
+    try {
+      const customerInfo = await Purchases.restorePurchases();
+      const entitlements = (customerInfo as any).entitlements?.active || {};
+      const hasActive = REVENUECAT_CONFIG.entitlementId in entitlements;
+      console.log(`[RevenueCat] Restore completed. Active:`, hasActive);
+      return hasActive;
+    } catch (error) {
+      console.error("[RevenueCat] Error restoring purchases:", error);
+      throw error;
+    }
+  }
+
+  /**
+   * Runs the complete auth gating flow for RevenueCat:
+   * 1. Initializes the SDK with the userId.
+   * 2. Logs in the user.
+   * 3. Checks if they have an active entitlement.
+   * 4. If they DO NOT have an active entitlement, presents the paywall and waits for it to close.
+   * 5. Performs a final check after the paywall closes to verify if they purchased or restored.
+   * 
+   * Returns a boolean indicating if the user has active entitlement after the flow completes.
+   */
+  async runAuthFlow(userId: string): Promise<boolean> {
+    if (!isNativeApp()) {
+      const activeUser = userId || "anonymous";
+      return localStorage.getItem(`is_pro_simulated_${activeUser}`) === "true";
+    }
+
+    try {
+      console.log(`[RevenueCat] Starting auth flow for user: ${userId}`);
+      await this.initialize(userId);
+      const loginResult = await this.logIn(userId);
+      
+      if (loginResult.hasActiveEntitlement) {
+        console.log("[RevenueCat] User already has active entitlement. Bypassing paywall.");
+        return true;
+      }
+      
+      console.log("[RevenueCat] User does not have active entitlement. Presenting native paywall...");
+      await this.presentPaywall();
+      
+      // Post-paywall check: verify status dynamically after modal is dismissed
+      const hasActiveNow = await this.checkPremiumStatus(userId);
+      console.log(`[RevenueCat] Paywall closed. Premium status now: ${hasActiveNow}`);
+      return hasActiveNow;
+    } catch (error) {
+      console.error("[RevenueCat] Error during runAuthFlow:", error);
+      // Graceful degradation: let user in even if RC fails or is cancelled
+      return false;
+    }
+  }
+
+  /**
+   * Present the official native RevenueCat Paywall.
+   */
+  async presentPaywall(): Promise<any> {
+    if (!isNativeApp()) {
+      console.warn("[RevenueCat] Cannot present native paywall on Web. Please use our custom web paywall.");
+      return null;
+    }
+
+    try {
+      const paywallResult = await RevenueCatUI.presentPaywall({
+        displayCloseButton: true
+      });
+      console.log("[RevenueCat] Paywall presentation result:", paywallResult);
+      return paywallResult;
+    } catch (error) {
+      console.error("[RevenueCat] Error presenting native paywall:", error);
+      throw error;
+    }
+  }
+
+  /**
+   * Present the official RevenueCat Paywall only if the user does not have the specified entitlement.
+   */
+  async presentPaywallIfNeeded(): Promise<any> {
+    if (!isNativeApp()) {
+      console.warn("[RevenueCat] Cannot check native paywall on Web.");
+      return null;
+    }
+
+    try {
+      const paywallResult = await RevenueCatUI.presentPaywallIfNeeded({
+        requiredEntitlementIdentifier: REVENUECAT_CONFIG.entitlementId,
+        displayCloseButton: true
+      });
+      console.log("[RevenueCat] Paywall presentation if needed result:", paywallResult);
+      return paywallResult;
+    } catch (error) {
+      console.error("[RevenueCat] Error presenting native paywall if needed:", error);
+      throw error;
+    }
+  }
+
+  /**
+   * Presents the RevenueCat Customer Center for subscription management natively.
+   */
+  async presentCustomerCenter(): Promise<void> {
+    if (!isNativeApp()) {
+      console.warn("[RevenueCat] Customer Center is only available on native platforms.");
+      return;
+    }
+
+    try {
+      await RevenueCatUI.presentCustomerCenter();
+      console.log("[RevenueCat] Customer Center presented.");
+    } catch (error) {
+      console.error("[RevenueCat] Error presenting Customer Center:", error);
+    }
+  }
+}
+
+export const revenueCatService = new RevenueCatService();

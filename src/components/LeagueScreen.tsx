@@ -1,0 +1,488 @@
+import React, { useState, useEffect } from "react";
+import { collection, query, where, orderBy, limit, onSnapshot, doc, updateDoc } from "firebase/firestore";
+import { auth, db } from "../firebase";
+import { UserPreferences, UserStats } from "../types";
+import { Trophy, ArrowUpCircle, ArrowDownCircle, Sparkles, HelpCircle, Clock, Users } from "lucide-react";
+import { motion } from "motion/react";
+
+interface LeagueUser {
+  id: string;
+  name: string;
+  nickname: string;
+  avatarUrl?: string;
+  photoURL?: string;
+  photoUrl?: string;
+  profilePicture?: string;
+  avatar?: string;
+  weeklyXp: number;
+  leagueTier: string;
+  leagueGroupId: string;
+}
+
+interface LeagueScreenProps {
+  user: UserPreferences | null;
+  stats: UserStats | null;
+  onUpdateUserStats?: (updated: Partial<UserStats>) => void;
+  onOpenNotifications?: (text: string) => void;
+}
+
+const TIER_META: Record<string, { name: string; gradient: string; border: string; bg: string; icon: string; text: string }> = {
+  BRONZE: {
+    name: "Brązowa Liga",
+    gradient: "from-amber-700 via-amber-800 to-amber-950",
+    border: "border-amber-700/40",
+    bg: "bg-amber-950/10",
+    text: "text-amber-400",
+    icon: "🥉"
+  },
+  SILVER: {
+    name: "Srebrna Liga",
+    gradient: "from-slate-400 via-slate-500 to-slate-700",
+    border: "border-slate-500/40",
+    bg: "bg-slate-500/10",
+    text: "text-slate-300",
+    icon: "🥈"
+  },
+  GOLD: {
+    name: "Złota Liga",
+    gradient: "from-amber-400 via-yellow-550 to-amber-600",
+    border: "border-amber-500/40",
+    bg: "bg-amber-500/15",
+    text: "text-amber-400",
+    icon: "🥇"
+  },
+  PLATINUM: {
+    name: "Platynowa Liga",
+    gradient: "from-teal-400 via-emerald-500 to-teal-700",
+    border: "border-teal-500/40",
+    bg: "bg-teal-950/20",
+    text: "text-teal-400",
+    icon: "🛡️"
+  },
+  DIAMOND: {
+    name: "Diamentowa Liga",
+    gradient: "from-cyan-400 via-blue-500 to-indigo-600",
+    border: "border-cyan-500/40",
+    bg: "bg-cyan-950/20",
+    text: "text-cyan-400",
+    icon: "💎"
+  }
+};
+
+export default function LeagueScreen({ user, stats, onUpdateUserStats, onOpenNotifications }: LeagueScreenProps) {
+  const [leagueUsers, setLeagueUsers] = useState<LeagueUser[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [countdownStr, setCountdownStr] = useState<string>("");
+  const [showExplanation, setShowExplanation] = useState<boolean>(false);
+  const [avatarErrors, setAvatarErrors] = useState<Record<string, boolean>>({});
+
+  const currentUserUid = auth.currentUser?.uid;
+
+  // Real-time dynamic countdown logic (until next Sunday 23:59:59)
+  useEffect(() => {
+    const updateCountdown = () => {
+      const now = new Date();
+      
+      // Calculate next Sunday
+      const nextSunday = new Date();
+      const currentDay = now.getDay(); // 0 is Sunday, 1 is Monday...
+      const daysUntilSunday = currentDay === 0 ? 0 : 7 - currentDay;
+      
+      nextSunday.setDate(now.getDate() + daysUntilSunday);
+      nextSunday.setHours(23, 59, 59, 999);
+
+      const diffMs = nextSunday.getTime() - now.getTime();
+      
+      if (diffMs <= 0) {
+        setCountdownStr("Rozliczanie wyników...");
+        return;
+      }
+
+      const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+      const diffHrs = Math.floor((diffMs % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+      const diffMins = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
+      const diffSecs = Math.floor((diffMs % (1000 * 60)) / 1000);
+
+      setCountdownStr(`${diffDays} dni, ${diffHrs} godz, ${diffMins} min, ${diffSecs} sek`);
+    };
+
+    updateCountdown();
+    const interval = setInterval(updateCountdown, 1000);
+    return () => clearInterval(interval);
+  }, []);
+
+  // Real-time Firestore Listener
+  useEffect(() => {
+    if (!currentUserUid || !user) return;
+
+    let myTier = user.leagueTier || "BRONZE";
+    let myGroupId = user.leagueGroupId || `bronze_group_1`;
+    let myWeeklyXp = user.weeklyXp || 0;
+
+    // Ensure the initial fields are set in Firestore if not already present
+    if (!user.leagueTier || !user.leagueGroupId || user.weeklyXp === undefined) {
+      const userRef = doc(db, "users", currentUserUid);
+      updateDoc(userRef, {
+        leagueTier: myTier,
+        leagueGroupId: myGroupId,
+        weeklyXp: myWeeklyXp,
+        updatedAt: new Date().toISOString()
+      }).catch((e) => {
+        console.warn("Failed to initialize user's league settings in Firestore:", e);
+      });
+    }
+
+    // Set up Firestore query & real-time snapshot
+    const usersRef = collection(db, "users");
+    const q = query(
+      usersRef,
+      where("leagueGroupId", "==", myGroupId),
+      orderBy("weeklyXp", "desc"),
+      limit(30)
+    );
+
+    setLoading(true);
+
+    let unsubscribeFallback: (() => void) | null = null;
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        const fetchedUsers: LeagueUser[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data();
+          fetchedUsers.push({
+            id: docSnap.id,
+            name: data.name || data.displayName || "Gracz",
+            nickname: data.nickname || data.username || "gracz",
+            avatarUrl: data.avatarUrl || "",
+            photoURL: data.photoURL || "",
+            photoUrl: data.photoUrl || "",
+            profilePicture: data.profilePicture || "",
+            avatar: data.avatar || "",
+            weeklyXp: data.weeklyXp || 0,
+            leagueTier: data.leagueTier || myTier,
+            leagueGroupId: data.leagueGroupId || myGroupId,
+          });
+        });
+
+        // Ensure current user is in the list with newest active state even if they're not in the top 30
+        const meIndex = fetchedUsers.findIndex((u) => u.id === currentUserUid);
+        if (meIndex >= 0) {
+          fetchedUsers[meIndex].weeklyXp = Math.max(fetchedUsers[meIndex].weeklyXp, myWeeklyXp);
+        } else {
+          const anyUser = user as any;
+          fetchedUsers.push({
+            id: currentUserUid,
+            name: user.name || "Ty",
+            nickname: user.nickname || "ja",
+            avatarUrl: user.avatarUrl || "",
+            photoURL: anyUser.photoURL || "",
+            photoUrl: anyUser.photoUrl || "",
+            profilePicture: anyUser.profilePicture || "",
+            avatar: anyUser.avatar || "",
+            weeklyXp: myWeeklyXp,
+            leagueTier: myTier,
+            leagueGroupId: myGroupId,
+          });
+        }
+
+        // Re-sort the list descending
+        const sortedList = fetchedUsers.sort((a, b) => b.weeklyXp - a.weeklyXp);
+        setLeagueUsers(sortedList);
+        setLoading(false);
+      },
+      (error) => {
+        console.error("Firestore leagues onSnapshot error:", error);
+        
+        // Falling back to a non-composite query in case index is not ready yet
+        const fallbackQuery = query(
+          usersRef,
+          where("leagueGroupId", "==", myGroupId)
+        );
+        unsubscribeFallback = onSnapshot(fallbackQuery, (fallbackSnap) => {
+          const fallbackUsers: LeagueUser[] = [];
+          fallbackSnap.forEach((docSnap) => {
+            const data = docSnap.data();
+            fallbackUsers.push({
+              id: docSnap.id,
+              name: data.name || data.displayName || "Gracz",
+              nickname: data.nickname || data.username || "gracz",
+              avatarUrl: data.avatarUrl || "",
+              photoURL: data.photoURL || "",
+              photoUrl: data.photoUrl || "",
+              profilePicture: data.profilePicture || "",
+              avatar: data.avatar || "",
+              weeklyXp: data.weeklyXp || 0,
+              leagueTier: data.leagueTier || myTier,
+              leagueGroupId: data.leagueGroupId || myGroupId,
+            });
+          });
+          const sortedFallback = fallbackUsers.sort((a, b) => b.weeklyXp - a.weeklyXp).slice(0, 30);
+          setLeagueUsers(sortedFallback);
+          setLoading(false);
+        });
+      }
+    );
+
+    return () => {
+      unsubscribe();
+      if (unsubscribeFallback) {
+        unsubscribeFallback();
+      }
+    };
+  }, [user, currentUserUid]);
+
+  const currentTier = user?.leagueTier || "BRONZE";
+  const meta = TIER_META[currentTier] || TIER_META.BRONZE;
+
+  // Helper functions for zoning
+  const getRowStylesAndBanners = (rankIndex: number, isMe: boolean) => {
+    let style = "bg-slate-950/60 border-slate-850/60 hover:bg-slate-950";
+    let icon = null;
+    let zone = "safe";
+
+    // Top 5 (Promotion Zone)
+    if (rankIndex < 5) {
+      style = "bg-emerald-950/15 border-emerald-500/20 hover:bg-emerald-950/25";
+      icon = <ArrowUpCircle className="w-4 h-4 text-emerald-400 shrink-0" />;
+      zone = "promotion";
+    } 
+    // Bottom 5 (Demotion Zone, only if cohort size > 5)
+    else if (rankIndex >= leagueUsers.length - 5 && leagueUsers.length > 5) {
+      style = "bg-red-950/15 border-red-500/20 hover:bg-red-950/25";
+      icon = <ArrowDownCircle className="w-4 h-4 text-red-400 shrink-0" />;
+      zone = "demotion";
+    }
+
+    if (isMe) {
+      style = "bg-indigo-600/15 border-indigo-500 shadow-md ring-1 ring-indigo-500/35 scale-[1.01]";
+    }
+
+    return { style, icon, zone };
+  };
+
+  const myRank = leagueUsers.findIndex(u => u.id === currentUserUid) + 1;
+
+  return (
+    <div className="flex flex-col gap-5 max-w-2xl mx-auto w-full font-sans select-none">
+      
+      {/* 1. Header Banner & Countdown Timer */}
+      <div className={`p-6 rounded-[28px] bg-gradient-to-br ${meta.gradient} border ${meta.border} text-white shadow-xl relative overflow-hidden flex flex-col gap-4`}>
+        {/* Shimmer background decor */}
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(255,255,255,0.12),transparent_40%)] pointer-events-none" />
+        <div className="absolute -right-6 -bottom-6 text-7xl opacity-15 pointer-events-none select-none">
+          {meta.icon}
+        </div>
+
+        <div className="flex items-center justify-between z-10">
+          <div className="flex items-center gap-3">
+            <span className="text-3xl filter drop-shadow">{meta.icon}</span>
+            <div>
+              <span className="text-[10px] font-bold tracking-wider uppercase opacity-80 font-mono">Bieżąca Ranga</span>
+              <h3 className="text-xl font-black tracking-tight">{meta.name}</h3>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowExplanation(!showExplanation)}
+            className="p-2 rounded-full bg-white/10 hover:bg-white/20 transition-all border border-white/15 cursor-pointer text-white"
+            title="Jak działają ligi?"
+          >
+            <HelpCircle className="w-4.5 h-4.5" />
+          </button>
+        </div>
+
+        {/* Live Countdown Banner */}
+        <div className="bg-black/25 backdrop-blur-sm px-4 py-3 rounded-2xl border border-white/10 flex items-center justify-between gap-3 z-10">
+          <div className="flex items-center gap-2">
+            <Clock className="w-4.5 h-4.5 text-indigo-300 animate-pulse" />
+            <span className="text-xs font-bold text-slate-200">Koniec ligi za:</span>
+          </div>
+          <span className="text-xs font-black font-mono tracking-wide text-indigo-300">
+            {countdownStr}
+          </span>
+        </div>
+
+        {/* Mini stats banner */}
+        <div className="grid grid-cols-2 gap-3 text-center z-10 pt-1">
+          <div className="bg-white/5 border border-white/5 p-2 rounded-xl">
+            <span className="text-[9px] font-bold uppercase opacity-60">Twoja Pozycja</span>
+            <p className="text-base font-black text-white">#{myRank > 0 ? myRank : "-"}</p>
+          </div>
+          <div className="bg-white/5 border border-white/5 p-2 rounded-xl">
+            <span className="text-[9px] font-bold uppercase opacity-60">Punkty w lidze</span>
+            <p className="text-base font-black text-indigo-300 font-mono">+{user?.weeklyXp || 0} XP</p>
+          </div>
+        </div>
+      </div>
+
+      {/* 2. Explanatory Accordion (Duolingo rules) */}
+      {showExplanation && (
+        <motion.div
+          initial={{ opacity: 0, y: -10 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="p-5 rounded-[24px] bg-slate-900 border border-slate-800 space-y-3 text-xs text-slate-300 leading-relaxed"
+        >
+          <h4 className="font-extrabold text-white flex items-center gap-1.5 uppercase tracking-wide font-mono text-[10px]">
+            <Sparkles className="w-3.5 h-3.5 text-indigo-400" /> Zasady Lig Globalnych
+          </h4>
+          <p>
+            System Lig to 30-osobowe cotygodniowe zmagania. Wszyscy użytkownicy konkurują zdobywając <strong>XP</strong> za realizację codziennych impulsów, ukończenie sesji focus czy refleksji.
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1.5">
+            <div className="bg-emerald-950/20 border border-emerald-500/20 p-3 rounded-xl">
+              <span className="font-black text-emerald-400 flex items-center gap-1">🥇 Awans (Top 5)</span>
+              <p className="text-[10px] text-slate-400 mt-1">Przejdziesz do kolejnej, bardziej prestiżowej ligi.</p>
+            </div>
+            <div className="bg-slate-950/40 border border-slate-850 p-3 rounded-xl">
+              <span className="font-black text-slate-300 flex items-center gap-1">🛡️ Utrzymanie</span>
+              <p className="text-[10px] text-slate-400 mt-1">Środek stawki gwarantuje pozostanie w obecnej randze.</p>
+            </div>
+            <div className="bg-red-950/20 border border-red-500/20 p-3 rounded-xl">
+              <span className="font-black text-red-400 flex items-center gap-1">🔻 Spadek (Ostatnie 5)</span>
+              <p className="text-[10px] text-slate-400 mt-1">Spadniesz do niższej ligi na następny tydzień.</p>
+            </div>
+          </div>
+          <p className="text-[10px] text-slate-500 italic mt-1 text-center">
+            Podział ligowy: Brązowa → Srebrna → Złota → Platynowa → Diamentowa. Każda runda trwa do niedzieli 23:59!
+          </p>
+        </motion.div>
+      )}
+
+      {/* 3. The 30-Player Leaderboard Grid */}
+      <div className="bg-slate-900 border border-slate-800/80 rounded-[28px] p-4 shadow-xl flex flex-col gap-3">
+        <div className="flex items-center justify-between pb-3 border-b border-slate-850">
+          <div className="flex items-center gap-2">
+            <Users className="w-4 h-4 text-indigo-400" />
+            <span className="text-xs font-black uppercase text-slate-300 font-mono tracking-wider">Grupa Rywalizacyjna</span>
+          </div>
+          <span className="text-[10px] bg-slate-950 px-2.5 py-1 rounded-full border border-slate-850 text-slate-400 font-bold font-mono">
+            Uczestnicy
+          </span>
+        </div>
+
+        {loading ? (
+          <div className="flex flex-col items-center justify-center py-20">
+            <div className="w-8 h-8 border-4 border-indigo-500/20 border-t-indigo-500 rounded-full animate-spin" />
+            <span className="text-xs text-slate-400 mt-3 font-semibold uppercase tracking-wide">Wczytywanie Ligi...</span>
+          </div>
+        ) : leagueUsers.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-16 text-center px-4">
+            <Users className="w-10 h-10 text-slate-600 mb-3 animate-pulse" />
+            <p className="text-sm font-bold text-slate-300">Trwa przypisywanie graczy do Twojej ligi...</p>
+            <p className="text-xs text-slate-500 mt-1">Zaraz rozpocznie się rywalizacja!</p>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-2 max-h-[550px] overflow-y-auto pr-1 scrollbar-none">
+            {leagueUsers.map((leagueUser, index) => {
+              const isMe = leagueUser.id === currentUserUid;
+              const { style, icon } = getRowStylesAndBanners(index, isMe);
+
+              // Broaden the image field extraction
+              const avatarSource = leagueUser.photoURL || leagueUser.avatarUrl || leagueUser.photoUrl || leagueUser.profilePicture || leagueUser.avatar || null;
+
+              // Implement Debugging Console Logs
+              console.log('Avatar check for user:', leagueUser.name, 'URL found:', avatarSource);
+
+              return (
+                <React.Fragment key={leagueUser.id}>
+                  {/* Zone Header Labels for absolute transparency */}
+                  {index === 0 && (
+                    <div className="flex items-center gap-2 px-1 pt-1 pb-1.5 select-none">
+                      <span className="text-[9px] font-extrabold uppercase tracking-widest text-emerald-400 font-mono flex items-center gap-1 bg-emerald-950/40 px-2.5 py-0.5 rounded-full border border-emerald-900/30">
+                        🟢 Strefa Awansu (Top 5)
+                      </span>
+                      <div className="h-px bg-gradient-to-r from-emerald-500/25 to-transparent flex-1" />
+                    </div>
+                  )}
+
+                  {index === 5 && (
+                    <div className="flex items-center gap-2 px-1 pt-4 pb-1.5 select-none">
+                      <span className="text-[9px] font-extrabold uppercase tracking-widest text-slate-400 font-mono flex items-center gap-1 bg-slate-950 px-2.5 py-0.5 rounded-full border border-slate-850">
+                        ⚪ Bezpieczna Strefa
+                      </span>
+                      <div className="h-px bg-gradient-to-r from-slate-500/10 to-transparent flex-1" />
+                    </div>
+                  )}
+
+                  {index === leagueUsers.length - 5 && leagueUsers.length > 5 && (
+                    <div className="flex items-center gap-2 px-1 pt-4 pb-1.5 select-none">
+                      <span className="text-[9px] font-extrabold uppercase tracking-widest text-red-400 font-mono flex items-center gap-1 bg-red-950/40 px-2.5 py-0.5 rounded-full border border-red-900/30">
+                        🔴 Strefa Spadku (Ostatnie 5)
+                      </span>
+                      <div className="h-px bg-gradient-to-r from-red-500/25 to-transparent flex-1" />
+                    </div>
+                  )}
+
+                  <div className={`flex items-center gap-3 p-3 rounded-2xl border transition-all relative ${style}`}>
+                    {/* Index Label / Rank Indicator */}
+                    <div className="w-6 h-6 rounded-lg bg-slate-950/80 text-slate-400 font-mono text-[10px] font-black flex items-center justify-center border border-slate-850 shrink-0">
+                      {index + 1}
+                    </div>
+
+                    {/* Left/Right Directional arrow indicators based on zone */}
+                    {icon}
+
+                    {/* Avatar Bubble */}
+                    <div className="shrink-0 relative">
+                      <div className={`w-10 h-10 rounded-full font-bold border flex items-center justify-center text-xs overflow-hidden ${
+                        isMe 
+                          ? "bg-indigo-500 text-white border-indigo-400" 
+                          : "bg-slate-900 text-slate-400 border-slate-800"
+                      }`}>
+                        {avatarSource && !avatarErrors[leagueUser.id] ? (
+                          <img 
+                            src={avatarSource} 
+                            alt="Avatar" 
+                            className="w-10 h-10 rounded-full object-cover" 
+                            referrerPolicy="no-referrer"
+                            onError={() => {
+                              console.warn("Avatar failed to load for user:", leagueUser.name, "URL:", avatarSource);
+                              setAvatarErrors(prev => ({ ...prev, [leagueUser.id]: true }));
+                            }}
+                          />
+                        ) : (
+                          <span>{leagueUser.name.charAt(0).toUpperCase()}</span>
+                        )}
+                      </div>
+                      {isMe && (
+                        <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 border border-slate-950 animate-pulse" />
+                      )}
+                    </div>
+
+                    {/* Username Details */}
+                    <div className="flex-1 min-w-0 text-left">
+                      <div className="flex items-center gap-1.5">
+                        <span className={`text-xs font-black truncate ${isMe ? "text-indigo-300" : "text-slate-100"}`}>
+                          {leagueUser.name}
+                        </span>
+                        {isMe && (
+                          <span className="px-1.5 py-0.2 rounded text-[8px] bg-indigo-500 text-white font-mono font-extrabold uppercase shrink-0">
+                            TY
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[9px] font-mono font-bold text-slate-500 uppercase tracking-wide mt-0.5">
+                        @{leagueUser.nickname}
+                      </p>
+                    </div>
+
+                    {/* Score / Weekly XP value */}
+                    <div className="text-right shrink-0">
+                      <span className="text-[8px] font-bold text-slate-500 uppercase tracking-wider block">XP W TYM TYGODNIU</span>
+                      <span className={`text-sm font-black font-mono ${isMe ? "text-indigo-400" : "text-slate-200"}`}>
+                        +{leagueUser.weeklyXp} XP
+                      </span>
+                    </div>
+
+                  </div>
+                </React.Fragment>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+    </div>
+  );
+}

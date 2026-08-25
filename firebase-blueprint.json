@@ -1,0 +1,672 @@
+{
+  "entities": {
+    "UserPublic": {
+      "title": "UserPublic",
+      "description": "Public user stats and profile options.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "User visible name"
+        },
+        "level": {
+          "type": "integer",
+          "description": "User gamified level"
+        },
+        "xp": {
+          "type": "integer",
+          "description": "Experience points"
+        },
+        "streak": {
+          "type": "integer",
+          "description": "Consecutive days count"
+        },
+        "completedCount": {
+          "type": "integer",
+          "description": "Total completed daily challenges"
+        },
+        "interests": {
+          "type": "array",
+          "description": "Interests list selected on onboarding"
+        },
+        "goals": {
+          "type": "array",
+          "description": "Active goals list selected on onboarding"
+        },
+        "difficulty": {
+          "type": "string",
+          "description": "Level of challenge difficulty selected"
+        },
+        "ageRange": {
+          "type": "string",
+          "description": "Age bracket"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "paymentPlan": {
+          "type": "string",
+          "description": "Premium tier identifier (none, monthly, lifetime)"
+        },
+        "premiumPlan": {
+          "type": "string",
+          "description": "Indicates if premium is active (free, premium)"
+        },
+        "subscriptionStartDate": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When active subscription started"
+        },
+        "subscriptionCancelled": {
+          "type": "boolean",
+          "description": "Has user cancelled active subscription"
+        },
+        "subscriptionEndDate": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When canceled subscription will expire"
+        },
+        "notifications_enabled": {
+          "type": "boolean",
+          "description": "True if user consented to push notifications"
+        },
+        "current_streak": {
+          "type": "integer",
+          "description": "Current active streak of user"
+        },
+        "last_app_open_date": {
+          "type": "string",
+          "description": "ISO date string of last system app open"
+        },
+        "notification_token": {
+          "type": "string",
+          "description": "FCM or push token register for device"
+        },
+        "notification_time": {
+          "type": "string",
+          "description": "User's preferred hour for receiving reminders (HH:MM format, e.g. '16:00')"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp"
+        },
+        "avatarUrl": {
+          "type": "string",
+          "description": "URL of the user's uploaded avatar or profile picture"
+        },
+        "aiInsight": {
+          "type": "string",
+          "description": "The current smart AI insight generated for this user."
+        },
+        "email": {
+          "type": "string",
+          "description": "The user's email address"
+        },
+        "emailLowercase": {
+          "type": "string",
+          "description": "The user's email address in lowercase format for case-insensitive lookup"
+        },
+        "isGoldenDay": {
+          "type": "boolean",
+          "description": "Whether today is a golden day for the user"
+        },
+        "xpMultiplier": {
+          "type": "integer",
+          "description": "Current active multiplier"
+        },
+        "goldenDayDate": {
+          "type": "string",
+          "description": "The date when the last golden day was assigned"
+        },
+        "weeklyXp": {
+          "type": "integer",
+          "description": "The weekly accumulated experience points"
+        },
+        "lastXpUpdateWeek": {
+          "type": "string",
+          "description": "Week key when weekly XP was last updated"
+        },
+        "walkthroughCompleted": {
+          "type": "boolean",
+          "description": "Whether the user has completed the onboarding walkthrough"
+        },
+        "isRestDayActive": {
+          "type": "boolean",
+          "description": "Whether the user is currently on a streak-preserving rest day"
+        },
+        "restDayDate": {
+          "type": "string",
+          "description": "The calendar date when the rest day was activated"
+        },
+        "availableRestDays": {
+          "type": "integer",
+          "description": "Count of rest days available for user"
+        },
+        "leagueTier": {
+          "type": "string",
+          "description": "The league tier of the user"
+        },
+        "leagueGroupId": {
+          "type": "string",
+          "description": "The specific group ID of the user within their league tier"
+        }
+      },
+      "required": [
+        "name",
+        "level",
+        "xp",
+        "streak"
+      ]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Personally Identifiable Information isolated for privacy.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email"
+        },
+        "phone": {
+          "type": "string"
+        },
+        "isEmailConfirmed": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "isEmailConfirmed"]
+    },
+    "FeedPost": {
+      "title": "FeedPost",
+      "description": "A community feed publication.",
+      "type": "object",
+      "properties": {
+        "authorId": {
+          "type": "string"
+        },
+        "authorName": {
+          "type": "string"
+        },
+        "authorLevel": {
+          "type": "integer"
+        },
+        "content": {
+          "type": "string"
+        },
+        "category": {
+          "type": "string"
+        },
+        "likes": {
+          "type": "integer"
+        },
+        "commentsCount": {
+          "type": "integer"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["private", "friends", "public"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["authorId", "authorName", "content", "visibility", "createdAt"]
+    },
+    "FeedComment": {
+      "title": "FeedComment",
+      "description": "A comment left on a community post.",
+      "type": "object",
+      "properties": {
+        "authorId": {
+          "type": "string"
+        },
+        "authorName": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["authorId", "authorName", "content", "createdAt"]
+    },
+    "PostLike": {
+      "title": "PostLike",
+      "description": "Indicator of user liking a post",
+      "type": "object",
+      "properties": {
+        "liked": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["liked", "createdAt"]
+    },
+    "SmartGoal": {
+      "title": "SmartGoal",
+      "description": "A personal SMART goal set by the user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "measurable": {
+          "type": "string"
+        },
+        "achievable": {
+          "type": "string"
+        },
+        "relevance": {
+          "type": "string"
+        },
+        "category": {
+          "type": "string"
+        },
+        "targetDate": {
+          "type": "string"
+        },
+        "steps": {
+          "type": "array"
+        },
+        "progress": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "title", "createdAt"]
+    },
+    "DailyReflection": {
+      "title": "DailyReflection",
+      "description": "Reflections written by the user upon challenge completion.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string"
+        },
+        "challengeId": {
+          "type": "string"
+        },
+        "challengeTitle": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "sharedWithPartner": {
+          "type": "boolean"
+        },
+        "sharedWithCoach": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "challengeId", "challengeTitle", "content", "createdAt"]
+    },
+    "InAppNotification": {
+      "title": "InAppNotification",
+      "description": "An in-app notification for a user when their post is liked or commented.",
+      "type": "object",
+      "properties": {
+        "recipientId": {
+          "type": "string"
+        },
+        "senderName": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "postId": {
+          "type": "string"
+        },
+        "commentText": {
+          "type": "string"
+        },
+        "postContentSnippet": {
+          "type": "string"
+        },
+        "read": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["recipientId", "senderName", "type", "postId", "postContentSnippet", "read", "createdAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "A report filed against a post with offensive or incorrect contents.",
+      "type": "object",
+      "properties": {
+        "postId": {
+          "type": "string"
+        },
+        "reportedBy": {
+          "type": "string"
+        },
+        "reporterName": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "explanation": {
+          "type": "string"
+        },
+        "postContent": {
+          "type": "string"
+        },
+        "postAuthor": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["postId", "reportedBy", "reporterName", "reason", "postContent", "postAuthor", "createdAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "A persistent friend request in the system between two users.",
+      "type": "object",
+      "properties": {
+        "senderId": {
+          "type": "string"
+        },
+        "senderNickname": {
+          "type": "string"
+        },
+        "senderName": {
+          "type": "string"
+        },
+        "receiverId": {
+          "type": "string"
+        },
+        "receiverNickname": {
+          "type": "string"
+        },
+        "receiverName": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "rejected"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["senderId", "senderNickname", "receiverId", "receiverNickname", "status", "createdAt"]
+    },
+    "HashedPhone": {
+      "title": "HashedPhone",
+      "description": "A secure, privacy-preserving lookup linking a SHA-256 phoned hash to a user identity.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "User Document ID"
+        },
+        "name": {
+          "type": "string",
+          "description": "Public name associated"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "name", "createdAt"]
+    },
+    "DeletionFeedback": {
+      "title": "DeletionFeedback",
+      "description": "User feedback when deleting the account.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "comments": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["reason", "createdAt"]
+    },
+    "DailyTask": {
+      "title": "DailyTask",
+      "description": "A daily task record for a user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "user_id": {
+          "type": "string"
+        },
+        "task_description": {
+          "type": "string"
+        },
+        "date": {
+          "type": "string"
+        },
+        "is_completed": {
+          "type": "boolean"
+        }
+      },
+      "required": ["id", "user_id", "date"]
+    },
+    "NotificationLog": {
+      "title": "NotificationLog",
+      "description": "Record of a sent push notification.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "user_id": {
+          "type": "string"
+        },
+        "notification_type": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "sent_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "opened": {
+          "type": "boolean"
+        }
+      },
+      "required": ["id", "user_id", "notification_type", "title", "body", "sent_at"]
+    },
+    "TimelineItem": {
+      "title": "TimelineItem",
+      "description": "An entry in a user's chronological feed timeline.",
+      "type": "object",
+      "properties": {
+        "postId": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "authorId": {
+          "type": "string"
+        },
+        "authorName": {
+          "type": "string"
+        }
+      },
+      "required": ["postId", "createdAt", "authorId", "authorName"]
+    },
+    "Duel": {
+      "title": "Duel",
+      "description": "A gamified 1v1 PvP duel challenge between two users.",
+      "type": "object",
+      "properties": {
+        "player1Id": { "type": "string" },
+        "player1Name": { "type": "string" },
+        "player1Nickname": { "type": "string" },
+        "player1Avatar": { "type": "string" },
+        "player1Level": { "type": "integer" },
+        "player1Streak": { "type": "integer" },
+        "player1Progress": { "type": "integer" },
+        "player2Id": { "type": "string" },
+        "player2Name": { "type": "string" },
+        "player2Nickname": { "type": "string" },
+        "player2Avatar": { "type": "string" },
+        "player2Level": { "type": "integer" },
+        "player2Streak": { "type": "integer" },
+        "player2Progress": { "type": "integer" },
+        "challengeTitle": { "type": "string" },
+        "category": { "type": "string" },
+        "xpPool": { "type": "integer" },
+        "player1XpBet": { "type": "integer" },
+        "player2XpBet": { "type": "integer" },
+        "physicalStakes": { "type": "array" },
+        "status": { "type": "string" },
+        "lastActionBy": { "type": "string" },
+        "proposedAddedXp": { "type": "integer" },
+        "proposedReward": { "type": "string" },
+        "winnerId": { "type": "string" },
+        "winnerName": { "type": "string" },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "minimumDurationHours": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["player1Id", "player2Id", "challengeTitle", "xpPool", "status"]
+    },
+    "DailyReview": {
+      "title": "DailyReview",
+      "description": "User's recorded daily energy level reviews.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string"
+        },
+        "energyLevel": {
+          "type": "integer"
+        },
+        "submittedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "date": {
+          "type": "string"
+        }
+      },
+      "required": ["userId", "energyLevel", "submittedAt", "date"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserPublic",
+      "description": "User public stats and profile options readable by everyone."
+    },
+    "/users/{userId}/timeline/{postId}": {
+      "schema": "TimelineItem",
+      "description": "A personal chronological index of posts fanned out to the user."
+    },
+    "/users/{userId}/private/pii": {
+      "schema": "UserPrivate",
+      "description": "Personally identifiable details isolated securely (accessible owner only)."
+    },
+    "/posts/{postId}": {
+      "schema": "FeedPost",
+      "description": "All feed posts including public, private, and friends posts."
+    },
+    "/posts/{postId}/likes/{userId}": {
+      "schema": "PostLike",
+      "description": "Underlying post likes subcollection preventing content update race conditions."
+    },
+    "/posts/{postId}/comments/{commentId}": {
+      "schema": "FeedComment",
+      "description": "Comments attached to posts."
+    },
+    "/goals/{goalId}": {
+      "schema": "SmartGoal",
+      "description": "Personal target goals set by the user."
+    },
+    "/reflections/{reflectionId}": {
+      "schema": "DailyReflection",
+      "description": "Daily post-completion reflections of individual users."
+    },
+    "/notifications/{notificationId}": {
+      "schema": "InAppNotification",
+      "description": "In-app notifications loaded for the logged-in user."
+    },
+    "/reports/{reportId}": {
+      "schema": "Report",
+      "description": "Reports filed by users for incorrect feed post contents."
+    },
+    "/friend_requests/{requestId}": {
+      "schema": "FriendRequest",
+      "description": "Database-wide friend relations and request entries."
+    },
+    "/hashed_phones/{phoneHash}": {
+      "schema": "HashedPhone",
+      "description": "One-way secure SHA-256 phone hash index for contact-book matching."
+    },
+    "/deletions_feedback/{feedbackId}": {
+      "schema": "DeletionFeedback",
+      "description": "Feedback provided by users during account deletion"
+    },
+    "/daily_tasks/{taskId}": {
+      "schema": "DailyTask",
+      "description": "Daily tasks track representation"
+    },
+    "/notification_logs/{logId}": {
+      "schema": "NotificationLog",
+      "description": "Sent push notification log history"
+    },
+    "/duels/{duelId}": {
+      "schema": "Duel",
+      "description": "Gamified PvP duel challenges between team members."
+    },
+    "/dailyReviews/{reviewId}": {
+      "schema": "DailyReview",
+      "description": "User's daily energy tracking reviews."
+    }
+  }
+}
