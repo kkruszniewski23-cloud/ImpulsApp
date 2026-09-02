@@ -2651,7 +2651,11 @@ export default function App() {
     } catch (error: any) {
       console.error("Google Auth Error", error);
       setGoogleAuthErrorDetail(error?.code || error?.message || String(error));
-      setShowGoogleMockSelection(true);
+      if (import.meta.env.DEV) {
+        setShowGoogleMockSelection(true);
+      } else {
+        setLoginError("Logowanie przez Google nie powiodło się. Spróbuj ponownie.");
+      }
     }
   };
 
@@ -2764,7 +2768,11 @@ export default function App() {
     } catch (error: any) {
       console.error("Apple Auth Error", error);
       setGoogleAuthErrorDetail(error?.code || error?.message || String(error));
-      setShowGoogleMockSelection(true);
+      if (import.meta.env.DEV) {
+        setShowGoogleMockSelection(true);
+      } else {
+        setLoginError("Logowanie przez Apple nie powiodło się. Spróbuj ponownie.");
+      }
     }
   };
 
@@ -4448,78 +4456,6 @@ export default function App() {
     setSubscriptionEndDate(null);
     setSubscriptionStartDate(null);
 
-    // Check if trying to sign in as Piotr and proactively auto-register/sign-in in Firebase
-    if (emailKey === "piotr@example.com" && loginPassword === "123456") {
-      try {
-        // Try to sign in first
-        const credentials = await signInWithEmailAndPassword(auth, "piotr@example.com", "123456");
-        const userId = credentials.user.uid;
-        const userDoc = await getDoc(doc(db, "users", userId));
-        if (!userDoc.exists()) {
-          const newPublicProfile = {
-            name: "Piotr",
-            nickname: "piotr",
-            nicknameLowercase: "piotr",
-            interests: ["Rozwój osobisty", "Programowanie", "Zdrowy tryb życia"],
-            goals: ["Chcę podnieść swoją produktywność", "Nauczyć się nowych umiejętności"],
-            ageRange: "25-34",
-            difficulty: "intermediate",
-            level: 1,
-            xp: 0,
-            streak: 0,
-            completedCount: 0,
-            badges: DEFAULT_BADGES,
-            avatarUrl: "",
-            updatedAt: new Date().toISOString()
-          };
-          const newPrivatePii = {
-            email: "piotr@example.com",
-            phone: "",
-            isEmailConfirmed: true,
-            updatedAt: new Date().toISOString()
-          };
-          await setDoc(doc(db, "users", userId), newPublicProfile);
-          await setDoc(doc(db, "users", userId, "private", "pii"), newPrivatePii);
-        }
-      } catch (authErr: any) {
-        if (authErr.code === "auth/user-not-found" || authErr.code === "auth/invalid-credential" || authErr.code === "auth/invalid-login-credentials") {
-          try {
-            const credentials = await createUserWithEmailAndPassword(auth, "piotr@example.com", "123456");
-            const userId = credentials.user.uid;
-            const newPublicProfile = {
-              name: "Piotr",
-              nickname: "piotr",
-              nicknameLowercase: "piotr",
-              interests: ["Rozwój osobisty", "Programowanie", "Zdrowy tryb życia"],
-              goals: ["Chcę podnieść swoją produktywność", "Nauczyć się nowych umiejętności"],
-              ageRange: "25-34",
-              difficulty: "intermediate",
-              level: 1,
-              xp: 0,
-              streak: 0,
-              completedCount: 0,
-              badges: DEFAULT_BADGES,
-              avatarUrl: "",
-              updatedAt: new Date().toISOString()
-            };
-            const newPrivatePii = {
-              email: "piotr@example.com",
-              phone: "",
-              isEmailConfirmed: true,
-              updatedAt: new Date().toISOString()
-            };
-            await setDoc(doc(db, "users", userId), newPublicProfile);
-            await setDoc(doc(db, "users", userId, "private", "pii"), newPrivatePii);
-          } catch (regErr) {
-            console.warn("Registration of Piotr failed, will use fallback mock:", regErr);
-          }
-        } else {
-          console.warn("Sign in of Piotr failed, will use fallback mock:", authErr);
-        }
-      }
-    }
-    
-    // Find matching account in database or Krzysztof demo
     try {
       const credentials = await signInWithEmailAndPassword(auth, loginEmail, loginPassword);
       const userId = credentials.user.uid;
@@ -4610,78 +4546,8 @@ export default function App() {
         triggerAlert("Ukończ konfigurację profilu.");
       }
     } catch (error: any) {
-      console.warn("Real Firebase email auth failed, trying fallback credentials", error);
-      
-      // Piotr Demo Account Fallback
-      if (emailKey === "piotr@example.com" && loginPassword === "123456") {
-        const mockUser: UserPreferences = {
-          name: "Piotr",
-          nickname: "piotr",
-          email: "piotr@example.com",
-          interests: ["Rozwój osobisty", "Programowanie", "Zdrowy tryb życia"],
-          goals: ["Chcę podnieść swoją produktywność", "Nauczyć się nowych umiejętności"],
-          ageRange: "25-34",
-          difficulty: "intermediate"
-        };
-        const mockStats: UserStats = {
-          level: 1,
-          xp: 0,
-          streak: 0,
-          completedCount: 0,
-          badges: DEFAULT_BADGES
-        };
-        setUser(mockUser);
-        setStats(mockStats);
-        setIsEmailConfirmed(true);
-        setIsRegistered(true);
-        setShowLogin(false);
-        
-        await checkDailyChallengeAndGenerateIfNeeded(mockUser, 0, 0, null, []);
-        triggerAlert("Zalogowano pomyślnie na konto Piotr! 🎉");
-        return;
-      }
+      console.warn("Firebase email auth failed", error);
 
-      // Krzysztof Demo Account Fallback
-      if (emailKey === "krzysztof@example.com" && loginPassword === "123456") {
-        const mockUser: UserPreferences = {
-          name: "Krzysztof",
-          email: "krzysztof@example.com",
-          interests: ["Biznes", "Produktywność", "Fitness"],
-          goals: ["Budować lepsze codzienne nawyki", "Awansować w karierze"],
-          ageRange: "25-34",
-          difficulty: "intermediate"
-        };
-        const mockStats: UserStats = {
-          level: 2,
-          xp: 140,
-          streak: 3,
-          completedCount: 4,
-          badges: DEFAULT_BADGES.map((b, i) => i === 0 ? { ...b, unlockedAt: new Date().toISOString() } : b)
-        };
-        setUser(mockUser);
-        setStats(mockStats);
-        setIsEmailConfirmed(true);
-        setIsRegistered(true);
-        setShowLogin(false);
-        
-        let loadedChallenge: Challenge | null = null;
-        const savedChallenge = localStorage.getItem("dc_challenge");
-        if (savedChallenge) {
-          try {
-            loadedChallenge = JSON.parse(savedChallenge);
-          } catch (e) {}
-        }
-        let loadedDrawn: Challenge[] = [];
-        const savedDrawn = localStorage.getItem("dc_drawn_challenges");
-        if (savedDrawn) {
-          try {
-            loadedDrawn = JSON.parse(savedDrawn);
-          } catch (e) {}
-        }
-        await checkDailyChallengeAndGenerateIfNeeded(mockUser, 3, 4, loadedChallenge, loadedDrawn);
-        triggerAlert("Zalogowano pomyślnie na konto demo!");
-        return;
-      }
       if (
         error?.code === "auth/invalid-credential" ||
         error?.code === "auth/invalid-login-credentials" ||
@@ -5669,7 +5535,7 @@ export default function App() {
           </>
         )}
 
-        {showGoogleMockSelection && (
+        {import.meta.env.DEV && showGoogleMockSelection && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-5 bg-black/85 backdrop-blur-xs select-none">
             <div className="w-full max-w-xs rounded-[24px] bg-slate-900 border border-slate-800 p-6 flex flex-col shadow-2xl relative text-center font-sans">
               <button 

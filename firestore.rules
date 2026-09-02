@@ -31,6 +31,8 @@ service cloud.firestore {
         && (!data.keys().hasAny(['xp']) || (data.xp is int || data.xp is float || data.xp == null))
         && (!data.keys().hasAny(['streak']) || (data.streak is int || data.streak is float || data.streak == null))
         && (!data.keys().hasAny(['avatarUrl']) || (data.avatarUrl is string && data.avatarUrl.size() <= 2000000))
+        && (!data.keys().hasAny(['photoURL']) || (data.photoURL is string && data.photoURL.size() <= 2000000))
+        && (!data.keys().hasAny(['photoUrl']) || (data.photoUrl is string && data.photoUrl.size() <= 2000000))
         && (!data.keys().hasAny(['notification_time']) || (data.notification_time is string && data.notification_time.size() <= 100))
         && (!data.keys().hasAny(['email']) || (data.email is string && data.email.size() <= 300))
         && (!data.keys().hasAny(['emailLowercase']) || (data.emailLowercase is string && data.emailLowercase.size() <= 300))
@@ -48,7 +50,16 @@ service cloud.firestore {
         && (!data.keys().hasAny(['restDayDate']) || (data.restDayDate is string || data.restDayDate == null))
         && (!data.keys().hasAny(['availableRestDays']) || (data.availableRestDays is int || data.availableRestDays is float || data.availableRestDays == null))
         && (!data.keys().hasAny(['leagueTier']) || (data.leagueTier is string || data.leagueTier == null))
-        && (!data.keys().hasAny(['leagueGroupId']) || (data.leagueGroupId is string || data.leagueGroupId == null));
+        && (!data.keys().hasAny(['leagueGroupId']) || (data.leagueGroupId is string || data.leagueGroupId == null))
+        && (!data.keys().hasAny(['bodyXp']) || (data.bodyXp is int || data.bodyXp is float || data.bodyXp == null))
+        && (!data.keys().hasAny(['mindXp']) || (data.mindXp is int || data.mindXp is float || data.mindXp == null))
+        && (!data.keys().hasAny(['workXp']) || (data.workXp is int || data.workXp is float || data.workXp == null))
+        && (!data.keys().hasAny(['bodyLevel']) || (data.bodyLevel is int || data.bodyLevel is float || data.bodyLevel == null))
+        && (!data.keys().hasAny(['mindLevel']) || (data.mindLevel is int || data.mindLevel is float || data.mindLevel == null))
+        && (!data.keys().hasAny(['workLevel']) || (data.workLevel is int || data.workLevel is float || data.workLevel == null))
+        && (!data.keys().hasAny(['totalBodyXp']) || (data.totalBodyXp is int || data.totalBodyXp is float || data.totalBodyXp == null))
+        && (!data.keys().hasAny(['totalMindXp']) || (data.totalMindXp is int || data.totalMindXp is float || data.totalMindXp == null))
+        && (!data.keys().hasAny(['totalWorkXp']) || (data.totalWorkXp is int || data.totalWorkXp is float || data.totalWorkXp == null));
     }
 
     // Isolated PII split collection
@@ -153,7 +164,15 @@ service cloud.firestore {
 
     // A. Users collection
     match /users/{userId} {
-      allow read: if true;
+      // Was `allow read: if true` -- the entire user directory (emails, phone
+      // numbers, friend graphs, AI-generated insights) was readable by anyone
+      // on the internet without an account. Requiring sign-in and capping list
+      // size closes the anonymous bulk-export vector. Fully separating contact
+      // fields (email/phone/notification_token/aiInsight) out of this public
+      // document is a larger follow-up (touches friend-matching + notification
+      // code paths), tracked for the next stage.
+      allow get: if isSignedIn();
+      allow list: if isSignedIn() && request.query.limit <= 50;
       allow create: if isOwner(userId) && isValidId(userId) 
                     && request.resource.data.keys().hasAll(['name', 'level', 'xp', 'streak'])
                     && isValidUserPublic(request.resource.data);
@@ -164,7 +183,9 @@ service cloud.firestore {
                       'notifications_enabled', 'current_streak', 'last_app_open_date', 'notification_token', 'created_at', 'avatarUrl', 'notification_time', 'isBanned', 'email', 'emailLowercase',
                       'monthlyXp', 'lastXpUpdateMonth', 'lastCompletedAt', 'aiInsight',
                       'isGoldenDay', 'xpMultiplier', 'goldenDayDate', 'weeklyXp', 'lastXpUpdateWeek',
-                      'walkthroughCompleted', 'isRestDayActive', 'restDayDate', 'availableRestDays', 'leagueTier', 'leagueGroupId'
+                      'walkthroughCompleted', 'isRestDayActive', 'restDayDate', 'availableRestDays', 'leagueTier', 'leagueGroupId',
+                      'bodyXp', 'mindXp', 'workXp', 'bodyLevel', 'mindLevel', 'workLevel', 'totalBodyXp', 'totalMindXp', 'totalWorkXp',
+                      'photoURL', 'photoUrl'
                     ])) || (
                       // Action: React to posts and update author's legacy level and experience points
                       isSignedIn() && isValidId(userId)

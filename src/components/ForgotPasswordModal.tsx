@@ -1,8 +1,6 @@
 import React, { useState } from "react";
 import { Mail, User, Lock, X, AlertCircle, CheckCircle2, Loader } from "lucide-react";
 import { getApiUrl } from "../utils/api";
-import { collection, query, where, getDocs, limit } from "firebase/firestore";
-import { db } from "../firebase";
 
 interface ForgotPasswordModalProps {
   isOpen: boolean;
@@ -31,17 +29,6 @@ export default function ForgotPasswordModal({ isOpen, onClose, triggerAlert }: F
     setSuccess(null);
 
     try {
-      // 1. Walidacja na froncie - czy taki pseudonim istnieje w bazie Firestore
-      const cleanNickname = nickname.trim().toLowerCase();
-      const usersRef = collection(db, "users");
-      const q = query(usersRef, where("nicknameLowercase", "==", cleanNickname), limit(1));
-      const querySnapshot = await getDocs(q);
-
-      if (querySnapshot.empty) {
-        throw new Error("Podany pseudonim nie został znaleziony w bazie danych. Upewnij się, że wpisałeś go poprawnie.");
-      }
-
-      // 2. Jeśli istnieje, wysyłamy żądanie do API
       const response = await fetch(getApiUrl("/api/password-reset"), {
         method: "POST",
         headers: {
@@ -59,9 +46,9 @@ export default function ForgotPasswordModal({ isOpen, onClose, triggerAlert }: F
         throw new Error(data.error || "Wystąpił błąd podczas resetowania hasła.");
       }
 
-      setSuccess("Nowe bezpieczne hasło tymczasowe zostało pomyślnie wysłane na Twój adres e-mail!");
+      setSuccess(data.message || "Jeśli podane dane są poprawne, wysłaliśmy link do zresetowania hasła na Twój adres e-mail.");
       if (triggerAlert) {
-        triggerAlert("Wysłano nowe hasło tymczasowe! 🔑");
+        triggerAlert("Sprawdź skrzynkę e-mail! 📧");
       }
       setEmail("");
       setNickname("");
@@ -92,7 +79,7 @@ export default function ForgotPasswordModal({ isOpen, onClose, triggerAlert }: F
           </div>
           <h3 className="text-xl font-bold text-white">Odzyskiwanie hasła</h3>
           <p className="text-xs text-slate-400 mt-1.5 max-w-xs leading-relaxed">
-            Podaj adres e-mail oraz swój unikalny pseudonim. Zweryfikujemy dane i prześlemy nowe, bezpieczne hasło tymczasowe na Twój e-mail.
+            Podaj adres e-mail oraz swój unikalny pseudonim. Jeśli dane się zgadzają, wyślemy na Twój e-mail bezpieczny link do zresetowania hasła.
           </p>
         </div>
 

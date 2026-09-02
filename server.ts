@@ -1,6 +1,7 @@
 import express from "express";
 import path from "path";
 import fs from "fs";
+import crypto from "crypto";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, Type } from "@google/genai";
 import dotenv from "dotenv";
@@ -731,17 +732,15 @@ app.post("/api/send-code", async (req, res) => {
   const existingRecord = verificationCodes.get(cleanEmail);
   
   if (lastSent && (now - lastSent < 10000) && existingRecord && existingRecord.expiresAt > now) {
-    console.log(`[AUTH-OTP-DEDUPLICATED] Reusing code for ${cleanEmail} to avoid duplicate send: ${existingRecord.code}`);
+    console.log(`[AUTH-OTP-DEDUPLICATED] Reusing existing code for ${cleanEmail}, not resending.`);
     return res.json({
       success: true,
-      method: "sandbox", // treat it gracefully or use previous
-      code: existingRecord.code,
       message: "Kod weryfikacyjny został już niedawno wysłany. Sprawdź swoją pocztę!"
     });
   }
 
   emailLastSentAt.set(cleanEmail, now);
-  const code = Math.floor(100000 + Math.random() * 900000).toString();
+  const code = crypto.randomInt(100000, 1000000).toString();
   
   // Store code for 15 minutes
   verificationCodes.set(cleanEmail, {
@@ -815,13 +814,9 @@ app.post("/api/send-code", async (req, res) => {
       });
       return res.json({ success: true, method: "resend", message: "Kod weryfikacyjny został wysłany za pomocą usługi Resend! Sprawdź pocztę." });
     } catch (resendError: any) {
-      console.error("Resend error, fell back to sandbox format:", resendError);
-      return res.json({
-        success: true,
-        method: "sandbox",
-        code,
-        message: `Błąd Resend: ${resendError.message || resendError}. Kod wygenerowano w trybie awaryjnym.`
-      });
+      console.error("Resend error while sending verification code:", resendError);
+      verificationCodes.delete(cleanEmail);
+      return res.status(500).json({ error: "Nie udało się wysłać wiadomości e-mail. Spróbuj ponownie później." });
     }
   } else if (smtpHost && smtpHost.trim() !== "") {
     try {
@@ -844,23 +839,27 @@ app.post("/api/send-code", async (req, res) => {
       });
       return res.json({ success: true, method: "smtp", message: "Kod weryfikacyjny został wysłany na Twój adres e-mail (SMTP)!" });
     } catch (smtpError: any) {
-      console.error("SMTP error, fell back to sandbox format:", smtpError);
-      return res.json({
-        success: true,
-        method: "sandbox",
-        code,
-        message: `Błąd SMTP: ${smtpError.message || smtpError}. Kod wygenerowano w trybie awaryjnym.`
-      });
+      console.error("SMTP error while sending verification code:", smtpError);
+      verificationCodes.delete(cleanEmail);
+      return res.status(500).json({ error: "Nie udało się wysłać wiadomości e-mail. Spróbuj ponownie później." });
     }
   }
 
-  // Fallback sandbox mode when no email keys/SMTP settings are declared in secrets
-  return res.json({
-    success: true,
-    method: "sandbox",
-    code,
-    message: "Aplikacja jest uruchomiona w trybie piaskownicy w AI Studio. Twój kod weryfikacyjny wygenerowano lokalnie."
-  });
+  // No email provider configured. Never leak the code to the client in production;
+  // only surface it in server logs, and only when not running in production.
+  if (process.env.NODE_ENV !== "production") {
+    console.warn(`[AUTH-OTP][DEV] Brak skonfigurowanego dostawcy e-mail. Kod dla ${cleanEmail}: ${code}`);
+    return res.json({
+      success: true,
+      method: "sandbox",
+      code,
+      message: "Tryb deweloperski: brak skonfigurowanego dostawcy e-mail, kod widoczny tylko lokalnie."
+    });
+  }
+
+  console.error(`[AUTH-OTP] Brak skonfigurowanego dostawcy e-mail (RESEND_API_KEY/SMTP_HOST) w środowisku produkcyjnym.`);
+  verificationCodes.delete(cleanEmail);
+  return res.status(500).json({ error: "Usługa e-mail nie jest obecnie dostępna. Spróbuj ponownie później." });
 });
 
 app.post("/api/verify-code", (req, res) => {
@@ -871,11 +870,6 @@ app.post("/api/verify-code", (req, res) => {
 
   const cleanEmail = email.toLowerCase().trim();
   const cleanCode = code.trim();
-
-  // Master override for standard demo/guest credentials
-  if (cleanCode === "123456") {
-    return res.json({ success: true, message: "Kod demonstracyjny pomyślnie zweryfikowany!" });
-  }
 
   const record = verificationCodes.get(cleanEmail);
   if (!record) {
@@ -975,35 +969,16 @@ app.post("/api/password-reset", async (req, res) => {
   const cleanEmail = email.toLowerCase().trim();
   const cleanNickname = nickname.toLowerCase().trim();
 
-  // Generate robust random secure temporary password meeting onboarding requirements
-  // (length 12, at least 1 lowercase, 1 uppercase, 1 digit, and 1 special char)
-  const generateTempPassword = (): string => {
-    const lowercase = "abcdefghijklmnopqrstuvwxyz";
-    const uppercase = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    const digits = "0123456789";
-    const special = "!@#$%^&*";
-    
-    let pass = "";
-    // Guaranteed to have at least 2 of each
-    for (let i = 0; i < 2; i++) {
-      pass += lowercase.charAt(Math.floor(Math.random() * lowercase.length));
-      pass += uppercase.charAt(Math.floor(Math.random() * uppercase.length));
-      pass += digits.charAt(Math.floor(Math.random() * digits.length));
-      pass += special.charAt(Math.floor(Math.random() * special.length));
-    }
-    // Fill up the rest with random characters from all sets to reach length 12
-    const allChars = lowercase + uppercase + digits + special;
-    for (let i = 0; i < 4; i++) {
-      pass += allChars.charAt(Math.floor(Math.random() * allChars.length));
-    }
-    // Shuffle the characters
-    return pass.split('').sort(() => 0.5 - Math.random()).join('');
-  };
-  const tempPassword = generateTempPassword();
+  // Always respond with the same generic message whether or not the account
+  // exists, so this endpoint cannot be used to enumerate registered accounts.
+  const genericSuccess = () => res.json({
+    success: true,
+    message: "Jeśli podane dane są poprawne, wysłaliśmy link do zresetowania hasła na powiązany adres e-mail."
+  });
 
-  let uid = null;
+  let uid: string | null = null;
   let userData: any = { nickname: cleanNickname, name: cleanNickname };
-  let isSandboxFallback = false;
+  let resetLink: string;
 
   try {
     const firestore = getFirestoreInstance();
@@ -1016,7 +991,8 @@ app.post("/api/password-reset", async (req, res) => {
     const snapshot = await usersRef.where("nicknameLowercase", "==", cleanNickname).get();
 
     if (snapshot.empty) {
-      return res.status(404).json({ error: "Podany pseudonim nie istnieje w bazie danych." });
+      console.warn(`[PASSWORD-RESET] Attempt for unknown nickname: ${cleanNickname}`);
+      return genericSuccess();
     }
 
     // 2. We found the user public profile, now retrieve the UID
@@ -1025,40 +1001,32 @@ app.post("/api/password-reset", async (req, res) => {
 
     // 3. Fetch the private subcollection document /users/{uid}/private/pii to verify email matches
     const piiDoc = await usersRef.doc(uid).collection("private").doc("pii").get();
-    if (!piiDoc.exists) {
-      return res.status(404).json({ error: "Konto użytkownika nie zostało w pełni skonfigurowane." });
-    }
-
     const piiData = piiDoc.data();
     const storedEmail = String(piiData?.email || "").trim().toLowerCase();
 
-    if (storedEmail !== cleanEmail) {
-      return res.status(404).json({ error: "Podany adres e-mail nie pasuje do tego konta." });
+    if (!piiDoc.exists || storedEmail !== cleanEmail) {
+      console.warn(`[PASSWORD-RESET] Email mismatch for nickname: ${cleanNickname}`);
+      return genericSuccess();
     }
 
-    // 5. Update user password in Firebase Auth using Firebase Admin SDK
+    // 4. Generate a signed, short-lived password reset link via Firebase Admin SDK.
+    // Only whoever controls the account's actual inbox can complete the reset —
+    // knowing the (public) nickname + email pair is no longer sufficient by itself.
     const adminAppInstance = getFirebaseAdmin();
     if (!adminAppInstance) {
       throw new Error("Usługa autoryzacji Admin SDK nie jest dostępna.");
     }
-    await getAuth(adminAppInstance).updateUser(uid, { password: tempPassword });
-    console.log(`[PASSWORD-RESET] Auth password updated successfully for user ${uid}.`);
+    resetLink = await getAuth(adminAppInstance).generatePasswordResetLink(cleanEmail);
+    console.log(`[PASSWORD-RESET] Reset link generated for user ${uid}.`);
 
   } catch (err: any) {
-    console.error("[PASSWORD-RESET] Error performing full Firestore/Auth admin update:", err);
-    // If SMTP or Resend is configured, we must fail instead of sending a useless email with a broken password
-    const hasEmailConfig = (process.env.RESEND_API_KEY && process.env.RESEND_API_KEY !== "MY_RESEND_API_KEY") || 
-                           (process.env.SMTP_HOST && process.env.SMTP_HOST.trim() !== "");
-    if (hasEmailConfig) {
-      return res.status(500).json({ 
-        error: `Błąd serwera (Admin SDK): Nie można zaktualizować hasła w bazie autoryzacji. Skonfiguruj uprawnienia i włącz Identity Toolkit API w projekcie GCP. Szczegóły: ${err.message || err}` 
-      });
-    }
-    // Otherwise, we allow sandbox simulation fallback
-    isSandboxFallback = true;
+    console.error("[PASSWORD-RESET] Error generating reset link:", err);
+    return res.status(500).json({
+      error: "Wystąpił błąd podczas przetwarzania żądania. Spróbuj ponownie później."
+    });
   }
 
-  // 6. Send email using Resend
+  // 5. Send email using Resend
   const resendKey = process.env.RESEND_API_KEY;
   const senderEmail = "password@impulsapp.pl";
 
@@ -1084,21 +1052,22 @@ app.post("/api/password-reset", async (req, res) => {
 
 
         <!-- Content -->
-        <h2 style="font-size: 20px; font-weight: 700; color: #1E293B; margin: 0 0 12px 0;">Twoje nowe hasło tymczasowe</h2>
+        <h2 style="font-size: 20px; font-weight: 700; color: #1E293B; margin: 0 0 12px 0;">Zresetuj swoje hasło</h2>
         <p style="font-size: 14px; line-height: 1.6; color: #475569; margin: 0 0 28px 0;">
           Witaj, <strong>@${userData.nickname || userData.name || cleanNickname}</strong>!<br>
-          Otrzymaliśmy prośbę o zresetowanie hasła do Twojego konta. Wygenerowaliśmy dla Ciebie nowe, bezpieczne hasło tymczasowe:
+          Otrzymaliśmy prośbę o zresetowanie hasła do Twojego konta. Kliknij poniższy przycisk, aby ustawić nowe hasło. Link jest ważny przez ograniczony czas.
         </p>
 
-        <!-- Password Display -->
-        <div style="background-color: #FFFFFF; border: 2px solid #C5A059; border-radius: 16px; padding: 20px 10px; margin: 0 auto 28px auto; width: 100%; max-width: 280px; box-shadow: 0 4px 12px rgba(197, 160, 89, 0.05);">
-          <span style="font-family: 'JetBrains Mono', 'Fira Code', Consolas, Monaco, monospace; font-size: 22px; font-weight: 800; letter-spacing: 0.08em; color: #E05A47; display: block; text-align: center;">${tempPassword}</span>
+        <!-- Reset Link Button -->
+        <div style="margin: 0 auto 28px auto;">
+          <a href="${resetLink}" style="display: inline-block; background-color: #E05A47; color: #FFFFFF; text-decoration: none; font-weight: 800; font-size: 14px; letter-spacing: 0.04em; padding: 14px 32px; border-radius: 12px;">Zresetuj hasło</a>
         </div>
 
         <!-- Additional Info -->
         <p style="font-size: 12px; line-height: 1.6; color: #64748B; margin: 0 0 24px 0;">
-          Zalecamy zalogowanie się za pomocą tego hasła i natychmiastową jego zmianę w ustawieniach swojego profilu na bezpieczniejsze i łatwiejsze do zapamiętania.<br>
-          Jeżeli to nie Ty wysłałeś prośbę, zalecamy zmianę hasła dla bezpieczeństwa.
+          Jeżeli przycisk nie działa, skopiuj ten link do przeglądarki:<br>
+          <span style="word-break: break-all; color: #475569;">${resetLink}</span><br><br>
+          Jeżeli to nie Ty wysłałeś tę prośbę, możesz bezpiecznie zignorować tę wiadomość — Twoje hasło nie zostanie zmienione.
         </p>
 
         <!-- Divider -->
@@ -1119,35 +1088,18 @@ app.post("/api/password-reset", async (req, res) => {
       await resend.emails.send({
         from: senderEmail,
         to: cleanEmail,
-        subject: "Impuls: Twoje nowe hasło tymczasowe 🔑",
-        text: `Witaj!\n\nTwoje nowe hasło tymczasowe to: ${tempPassword}\n\nZaloguj się i zmień je w profilu.`,
+        subject: "Impuls: Zresetuj swoje hasło",
+        text: `Witaj!\n\nKliknij w link, aby zresetować hasło: ${resetLink}\n\nJeżeli to nie Ty wysłałeś tę prośbę, zignoruj tę wiadomość.`,
         html: emailHtml
       });
-      
-      if (isSandboxFallback) {
-        return res.json({ 
-          success: true, 
-          sandbox: true,
-          message: `Nowe hasło zostało wysłane na podany adres e-mail! (Tryb demonstracyjny: e-mail został wysłany przez Resend, lecz baza Auth nie została zmodyfikowana z powodu ograniczeń uprawnień kontenera).` 
-        });
-      }
-      
-      return res.json({ success: true, message: "Nowe hasło zostało wysłane na podany adres e-mail." });
+      return genericSuccess();
     } catch (sendError: any) {
-      console.error("[PASSWORD-RESET] Error sending email via Resend:", sendError);
-      return res.json({
-        success: true,
-        sandbox: true,
-        message: `Błąd wysyłania e-maila (${sendError.message}). Twoje nowe hasło tymczasowe (tryb piaskownicy) to: ${tempPassword}`
-      });
+      console.error("[PASSWORD-RESET] Error sending reset email via Resend:", sendError);
+      return res.status(500).json({ error: "Nie udało się wysłać wiadomości e-mail. Spróbuj ponownie później." });
     }
   } else {
-    console.warn("[PASSWORD-RESET] Resend API Key is missing or invalid. Returning sandbox simulation response.");
-    return res.json({ 
-      success: true, 
-      sandbox: true,
-      message: `[TRYB PIASKOWNICY] Nowe hasło tymczasowe dla @${userData.nickname || userData.name || cleanNickname} to: ${tempPassword}`
-    });
+    console.error("[PASSWORD-RESET] Resend API Key is missing or invalid; cannot deliver reset link.");
+    return res.status(500).json({ error: "Usługa e-mail nie jest obecnie skonfigurowana. Skontaktuj się z pomocą techniczną." });
   }
 });
 
