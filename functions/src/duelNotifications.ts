@@ -1,12 +1,18 @@
 import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 import { logger } from "firebase-functions";
-import { db, messaging } from "./admin";
+import { db, messaging, FIRESTORE_DATABASE_ID } from "./admin";
 
 /**
  * Fires when a duel's status transitions to 'pending_ultimatum' (a player
  * raised the stake) and pushes an FCM notification to the other player.
+ *
+ * Must pin `database` explicitly: Firestore triggers default to listening
+ * on "(default)", and this project has no default database (only the named
+ * one), so an unpinned trigger fails deployment outright (a 404 looking up
+ * "(default)" while resolving the trigger's region) rather than silently
+ * listening to the wrong place.
  */
-export const onDuelStakeRaised = onDocumentUpdated("duels/{duelId}", async (event) => {
+export const onDuelStakeRaised = onDocumentUpdated({ document: "duels/{duelId}", database: FIRESTORE_DATABASE_ID }, async (event) => {
   const beforeData = event.data?.before.data();
   const afterData = event.data?.after.data();
   if (!beforeData || !afterData) {

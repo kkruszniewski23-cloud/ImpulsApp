@@ -11,7 +11,7 @@ const app = getApps().length === 0 ? initializeApp() : getApps()[0];
 // `firestoreDatabaseId`; kept as a constant here (not a secret) because Cloud
 // Functions only deploys the contents of this `functions/` directory, so a
 // relative import reaching outside it would not be packaged at deploy time.
-const FIRESTORE_DATABASE_ID = "ai-studio-f680c667-a822-416e-bd4c-82eacf1f67dd";
+export const FIRESTORE_DATABASE_ID = "ai-studio-f680c667-a822-416e-bd4c-82eacf1f67dd";
 
 export const db = getFirestore(app, FIRESTORE_DATABASE_ID);
 export const messaging = getMessaging(app);
