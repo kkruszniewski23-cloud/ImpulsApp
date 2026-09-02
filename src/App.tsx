@@ -1833,7 +1833,7 @@ export default function App() {
   ) => {
     if (!auth.currentUser) {
       const todayStr = new Date().toDateString();
-      const mockEmail = customUser.email || "guest@daily.pl";
+      const mockEmail = customUser.email || "guest@example.com";
       const savedMockGDate = localStorage.getItem(`mock_gdate_${mockEmail}`);
       let isGolden = false;
       let multiplier = 1;
@@ -1926,7 +1926,7 @@ export default function App() {
           console.error("Failed to clear old challenge on new day:", e);
         }
       } else {
-        const mockEmail = customUser.email || "guest@daily.pl";
+        const mockEmail = customUser.email || "guest@example.com";
         localStorage.setItem(`mock_gdate_${mockEmail}`, todayDate);
         localStorage.setItem(`mock_isgolden_${mockEmail}`, String(isGolden));
         localStorage.setItem(`mock_multiplier_${mockEmail}`, String(multiplier));
@@ -4449,10 +4449,10 @@ export default function App() {
     setSubscriptionStartDate(null);
 
     // Check if trying to sign in as Piotr and proactively auto-register/sign-in in Firebase
-    if (emailKey === "piotr@daily.pl" && loginPassword === "123456") {
+    if (emailKey === "piotr@example.com" && loginPassword === "123456") {
       try {
         // Try to sign in first
-        const credentials = await signInWithEmailAndPassword(auth, "piotr@daily.pl", "123456");
+        const credentials = await signInWithEmailAndPassword(auth, "piotr@example.com", "123456");
         const userId = credentials.user.uid;
         const userDoc = await getDoc(doc(db, "users", userId));
         if (!userDoc.exists()) {
@@ -4473,7 +4473,7 @@ export default function App() {
             updatedAt: new Date().toISOString()
           };
           const newPrivatePii = {
-            email: "piotr@daily.pl",
+            email: "piotr@example.com",
             phone: "",
             isEmailConfirmed: true,
             updatedAt: new Date().toISOString()
@@ -4484,7 +4484,7 @@ export default function App() {
       } catch (authErr: any) {
         if (authErr.code === "auth/user-not-found" || authErr.code === "auth/invalid-credential" || authErr.code === "auth/invalid-login-credentials") {
           try {
-            const credentials = await createUserWithEmailAndPassword(auth, "piotr@daily.pl", "123456");
+            const credentials = await createUserWithEmailAndPassword(auth, "piotr@example.com", "123456");
             const userId = credentials.user.uid;
             const newPublicProfile = {
               name: "Piotr",
@@ -4503,7 +4503,7 @@ export default function App() {
               updatedAt: new Date().toISOString()
             };
             const newPrivatePii = {
-              email: "piotr@daily.pl",
+              email: "piotr@example.com",
               phone: "",
               isEmailConfirmed: true,
               updatedAt: new Date().toISOString()
@@ -4613,11 +4613,11 @@ export default function App() {
       console.warn("Real Firebase email auth failed, trying fallback credentials", error);
       
       // Piotr Demo Account Fallback
-      if (emailKey === "piotr@daily.pl" && loginPassword === "123456") {
+      if (emailKey === "piotr@example.com" && loginPassword === "123456") {
         const mockUser: UserPreferences = {
           name: "Piotr",
           nickname: "piotr",
-          email: "piotr@daily.pl",
+          email: "piotr@example.com",
           interests: ["Rozwój osobisty", "Programowanie", "Zdrowy tryb życia"],
           goals: ["Chcę podnieść swoją produktywność", "Nauczyć się nowych umiejętności"],
           ageRange: "25-34",
@@ -4642,10 +4642,10 @@ export default function App() {
       }
 
       // Krzysztof Demo Account Fallback
-      if (emailKey === "krzysztof@daily.pl" && loginPassword === "123456") {
+      if (emailKey === "krzysztof@example.com" && loginPassword === "123456") {
         const mockUser: UserPreferences = {
           name: "Krzysztof",
-          email: "krzysztof@daily.pl",
+          email: "krzysztof@example.com",
           interests: ["Biznes", "Produktywność", "Fitness"],
           goals: ["Budować lepsze codzienne nawyki", "Awansować w karierze"],
           ageRange: "25-34",
@@ -4705,47 +4705,6 @@ export default function App() {
         setLoginError(`Błąd logowania Firebase: ${error?.message || error}`);
       }
     }
-  };
-
-  const handleQuickDemoLogin = async () => {
-    const mockUser: UserPreferences = {
-      name: "Krzysztof",
-      email: "krzysztof@daily.pl",
-      interests: ["Biznes", "Produktywność", "Fitness"],
-      goals: ["Budować lepsze codzienne nawyki", "Awansować w karierze"],
-      ageRange: "25-34",
-      difficulty: "intermediate"
-    };
-    const mockStats: UserStats = {
-      level: 2,
-      xp: 140,
-      streak: 3,
-      completedCount: 4,
-      badges: DEFAULT_BADGES.map((b, i) => i === 0 ? { ...b, unlockedAt: new Date().toISOString() } : b)
-    };
-    setUser(mockUser);
-    setStats(mockStats);
-    setIsEmailConfirmed(true);
-    setIsRegistered(true);
-    setShowLogin(false);
-    setShowOnboarding(false);
-
-    let loadedChallenge: Challenge | null = null;
-    const savedChallenge = localStorage.getItem("dc_challenge");
-    if (savedChallenge) {
-      try {
-        loadedChallenge = JSON.parse(savedChallenge);
-      } catch (e) {}
-    }
-    let loadedDrawn: Challenge[] = [];
-    const savedDrawn = localStorage.getItem("dc_drawn_challenges");
-    if (savedDrawn) {
-      try {
-        loadedDrawn = JSON.parse(savedDrawn);
-      } catch (e) {}
-    }
-    await checkDailyChallengeAndGenerateIfNeeded(mockUser, 3, 4, loadedChallenge, loadedDrawn);
-    triggerAlert("Zalogowano pomyślnie na konto demo! 🎉");
   };
 
   const handleRedirectToVerification = (email: string) => {
@@ -4907,17 +4866,6 @@ export default function App() {
                       className="w-full py-3.5 rounded-full bg-indigo-600 hover:bg-indigo-550 text-white font-bold text-center text-sm tracking-wider uppercase shadow-lg shadow-indigo-500/10 cursor-pointer font-sans"
                     >
                       Zaloguj się
-                    </button>
-                  </div>
-
-                  <div className="pt-2">
-                    <button
-                      id="quick-demo-login"
-                      type="button"
-                      onClick={handleQuickDemoLogin}
-                      className="w-full py-3 rounded-full border border-dashed border-indigo-500/40 bg-indigo-950/20 hover:bg-indigo-950/40 text-indigo-400 font-bold text-center text-xs tracking-wider uppercase shadow-lg shadow-indigo-500/10 cursor-pointer font-sans transition-all flex items-center justify-center gap-2"
-                    >
-                      Szybkie logowanie demo 🚀
                     </button>
                   </div>
 
@@ -5678,15 +5626,7 @@ export default function App() {
                   </p>
                 </div>
 
-                <div className="bg-slate-950/40 p-3 rounded-2xl border border-slate-850">
-                  <h4 className="font-bold text-white mb-1 flex items-center gap-1.5">
-                    <span className="text-[10px] bg-indigo-500/20 text-indigo-400 px-1.5 py-0.5 rounded font-mono">3</span>
-                    Alternatywne Szybkie Logowanie E-mail
-                  </h4>
-                  <p className="text-[11px] text-slate-400">
-                    Możesz też skorzystać z przycisku <span className="text-white font-bold">"Szybkie logowanie demo 🚀"</span> lub zarejestrować się e-mailem/hasłem. Działa to od razu bez otwierania dodatkowych okien w przeglądarce!
-                  </p>
-                </div>
+
               </div>
 
               {/* Action button */}
@@ -5751,27 +5691,27 @@ export default function App() {
                 <button
                   onClick={async () => {
                     setShowGoogleMockSelection(false);
-                    await handleMockGoogleLogin("Krzysztof", "krzysztof@daily.pl", "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=150&q=80");
+                    await handleMockGoogleLogin("Krzysztof", "krzysztof@example.com", "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=150&q=80");
                   }}
                   className="w-full py-2.5 rounded-xl bg-slate-950 border border-slate-850 hover:bg-slate-800 text-xs font-bold text-slate-200 transition-all text-left px-4 flex items-center gap-3 cursor-pointer"
                 >
                   <div className="w-6 h-6 rounded-full bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-[10px] font-black text-indigo-400">KK</div>
                   <div className="flex flex-col text-left">
                     <span className="font-bold text-white text-[11px]">Krzysztof Kowalski</span>
-                    <span className="text-[9px] text-slate-500">krzysztof@daily.pl</span>
+                    <span className="text-[9px] text-slate-500">krzysztof@example.com</span>
                   </div>
                 </button>
                 <button
                   onClick={async () => {
                     setShowGoogleMockSelection(false);
-                    await handleMockGoogleLogin("Piotr", "piotr@daily.pl", "https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?auto=format&fit=crop&w=150&q=80");
+                    await handleMockGoogleLogin("Piotr", "piotr@example.com", "https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?auto=format&fit=crop&w=150&q=80");
                   }}
                   className="w-full py-2.5 rounded-xl bg-slate-950 border border-slate-850 hover:bg-slate-800 text-xs font-bold text-slate-200 transition-all text-left px-4 flex items-center gap-3 cursor-pointer"
                 >
                   <div className="w-6 h-6 rounded-full bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-[10px] font-black text-emerald-400">PW</div>
                   <div className="flex flex-col text-left">
                     <span className="font-bold text-white text-[11px]">Piotr Wiśniewski</span>
-                    <span className="text-[9px] text-slate-500">piotr@daily.pl</span>
+                    <span className="text-[9px] text-slate-500">piotr@example.com</span>
                   </div>
                 </button>
               </div>

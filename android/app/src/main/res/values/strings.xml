@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">Impuls</string>
     <string name="title_activity_main">Impuls</string>
-    <string name="package_name">com.example.impuls</string>
-    <string name="custom_url_scheme">com.example.impuls</string>
+    <string name="package_name">com.impuls</string>
+    <string name="custom_url_scheme">com.impuls</string>
     <string name="default_web_client_id">783538008441-d7vlil5cdhe006miskqt3fpqdig6ooub.apps.googleusercontent.com</string>
 </resources>

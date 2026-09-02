@@ -97,7 +97,7 @@ export function getUserProfileData(
     return {
       name: dbUser.name,
       nickname: dbUser.nickname || normalized,
-      email: dbUser.email || `${(dbUser.nickname || dbUser.name).toLowerCase().replace(/\s+/g, ".")}@daily.pl`,
+      email: dbUser.email || `${(dbUser.nickname || dbUser.name).toLowerCase().replace(/\s+/g, ".")}@example.com`,
       interests: dbUser.interests || [],
       goals: dbUser.goals || [],
       level: level,

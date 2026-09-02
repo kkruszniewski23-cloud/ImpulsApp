@@ -1,4 +1,4 @@
-package com.example.impuls;
+package com.impuls;
 
 import com.getcapacitor.BridgeActivity;
 

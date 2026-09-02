@@ -1,0 +1,40 @@
+{
+  "project_info": {
+    "project_number": "783538008441",
+    "firebase_url": "https://crypto-cirrus-ncf5x-default-rtdb.europe-west1.firebasedatabase.app",
+    "project_id": "crypto-cirrus-ncf5x",
+    "storage_bucket": "crypto-cirrus-ncf5x.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:783538008441:android:a54b21f924516158857fa8",
+        "android_client_info": {
+          "package_name": "com.example.impuls"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "783538008441-d7vlil5cdhe006miskqt3fpqdig6ooub.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDbvICZ2_TZwKrww_AJtvSmaNb04U_HDso"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "783538008441-d7vlil5cdhe006miskqt3fpqdig6ooub.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
