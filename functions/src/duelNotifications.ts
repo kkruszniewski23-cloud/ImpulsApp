@@ -1,0 +1,81 @@
+import { onDocumentUpdated } from "firebase-functions/v2/firestore";
+import { logger } from "firebase-functions";
+import { db, messaging } from "./admin";
+
+/**
+ * Fires when a duel's status transitions to 'pending_ultimatum' (a player
+ * raised the stake) and pushes an FCM notification to the other player.
+ */
+export const onDuelStakeRaised = onDocumentUpdated("duels/{duelId}", async (event) => {
+  const beforeData = event.data?.before.data();
+  const afterData = event.data?.after.data();
+  if (!beforeData || !afterData) {
+    return null;
+  }
+
+  const becamePendingUltimatum =
+    beforeData.status !== "pending_ultimatum" && afterData.status === "pending_ultimatum";
+  if (!becamePendingUltimatum) {
+    return null;
+  }
+
+  const lastActionBy = afterData.lastActionBy;
+  if (!lastActionBy) {
+    logger.warn("lastActionBy is missing in the updated duel document.");
+    return null;
+  }
+
+  const targetUserId = lastActionBy === afterData.player1Id ? afterData.player2Id : afterData.player1Id;
+  const challengerName = lastActionBy === afterData.player1Id ? afterData.player1Name : afterData.player2Name;
+  if (!targetUserId) {
+    logger.warn("Could not determine target user ID.");
+    return null;
+  }
+
+  try {
+    const userDoc = await db.collection("users").doc(targetUserId).get();
+    if (!userDoc.exists) {
+      logger.warn(`User profile for target user ${targetUserId} does not exist.`);
+      return null;
+    }
+
+    const userData = userDoc.data() ?? {};
+    const fcmToken = userData.notification_token || userData.fcmToken;
+    const notificationsEnabled = userData.notifications_enabled !== false;
+
+    if (!fcmToken || !notificationsEnabled) {
+      return null;
+    }
+
+    const message = {
+      token: fcmToken,
+      notification: {
+        title: "⚡ Stawka w górę!",
+        body: `${challengerName || "Twój rywal"} podbił stawkę w Waszym pojedynku! Reaguj, albo stracisz XP!`,
+      },
+      data: {
+        type: "duel_ultimatum",
+        duelId: event.params.duelId,
+      },
+    };
+
+    const response = await messaging.send(message);
+
+    const logId = `log-fcm-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+    await db.collection("notification_logs").doc(logId).set({
+      id: logId,
+      user_id: targetUserId,
+      notification_type: "duel_ultimatum",
+      title: message.notification.title,
+      body: message.notification.body,
+      sent_at: new Date().toISOString(),
+      opened: false,
+      fcm_message_id: response,
+    });
+
+    return response;
+  } catch (error) {
+    logger.error(`Error sending FCM push notification to user ${targetUserId}:`, error);
+    return null;
+  }
+});

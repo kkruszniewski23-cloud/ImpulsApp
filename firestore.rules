@@ -173,13 +173,20 @@ service cloud.firestore {
       // code paths), tracked for the next stage.
       allow get: if isSignedIn();
       allow list: if isSignedIn() && request.query.limit <= 50;
-      allow create: if isOwner(userId) && isValidId(userId) 
+      allow create: if isOwner(userId) && isValidId(userId)
                     && request.resource.data.keys().hasAll(['name', 'level', 'xp', 'streak'])
-                    && isValidUserPublic(request.resource.data);
+                    && isValidUserPublic(request.resource.data)
+                    // New accounts must start unpaid -- premiumPlan/paymentPlan are
+                    // otherwise only ever set by the RevenueCat webhook (Admin SDK,
+                    // bypasses these rules entirely), never granted by the client.
+                    && (!request.resource.data.keys().hasAny(['premiumPlan']) || request.resource.data.premiumPlan == 'free')
+                    && (!request.resource.data.keys().hasAny(['paymentPlan']) || request.resource.data.paymentPlan == 'none');
       allow update: if isAdmin() || (isOwner(userId) && isValidId(userId) && isValidUserPublic(request.resource.data)
+                    // paymentPlan/premiumPlan/subscription* are deliberately absent
+                    // from this list -- only the RevenueCat webhook (Admin SDK) may
+                    // write them now. See Milestone B of the audit remediation plan.
                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                       'name', 'level', 'xp', 'streak', 'completedCount', 'interests', 'goals', 'difficulty', 'ageRange', 'updatedAt', 'badges', 'nickname', 'currentChallenge', 'drawnChallengesThisDay', 'contactsShared', 'phone', 'friends', 'savedQuotes',
-                      'paymentPlan', 'premiumPlan', 'subscriptionStartDate', 'subscriptionCancelled', 'subscriptionEndDate',
                       'notifications_enabled', 'current_streak', 'last_app_open_date', 'notification_token', 'created_at', 'avatarUrl', 'notification_time', 'isBanned', 'email', 'emailLowercase',
                       'monthlyXp', 'lastXpUpdateMonth', 'lastCompletedAt', 'aiInsight',
                       'isGoldenDay', 'xpMultiplier', 'goldenDayDate', 'weeklyXp', 'lastXpUpdateWeek',

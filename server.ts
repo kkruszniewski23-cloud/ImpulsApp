@@ -624,63 +624,6 @@ app.get("/api/leaderboards", (req, res) => {
   });
 });
 
-// 7. Stripe API Integration
-app.post("/api/create-checkout-session", async (req, res) => {
-  const { plan, email } = req.body;
-  const stripeKey = process.env.STRIPE_SECRET_KEY;
-
-  if (!stripeKey || stripeKey.trim() === "" || stripeKey.includes("PLACEHOLDER")) {
-    console.warn("STRIPE_SECRET_KEY is not defined. Falling back to Simulated Stripe Checkout.");
-    return res.json({
-      simulated: true,
-      message: "STRIPE_SECRET_KEY is not set. We will use a simulated success redirect.",
-      url: `?payment_success=true&plan=${plan}`
-    });
-  }
-
-  try {
-    const { default: Stripe } = await import("stripe");
-    const stripe = new Stripe(stripeKey);
-
-    const domain = process.env.APP_URL || req.headers.origin || "http://localhost:3000";
-
-    const lineItems = [
-      {
-        price_data: {
-          currency: "pln",
-          product_data: {
-            name: plan === "monthly" ? "Daily Challenge AI - Abonament Miesięczny VIP" : "Daily Challenge AI - Dostęp Dożywotni VIP 💎",
-            description: plan === "monthly" ? "Miesięczny dostęp do spersonalizowanych wyzwań oraz funkcji społecznościowych" : "Dożywotnia licencja na pełny zestaw funkcji oraz bezpłatne aktualizacje",
-          },
-          unit_amount: plan === "monthly" ? 1000 : 19900, // 10.00 PLN or 199.00 PLN
-          ...(plan === "monthly"
-            ? {
-                recurring: {
-                  interval: "month" as const,
-                },
-              }
-            : {}),
-        },
-        quantity: 1,
-      },
-    ];
-
-    const session = await stripe.checkout.sessions.create({
-      payment_method_types: plan === "monthly" ? ["card"] : ["card", "blik"],
-      line_items: lineItems,
-      mode: plan === "monthly" ? "subscription" : "payment",
-      customer_email: email,
-      success_url: `${domain}?payment_success=true&plan=${plan}&session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${domain}?payment_cancelled=true`,
-    });
-
-    res.json({ url: session.url });
-  } catch (error: any) {
-    console.error("Error creating Stripe checkout session:", error);
-    res.status(500).json({ error: error.message });
-  }
-});
-
 // Local cancellations storage for administrator review
 interface CancellationFeedback {
   email: string;

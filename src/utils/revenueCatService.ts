@@ -1,10 +1,12 @@
 import { Purchases, LOG_LEVEL } from "@revenuecat/purchases-capacitor";
 import { RevenueCatUI } from "@revenuecat/purchases-capacitor-ui";
+import { doc, getDoc } from "firebase/firestore";
+import { db } from "../firebase";
 import { isNativeApp } from "./api";
 
 // Configuration for RevenueCat
 export const REVENUECAT_CONFIG = {
-  apiKey: (import.meta as any).env.VITE_REVENUECAT_API_KEY || "test_lOMjkymnjoYSuQLUapdlxDlpbLw",
+  apiKey: import.meta.env.VITE_REVENUECAT_API_KEY || "test_lOMjkymnjoYSuQLUapdlxDlpbLw",
   entitlementId: "Impuls App Pro",
   products: {
     monthly: "monthly",
@@ -12,6 +14,23 @@ export const REVENUECAT_CONFIG = {
     sixMonths: "6Months"
   }
 };
+
+/**
+ * Impuls ships as an iOS/Android app only -- the web build is a development
+ * preview, not a real purchase surface. There is no RevenueCat web checkout
+ * here on purpose. Premium status on web is still read from Firestore's
+ * `premiumPlan` field (kept current by the RevenueCat webhook) purely so a
+ * browser preview reflects an account's real, mobile-purchased status.
+ */
+async function checkWebPremiumStatusFromFirestore(uid: string): Promise<boolean> {
+  try {
+    const userDoc = await getDoc(doc(db, "users", uid));
+    return userDoc.exists() && userDoc.data()?.premiumPlan === "premium";
+  } catch (error) {
+    console.error("[RevenueCat] Failed to read premium status from Firestore (web):", error);
+    return false;
+  }
+}
 
 class RevenueCatService {
   private isInitialized = false;
@@ -57,9 +76,8 @@ class RevenueCatService {
     console.log(`[RevenueCat] User logging in: ${appUserID}`);
 
     if (!isNativeApp()) {
-      // Web Simulation
-      const simulatedPro = localStorage.getItem(`is_pro_simulated_${appUserID}`) === "true";
-      return { hasActiveEntitlement: simulatedPro };
+      const hasActive = await checkWebPremiumStatusFromFirestore(appUserID);
+      return { hasActiveEntitlement: hasActive };
     }
 
     try {
@@ -106,8 +124,8 @@ class RevenueCatService {
     }
 
     if (!isNativeApp()) {
-      const activeUser = appUserID || "anonymous";
-      return localStorage.getItem(`is_pro_simulated_${activeUser}`) === "true";
+      if (!appUserID) return false;
+      return checkWebPremiumStatusFromFirestore(appUserID);
     }
 
     try {
@@ -148,14 +166,12 @@ class RevenueCatService {
    * Initiate a purchase for a specific RevenueCat Package.
    */
   async purchasePackage(pkg: any, appUserID?: string): Promise<boolean> {
-    console.log(`[RevenueCat] Initiating purchase for package: ${pkg.identifier || pkg}`);
-
     if (!isNativeApp()) {
-      // Web Simulation purchase success flow
-      const activeUser = appUserID || "anonymous";
-      localStorage.setItem(`is_pro_simulated_${activeUser}`, "true");
-      return true;
+      console.warn("[RevenueCat] Purchases are only available in the iOS/Android app, not on web.");
+      return false;
     }
+
+    console.log(`[RevenueCat] Initiating purchase for package: ${pkg?.identifier || pkg}`);
 
     try {
       const result = await Purchases.purchasePackage({ aPackage: pkg });
@@ -181,9 +197,11 @@ class RevenueCatService {
     console.log("[RevenueCat] Initiating restore purchases");
 
     if (!isNativeApp()) {
-      const activeUser = appUserID || "anonymous";
-      localStorage.setItem(`is_pro_simulated_${activeUser}`, "true");
-      return true;
+      // Web has no local purchase state to "restore" -- Firestore's
+      // premiumPlan is already kept current by the RevenueCat webhook, so
+      // restoring on web just means re-reading it.
+      if (!appUserID) return false;
+      return checkWebPremiumStatusFromFirestore(appUserID);
     }
 
     try {
@@ -210,8 +228,7 @@ class RevenueCatService {
    */
   async runAuthFlow(userId: string): Promise<boolean> {
     if (!isNativeApp()) {
-      const activeUser = userId || "anonymous";
-      return localStorage.getItem(`is_pro_simulated_${activeUser}`) === "true";
+      return checkWebPremiumStatusFromFirestore(userId);
     }
 
     try {

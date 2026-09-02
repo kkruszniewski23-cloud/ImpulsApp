@@ -141,9 +141,19 @@ function PaywallScreen({ onSuccess, onDismiss, onLogout }: PaywallScreenProps) {
 
     async function showPaywall() {
       if (!isNativeApp()) {
-        console.log("[RevenueCat] Web environment: auto-granting Pro and skipping paywall screen.");
+        // No native paywall UI on web. Check the real status (synced into
+        // Firestore by the RevenueCat webhook) instead of granting Pro for
+        // free -- if the user isn't actually premium, let them into the free
+        // tier of the app rather than blocking on a screen they can't act on;
+        // upgrading happens via handleShowPaywall's web purchase-link redirect.
+        const uid = auth.currentUser?.uid;
+        const hasActive = uid ? await revenueCatService.checkPremiumStatus(uid) : false;
         if (active) {
-          onSuccess();
+          if (hasActive) {
+            onSuccess();
+          } else {
+            onDismiss();
+          }
         }
         return;
       }
@@ -783,44 +793,67 @@ export default function App() {
     // 1. Fetch first page of community feed (Timeline Fan-Out approach)
     fetchFeedPage(true);
 
-    // 3. Live sync of registered users
-    const usersQuery = collection(db, "users");
+    // 3a. Live sync of the current user's OWN doc: banned-check, rest-day
+    // state, XP/streak/premiumPlan. Split out from the collection-wide
+    // listener below because a single-document `get` isn't subject to the
+    // `request.query.limit <= 50` rule added for /users -- an unbounded
+    // `onSnapshot(collection(db,"users"))` is rejected by that rule, and
+    // used to silently break exactly this self-sync (see 3b).
+    const ownUserRef = doc(db, "users", auth.currentUser.uid);
+    const unsubscribeOwnUser = onSnapshot(ownUserRef, (userDoc) => {
+      if (!userDoc.exists()) return;
+      const d = userDoc.data();
+      if (d.isBanned === true) {
+        signOut(auth).catch(() => {});
+        setUser(null);
+        setIsRegistered(false);
+        triggerAlert("Twoje konto zostało zablokowane za złamanie regulaminu aplikacji.");
+        return;
+      }
+      const todayStr = new Date().toDateString();
+      const dbIsActive = d.isRestDayActive !== undefined ? !!d.isRestDayActive : (stats.isRestDayActive ?? false);
+      const dbRestDayDate = d.restDayDate || stats.restDayDate || "";
+      let resolvedIsRestDayActive = dbIsActive;
+      if (dbIsActive && dbRestDayDate && dbRestDayDate !== todayStr) {
+        resolvedIsRestDayActive = false;
+        updateDoc(ownUserRef, { isRestDayActive: false }).catch(err => {
+          console.error("Failed to automatically deactivate expired rest day in firestore:", err);
+        });
+      }
+
+      setStats(prev => ({
+        ...prev,
+        xp: d.xp || 0,
+        level: d.level || 1,
+        streak: d.streak || 0,
+        completedCount: d.completedCount || 0,
+        monthlyXp: d.monthlyXp || 0,
+        lastXpUpdateMonth: d.lastXpUpdateMonth || "",
+        availableRestDays: d.availableRestDays !== undefined ? d.availableRestDays : (prev.availableRestDays ?? 1),
+        isRestDayActive: resolvedIsRestDayActive,
+        restDayDate: dbRestDayDate
+      }));
+      setPremiumPlan(d.premiumPlan || "free");
+      setPaymentPlan(d.paymentPlan || "none");
+      setIsPro(d.premiumPlan === "premium");
+      setSubscriptionStartDate(d.subscriptionStartDate || null);
+      setSubscriptionCancelled(d.subscriptionCancelled || false);
+      setSubscriptionEndDate(d.subscriptionEndDate || null);
+    }, (error) => {
+      console.error("Failed to sync own user doc:", error);
+    });
+
+    // 3b. Live sync of OTHER registered users (search/friends/leaderboard
+    // lookups). Capped at 50 docs to satisfy the /users list-size rule --
+    // this is a stopgap, not a fix: at more than a handful of users this
+    // cannot show "all registered users" any more. The real fix (audit I1)
+    // is to replace this whole-collection listener with targeted queries
+    // (search-by-nickname, friends-by-id) instead of syncing everyone.
+    const usersQuery = query(collection(db, "users"), limit(50));
     const unsubscribeUsers = onSnapshot(usersQuery, (snapshot) => {
       const loadedUsers: { id: string; name: string; nickname: string; level: number; xp: number; streak: number; category: string; phone?: string; contactsShared?: boolean; friends?: string[]; avatarUrl?: string; isBanned?: boolean; monthlyXp?: number; lastXpUpdateMonth?: string; premiumPlan?: string; isPremium?: boolean }[] = [];
       snapshot.forEach((userDoc) => {
         const d = userDoc.data();
-        if (userDoc.id === auth.currentUser?.uid) {
-          if (d.isBanned === true) {
-            signOut(auth).catch(() => {});
-            setUser(null);
-            setIsRegistered(false);
-            triggerAlert("Twoje konto zostało zablokowane za złamanie regulaminu aplikacji.");
-            return;
-          }
-          const todayStr = new Date().toDateString();
-          const dbIsActive = d.isRestDayActive !== undefined ? !!d.isRestDayActive : (stats.isRestDayActive ?? false);
-          const dbRestDayDate = d.restDayDate || stats.restDayDate || "";
-          let resolvedIsRestDayActive = dbIsActive;
-          if (dbIsActive && dbRestDayDate && dbRestDayDate !== todayStr) {
-            resolvedIsRestDayActive = false;
-            updateDoc(doc(db, "users", auth.currentUser!.uid), { isRestDayActive: false }).catch(err => {
-              console.error("Failed to automatically deactivate expired rest day in firestore:", err);
-            });
-          }
-
-          setStats(prev => ({
-            ...prev,
-            xp: d.xp || 0,
-            level: d.level || 1,
-            streak: d.streak || 0,
-            completedCount: d.completedCount || 0,
-            monthlyXp: d.monthlyXp || 0,
-            lastXpUpdateMonth: d.lastXpUpdateMonth || "",
-            availableRestDays: d.availableRestDays !== undefined ? d.availableRestDays : (prev.availableRestDays ?? 1),
-            isRestDayActive: resolvedIsRestDayActive,
-            restDayDate: dbRestDayDate
-          }));
-        }
         if (d.name) {
           loadedUsers.push({
             id: userDoc.id,
@@ -895,6 +928,7 @@ export default function App() {
     });
 
     return () => {
+      unsubscribeOwnUser();
       unsubscribeUsers();
       unsubscribeRequests();
     };
@@ -1163,46 +1197,6 @@ export default function App() {
     fetchFeed();
   }, []);
 
-  // Check for successful payment processing callbacks (Stripe Checkout redirects)
-  useEffect(() => {
-    const urlParams = new URLSearchParams(window.location.search);
-    const paymentSuccess = urlParams.get("payment_success");
-    const planParam = urlParams.get("plan");
-    const paymentCancelled = urlParams.get("payment_cancelled");
-
-    if (paymentSuccess === "true" && planParam) {
-      const activePlan = planParam as "monthly" | "lifetime";
-      setPaymentPlan(activePlan);
-      setPremiumPlan("premium");
-      localStorage.setItem("dc_payment_plan", activePlan);
-      localStorage.setItem("dc_premium", "premium");
-
-      if (activePlan === "monthly") {
-        const nowStr = new Date().toISOString();
-        setSubscriptionStartDate(nowStr);
-        setSubscriptionCancelled(false);
-        setSubscriptionEndDate(null);
-        localStorage.setItem("dc_subscription_start_date", nowStr);
-        localStorage.removeItem("dc_subscription_cancelled");
-        localStorage.removeItem("dc_subscription_end_date");
-      }
-
-      // Clean query parameters from URL without refreshing the page
-      const cleanUrl = window.location.pathname;
-      window.history.replaceState({}, document.title, cleanUrl);
-
-      setTimeout(() => {
-        triggerAlert(`Transakcja zatwierdzona pomyślnie przez Stripe! Aktywowano Twój plan VIP: ${activePlan === "monthly" ? "Abonament Miesięczny (10 zł)" : "Dostęp Dożywotni (199 zł)"}! 🎉💎`);
-      }, 500);
-    } else if (paymentCancelled === "true") {
-      const cleanUrl = window.location.pathname;
-      window.history.replaceState({}, document.title, cleanUrl);
-      setTimeout(() => {
-        triggerAlert("Transakcja została anulowana w panelu kasy Stripe.");
-      }, 500);
-    }
-  }, []);
-
   // Save to local storage when state updates
   useEffect(() => {
     if (user && isRegistered) {
@@ -1238,15 +1232,6 @@ export default function App() {
     const elapsedMs = Date.now() - startMs;
     const threeDaysMs = 3 * 24 * 60 * 60 * 1000;
     const timeLeftMs = threeDaysMs - elapsedMs;
-    if (timeLeftMs <= 0) return 0;
-    return Math.ceil(timeLeftMs / (24 * 60 * 60 * 1000));
-  };
-
-  const getBillingDaysLeft = (startDateStr: string | null) => {
-    const cycleDurationDays = 30;
-    const startObj = startDateStr ? new Date(startDateStr) : new Date();
-    const endMs = startObj.getTime() + cycleDurationDays * 24 * 60 * 60 * 1000;
-    const timeLeftMs = endMs - Date.now();
     if (timeLeftMs <= 0) return 0;
     return Math.ceil(timeLeftMs / (24 * 60 * 60 * 1000));
   };
@@ -3990,8 +3975,16 @@ export default function App() {
     }
   };
 
+  // Subscription status (premiumPlan/paymentPlan/subscriptionStartDate/
+  // subscriptionCancelled/subscriptionEndDate) is now written ONLY by the
+  // RevenueCat webhook (functions/src/revenueCatWebhook.ts) via Admin SDK --
+  // firestore.rules no longer lets the client write these fields directly,
+  // and the live listener added above (3a) picks up webhook updates and
+  // reflects them into local state automatically. These handlers now only
+  // trigger the real cancel/resubscribe action through RevenueCat; they
+  // don't set local "as if it already happened" state any more.
   const handleCancelSubscription = async (reason: string) => {
-    // 1. Send warning reason to server
+    // Feedback logging is unrelated to any payment provider -- keep it.
     try {
       await fetch(getApiUrl("/api/subscription/cancel"), {
         method: "POST",
@@ -4003,111 +3996,37 @@ export default function App() {
           cancelledAt: new Date().toISOString()
         })
       });
-      console.log("Cancellation feedback sent to administrative review endpoint successfully.");
     } catch (e) {
       console.error("Failed sending cancellation feedback to server:", e);
     }
 
-    // 2. Compute subscription end date and handle access rules
-    let activeStart = subscriptionStartDate;
-    if (!activeStart) {
-      activeStart = new Date().toISOString();
-      setSubscriptionStartDate(activeStart);
-      localStorage.setItem("dc_subscription_start_date", activeStart);
-    }
-
-    const daysLeft = getBillingDaysLeft(activeStart);
-
-    if (daysLeft <= 1) {
-      // Last day of cycle, revoke instantly!
-      setPaymentPlan("none");
-      setPremiumPlan("free");
-      setSubscriptionCancelled(false);
-      setSubscriptionEndDate(null);
-      localStorage.setItem("dc_payment_plan", "none");
-      localStorage.setItem("dc_premium", "free");
-      localStorage.removeItem("dc_subscription_cancelled");
-      localStorage.removeItem("dc_subscription_end_date");
-
-      if (auth.currentUser) {
-        updateDoc(doc(db, "users", auth.currentUser.uid), {
-          paymentPlan: "none",
-          premiumPlan: "free",
-          subscriptionCancelled: false,
-          subscriptionEndDate: null,
-          updatedAt: new Date().toISOString()
-        }).catch(err => console.error("Failed to sync instant cancel subscription state:", err));
-      }
-
-      triggerAlert("Twoja subskrypcja została pomyślnie anulowana. Ponieważ dzisiaj przypada ostatni dzień okresu rozliczeniowego, dostęp do funkcji premium został odebrany natychmiast.");
+    if (isNativeApp()) {
+      await revenueCatService.presentCustomerCenter();
+      triggerAlert("Zarządzaj lub anuluj subskrypcję w panelu, który się właśnie otworzył. Zmiana będzie widoczna w aplikacji po chwili.");
     } else {
-      // Grace period active!
-      const cycleDurationDays = 30;
-      const endMs = new Date(activeStart).getTime() + cycleDurationDays * 24 * 60 * 60 * 1000;
-      const expirationStr = new Date(endMs).toISOString();
-
-      setSubscriptionCancelled(true);
-      setSubscriptionEndDate(expirationStr);
-      localStorage.setItem("dc_subscription_cancelled", "true");
-      localStorage.setItem("dc_subscription_end_date", expirationStr);
-
-      if (auth.currentUser) {
-        updateDoc(doc(db, "users", auth.currentUser.uid), {
-          subscriptionCancelled: true,
-          subscriptionEndDate: expirationStr,
-          updatedAt: new Date().toISOString()
-        }).catch(err => console.error("Failed to sync cancel subscription state:", err));
-      }
-
-      const polishFormattedDate = new Date(endMs).toLocaleDateString("pl-PL");
-      triggerAlert(`Anulowano subskrypcję. Do końca okresu rozliczeniowego pozostało jeszcze ${daysLeft} dni. Możesz korzystać z funkcji premium do dnia ${polishFormattedDate}, po czym dostęp wygaśnie.`);
+      triggerAlert("Zarządzanie subskrypcją jest dostępne w aplikacji mobilnej (iOS/Android).");
     }
   };
 
-  const handleResubscribe = () => {
-    setSubscriptionCancelled(false);
-    setSubscriptionEndDate(null);
-    setPaymentPlan("monthly");
-    setPremiumPlan("premium");
-    localStorage.removeItem("dc_subscription_cancelled");
-    localStorage.removeItem("dc_subscription_end_date");
-    localStorage.setItem("dc_payment_plan", "monthly");
-    localStorage.setItem("dc_premium", "premium");
-
-    if (auth.currentUser) {
-      updateDoc(doc(db, "users", auth.currentUser.uid), {
-        paymentPlan: "monthly",
-        premiumPlan: "premium",
-        subscriptionCancelled: false,
-        subscriptionEndDate: null,
-        updatedAt: new Date().toISOString()
-      }).catch(err => console.error("Failed to sync resubscribe to DB:", err));
+  const handleResubscribe = async () => {
+    if (isNativeApp()) {
+      await revenueCatService.presentPaywall();
+    } else {
+      triggerAlert("Wznowienie subskrypcji jest dostępne w aplikacji mobilnej (iOS/Android).");
     }
-
-    triggerAlert("Dziękujemy! Twoja subskrypcja została pomyślnie reaktywowana.");
   };
 
   const handleSetIsPro = async (premiumStatus: boolean) => {
+    // Optimistic local UI only -- the webhook-driven listener (3a) will
+    // reconcile this with the real value from RevenueCat moments later.
     setIsPro(premiumStatus);
     if (premiumStatus) {
-      setPaymentPlan("lifetime");
       setPremiumPlan("premium");
-      localStorage.setItem("dc_payment_plan", "lifetime");
-      localStorage.setItem("dc_premium", "premium");
-      if (auth.currentUser) {
-        await updateDoc(doc(db, "users", auth.currentUser.uid), {
-          paymentPlan: "lifetime",
-          premiumPlan: "premium",
-          updatedAt: new Date().toISOString()
-        }).catch(e => console.error("Failed to update premium status in firestore:", e));
-      }
-      
-      // Trigger immediate challenge pull if they clicked and have none yet
+
       if (!currentChallenge && user) {
         generateNewChallenge(user, stats.streak, stats.completedCount);
       }
 
-      // Trigger notification consent immediately after paywall bypass
       if (auth.currentUser) {
         setUserIdForConsent(auth.currentUser.uid);
         setShowNotificationConsent(true);
@@ -4115,23 +4034,13 @@ export default function App() {
         startWalkthrough();
       }
     } else {
-      setPaymentPlan("none");
       setPremiumPlan("free");
-      localStorage.setItem("dc_payment_plan", "none");
-      localStorage.setItem("dc_premium", "free");
-      if (auth.currentUser) {
-        await updateDoc(doc(db, "users", auth.currentUser.uid), {
-          paymentPlan: "none",
-          premiumPlan: "free",
-          updatedAt: new Date().toISOString()
-        }).catch(e => console.error("Failed to update premium status in firestore:", e));
-      }
     }
   };
 
   const handleShowPaywall = async () => {
     if (!isNativeApp()) {
-      triggerAlert("Zakupy dostępne tylko w aplikacji mobilnej.");
+      triggerAlert("Zakupy dostępne tylko w aplikacji mobilnej (iOS/Android).");
       return;
     }
 
