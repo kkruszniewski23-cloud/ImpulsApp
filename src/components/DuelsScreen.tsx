@@ -22,24 +22,22 @@ import {
   Play,
   Search
 } from "lucide-react";
-import { db, auth, OperationType, handleFirestoreError } from "../firebase";
+import { db, auth, functions, OperationType, handleFirestoreError } from "../firebase";
+import { httpsCallable } from "firebase/functions";
 import { getWeekKey } from "../utils/dateUtils";
 import { feedback } from "../utils/feedbackUtils";
 import CreateDuelModal from "./CreateDuelModal";
 import ActiveDuelScreen from "./ActiveDuelScreen";
-import { 
-  collection, 
-  query, 
-  where, 
-  or, 
-  onSnapshot, 
-  doc, 
-  updateDoc, 
-  addDoc, 
-  getDoc, 
-  getDocs, 
-  limit,
-  deleteDoc
+import {
+  collection,
+  query,
+  where,
+  or,
+  onSnapshot,
+  doc,
+  updateDoc,
+  getDocs,
+  limit
 } from "firebase/firestore";
 
 interface FirestoreDuel {
@@ -260,86 +258,31 @@ export default function DuelsScreen({ userXp, onAddXp, onOpenNotifications }: Du
   };
 
   // Helper function to update opponent XP
-  const awardXpToUser = async (targetUserId: string, amount: number) => {
-    try {
-      const userRef = doc(db, "users", targetUserId);
-      const userSnap = await getDoc(userRef);
-      if (userSnap.exists()) {
-        const uData = userSnap.data();
-        let totalXP = (uData.xp || 0) + amount;
-        let newLevel = uData.level || 1;
-        const XP_PER_LEVEL = 200;
-        
-        if (amount > 0) {
-          while (totalXP >= XP_PER_LEVEL) {
-            totalXP -= XP_PER_LEVEL;
-            newLevel += 1;
-          }
-        } else {
-          while (totalXP < 0 && newLevel > 1) {
-            newLevel -= 1;
-            totalXP += XP_PER_LEVEL;
-          }
-          if (totalXP < 0) totalXP = 0;
-        }
-
-        const currentMonthStr = new Date().toISOString().substring(0, 7);
-        const isSameMonth = uData.lastXpUpdateMonth === currentMonthStr;
-        const newMonthlyXp = isSameMonth 
-          ? Math.max(0, (uData.monthlyXp || 0) + amount) 
-          : Math.max(0, amount);
-
-        const currentWeekStr = getWeekKey();
-        const isSameWeek = uData.lastXpUpdateWeek === currentWeekStr;
-        const newWeeklyXp = isSameWeek 
-          ? Math.max(0, (uData.weeklyXp || 0) + amount) 
-          : Math.max(0, amount);
-
-        await updateDoc(userRef, {
-          xp: totalXP,
-          level: newLevel,
-          monthlyXp: newMonthlyXp,
-          lastXpUpdateMonth: currentMonthStr,
-          weeklyXp: newWeeklyXp,
-          lastXpUpdateWeek: currentWeekStr,
-          updatedAt: new Date().toISOString()
-        });
-      }
-    } catch (err) {
-      console.error("Failed to award XP to user:", targetUserId, err);
-    }
-  };
-
-  // Helper function to update opponent XP
+  // Every action below is now a call to a Cloud Function (resolveDuelAction)
+  // instead of a direct Firestore write: it's the function, not the client,
+  // that debits/credits XP and flips duel status now (audit B9/B10 -- a
+  // player could previously declare themselves the winner and set an
+  // arbitrary pool directly). userXp pre-checks stay as instant client-side
+  // feedback; the function re-checks authoritatively regardless.
+  const callDuelAction = httpsCallable(functions, "resolveDuelAction");
 
   const handleRaiseStake = async (duelId: string, addedXp: number, customReward: string) => {
     if (!auth.currentUser) return;
-    
+
     if (userXp < addedXp) {
       onOpenNotifications("❌ Masz za mało XP, aby podbić stawkę o tyle punktów!");
       return;
     }
 
     try {
-      const duelRef = doc(db, "duels", duelId);
-      onAddXp(-addedXp);
-
-      await updateDoc(duelRef, {
-        status: "pending_ultimatum",
-        lastActionBy: auth.currentUser.uid,
-        proposedAddedXp: addedXp,
-        proposedReward: customReward,
-        updatedAt: new Date().toISOString()
-      });
-
+      const response: any = await callDuelAction({ duelId, action: "raise_stake", addedXp, customReward });
       feedback.medium();
       feedback.playNotify();
-
-      onOpenNotifications(`🚀 Podbiłeś stawkę o +${addedXp} XP oraz nagrodę: "${customReward || "brak"}"! Rywal musi wyrównać lub spasować.`);
+      onOpenNotifications(`🚀 ${response.data?.message || "Podbiłeś stawkę!"}`);
       setShowRaiseModal(false);
       setSelectedDuelId(null);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `duels/${duelId}`);
+    } catch (error: any) {
+      onOpenNotifications(`❌ ${error?.message || "Nie udało się podbić stawki."}`);
     }
   };
 
@@ -347,77 +290,31 @@ export default function DuelsScreen({ userXp, onAddXp, onOpenNotifications }: Du
     if (!auth.currentUser) return;
 
     const duel = activeDuels.find(d => d.id === duelId);
-    if (!duel) return;
-
-    const proposedAddedXp = duel.proposedAddedXp || 0;
-    const proposedReward = duel.proposedReward || "";
-
-    if (userXp < proposedAddedXp) {
+    if (duel && userXp < (duel.proposedAddedXp || 0)) {
       onOpenNotifications("❌ Masz za mało XP, by wyrównać podbicie rywala!");
       return;
     }
 
     try {
-      onAddXp(-proposedAddedXp);
-
-      const isPlayer1 = duel.player1Id === auth.currentUser.uid;
-      const updatedPlayer1XpBet = duel.player1XpBet + proposedAddedXp;
-      const updatedPlayer2XpBet = duel.player2XpBet + proposedAddedXp;
-      const updatedXpPool = duel.xpPool + (proposedAddedXp * 2);
-      const updatedPhysicalStakes = [...(duel.physicalStakes || [])];
-      if (proposedReward && proposedReward.trim() !== "") {
-        updatedPhysicalStakes.push(proposedReward.trim());
-      }
-
-      const duelRef = doc(db, "duels", duelId);
-      await updateDoc(duelRef, {
-        status: "active",
-        xpPool: updatedXpPool,
-        player1XpBet: updatedPlayer1XpBet,
-        player2XpBet: updatedPlayer2XpBet,
-        physicalStakes: updatedPhysicalStakes,
-        proposedAddedXp: 0,
-        proposedReward: "",
-        updatedAt: new Date().toISOString()
-      });
-
+      const response: any = await callDuelAction({ duelId, action: "accept_ultimatum" });
       feedback.success();
       feedback.playSuccess();
-
-      onOpenNotifications(`⚔️ Zaakceptowałeś ultimatum! Pula XP wzrosła o ${proposedAddedXp * 2} XP.`);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `duels/${duelId}`);
+      onOpenNotifications(`⚔️ ${response.data?.message || "Zaakceptowałeś ultimatum!"}`);
+    } catch (error: any) {
+      onOpenNotifications(`❌ ${error?.message || "Nie udało się zaakceptować ultimatum."}`);
     }
   };
 
   const handleSurrender = async (duelId: string) => {
     if (!auth.currentUser) return;
 
-    const duel = activeDuels.find(d => d.id === duelId);
-    if (!duel) return;
-
     try {
-      const isPlayer1 = duel.player1Id === auth.currentUser.uid;
-      const winnerId = isPlayer1 ? duel.player2Id : duel.player1Id;
-      const winnerName = isPlayer1 ? duel.player2Name : duel.player1Name;
-
-      // Award XP to the opponent (the winner)
-      await awardXpToUser(winnerId, duel.xpPool);
-
-      const duelRef = doc(db, "duels", duelId);
-      await updateDoc(duelRef, {
-        status: "completed",
-        winnerId: winnerId,
-        winnerName: winnerName,
-        updatedAt: new Date().toISOString()
-      });
-
+      const response: any = await callDuelAction({ duelId, action: "surrender" });
       feedback.warning();
       feedback.playWarning();
-
-      onOpenNotifications(`🏳️ Poddałeś pojedynek! @${isPlayer1 ? duel.player2Nickname : duel.player1Nickname} zgarnia całą pulę: ${duel.xpPool} XP.`);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `duels/${duelId}`);
+      onOpenNotifications(`🏳️ ${response.data?.message || "Poddałeś pojedynek."}`);
+    } catch (error: any) {
+      onOpenNotifications(`❌ ${error?.message || "Nie udało się poddać pojedynku."}`);
     }
   };
 
@@ -445,85 +342,44 @@ export default function DuelsScreen({ userXp, onAddXp, onOpenNotifications }: Du
     if (!auth.currentUser) return;
 
     const duel = activeDuels.find(d => d.id === duelId);
-    if (!duel) return;
-
-    const bet = duel.player2XpBet;
-    if (userXp < bet) {
+    if (duel && userXp < duel.player2XpBet) {
       onOpenNotifications("❌ Masz za mało XP, aby zaakceptować to wyzwanie!");
       return;
     }
 
     try {
-      onAddXp(-bet);
-
-      const duelRef = doc(db, "duels", duelId);
-      await updateDoc(duelRef, {
-        status: "active",
-        startedAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      });
-
+      const response: any = await callDuelAction({ duelId, action: "accept_invite" });
       feedback.success();
       feedback.playSuccess();
-
-      onOpenNotifications(`⚔️ Zaakceptowałeś pojedynek! Walka rozpoczyna się natychmiast.`);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `duels/${duelId}`);
+      onOpenNotifications(`⚔️ ${response.data?.message || "Zaakceptowałeś pojedynek!"}`);
+    } catch (error: any) {
+      onOpenNotifications(`❌ ${error?.message || "Nie udało się zaakceptować pojedynku."}`);
     }
   };
 
   const handleDeclineInvite = async (duelId: string) => {
     if (!auth.currentUser) return;
 
-    const duel = activeDuels.find(d => d.id === duelId);
-    if (!duel) return;
-
     try {
-      await awardXpToUser(duel.player1Id, duel.player1XpBet);
-
-      const duelRef = doc(db, "duels", duelId);
-      await updateDoc(duelRef, {
-        status: "completed",
-        winnerId: "declined",
-        winnerName: "Odrzucono wyzwanie",
-        updatedAt: new Date().toISOString()
-      });
-
+      const response: any = await callDuelAction({ duelId, action: "decline_invite" });
       feedback.warning();
       feedback.playWarning();
-
-      onOpenNotifications(`❌ Odrzuciłeś wyzwanie. Zakład ${duel.player1XpBet} XP został zwrócony do @${duel.player1Nickname}.`);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `duels/${duelId}`);
+      onOpenNotifications(`❌ ${response.data?.message || "Odrzuciłeś wyzwanie."}`);
+    } catch (error: any) {
+      onOpenNotifications(`❌ ${error?.message || "Nie udało się odrzucić wyzwania."}`);
     }
   };
 
   const handleCancelChallenge = async (duelId: string) => {
     if (!auth.currentUser) return;
 
-    const duel = activeDuels.find(d => d.id === duelId);
-    if (!duel) return;
-
     try {
-      const isPlayer1 = duel.player1Id === auth.currentUser.uid;
-      if (!isPlayer1) {
-        onOpenNotifications("❌ Możesz anulować tylko własne wyzwania!");
-        return;
-      }
-
-      // Delete the duel document from Firestore
-      const duelRef = doc(db, "duels", duelId);
-      await deleteDoc(duelRef);
-
-      // Refund the wagered XP back to the challenger
-      onAddXp(duel.player1XpBet);
-
+      const response: any = await callDuelAction({ duelId, action: "cancel" });
       feedback.warning();
       feedback.playWarning();
-
-      onOpenNotifications(`✅ Anulowano wyzwanie. Zakład ${duel.player1XpBet} XP został zwrócony na Twoje konto.`);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `duels/${duelId}`);
+      onOpenNotifications(`✅ ${response.data?.message || "Anulowano wyzwanie."}`);
+    } catch (error: any) {
+      onOpenNotifications(`❌ ${error?.message || "Nie udało się anulować wyzwania."}`);
     }
   };
 

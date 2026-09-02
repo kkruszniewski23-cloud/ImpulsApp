@@ -144,12 +144,21 @@ service cloud.firestore {
     }
 
     function isValidDuel(data) {
+      // Bounds + internal consistency at creation time (audit B12 partial fix).
+      // Doesn't check the creator's actual XP balance against the stake --
+      // that still happens client-side, same as Pomodoro/rest-day (see
+      // Milestone C/D notes on completeChallenge/duelActions); a Cloud
+      // Function-owned creation flow would be needed to close that fully.
       return data.keys().hasAll(['player1Id', 'player2Id', 'challengeTitle', 'xpPool', 'status'])
         && data.player1Id is string && data.player1Id.size() <= 128
         && data.player2Id is string && data.player2Id.size() <= 128
         && data.challengeTitle is string && data.challengeTitle.size() <= 1000
-        && data.xpPool is int
-        && data.status is string && data.status.size() <= 50;
+        && data.xpPool is int && data.xpPool > 0 && data.xpPool <= 1000000
+        && data.status == 'pending'
+        && (!data.keys().hasAny(['player1XpBet', 'player2XpBet']) ||
+            (data.player1XpBet is int && data.player2XpBet is int
+             && data.player1XpBet > 0 && data.player2XpBet > 0
+             && data.player1XpBet + data.player2XpBet == data.xpPool));
     }
 
     function isValidDailyReview(data) {
@@ -355,12 +364,20 @@ service cloud.firestore {
     match /duels/{duelId} {
       allow read, list: if isSignedIn();
       allow create: if isSignedIn() && isValidId(duelId) && request.resource.data.player1Id == request.auth.uid && isValidDuel(request.resource.data);
+      // status/winnerId/xpPool/player*XpBet/physicalStakes/proposedAddedXp/
+      // proposedReward/lastActionBy/startedAt/phase/currentDay/
+      // player*DailyLogs are deliberately absent here -- the resolveDuelAction
+      // and submitDuelDay Cloud Functions (Admin SDK) are now the only writers
+      // of duel state and XP payouts (audit B9/B10). player1Progress/
+      // player2Progress stay client-writable: they're a cosmetic legacy
+      // slider for duels that don't use the daily-log flow and never fed a
+      // payout. Deletion is Admin-SDK-only too (the `cancel` action), because
+      // the old unrestricted client delete let a losing player erase an
+      // active duel to dodge the loss with no refund/audit trail.
       allow update: if isSignedIn() && isValidId(duelId) && (
         resource.data.player1Id == request.auth.uid || resource.data.player2Id == request.auth.uid
-      );
-      allow delete: if isSignedIn() && isValidId(duelId) && (
-        resource.data.player1Id == request.auth.uid || resource.data.player2Id == request.auth.uid
-      );
+      ) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['player1Progress', 'player2Progress']);
+      allow delete: if false;
     }
 
     // N. Daily Energy Reviews

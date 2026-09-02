@@ -1,0 +1,348 @@
+import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { logger } from "firebase-functions";
+import { db } from "./admin";
+import { applyXpDelta, toTotalXp } from "./domain/xp";
+import { initLogs, evaluateDuel, DailyLog, DuelPhase, DailyStatus } from "./domain/duel";
+
+/**
+ * Every action here runs inside a Firestore transaction and re-checks the
+ * duel's current `status`/`phase` before doing anything -- that check-then-
+ * write inside one transaction is what closes audit B10 (a duel could pay
+ * out its XP pool twice if two clients both computed "I won" concurrently):
+ * whichever call commits first moves the duel out of the pre-payout state,
+ * so a concurrent second call re-reads the now-changed document, fails its
+ * own precondition check, and never re-runs the payout. No separate
+ * `payoutDone` flag is needed because of this.
+ */
+
+async function getUserOrThrow(tx: FirebaseFirestore.Transaction, userId: string) {
+  const ref = db.collection("users").doc(userId);
+  const snap = await tx.get(ref);
+  if (!snap.exists) {
+    throw new HttpsError("not-found", "Nie znaleziono profilu gracza.");
+  }
+  return { ref, data: snap.data()! };
+}
+
+interface DuelActionRequest {
+  duelId: string;
+  action: "accept_invite" | "decline_invite" | "cancel" | "raise_stake" | "accept_ultimatum" | "surrender";
+  addedXp?: number;
+  customReward?: string;
+}
+
+export const resolveDuelAction = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
+
+  const data = request.data as DuelActionRequest;
+  const duelId = data?.duelId;
+  const action = data?.action;
+  if (!duelId || !action) {
+    throw new HttpsError("invalid-argument", "Brak duelId lub action.");
+  }
+
+  const duelRef = db.collection("duels").doc(duelId);
+
+  const result = await db.runTransaction(async (tx) => {
+    const duelSnap = await tx.get(duelRef);
+    if (!duelSnap.exists) throw new HttpsError("not-found", "Nie znaleziono pojedynku.");
+    const duel = duelSnap.data()!;
+
+    const isPlayer1 = duel.player1Id === uid;
+    const isPlayer2 = duel.player2Id === uid;
+    if (!isPlayer1 && !isPlayer2) {
+      throw new HttpsError("permission-denied", "Nie jesteś uczestnikiem tego pojedynku.");
+    }
+
+    const now = new Date();
+    const nowIso = now.toISOString();
+
+    switch (action) {
+      case "accept_invite": {
+        if (!isPlayer2) throw new HttpsError("permission-denied", "Tylko wyzwany gracz może zaakceptować.");
+        if (duel.status !== "pending") throw new HttpsError("failed-precondition", "Ten pojedynek nie oczekuje już na akceptację.");
+
+        const { ref: userRef, data: u } = await getUserOrThrow(tx, uid);
+        const bet = duel.player2XpBet || 0;
+        if (toTotalXp(u.level, u.xp) < bet) {
+          throw new HttpsError("failed-precondition", "Masz za mało XP, aby zaakceptować to wyzwanie.");
+        }
+
+        tx.update(userRef, applyXpDelta(u, -bet, now));
+        tx.update(duelRef, { status: "active", startedAt: nowIso, updatedAt: nowIso });
+        return { message: "Zaakceptowałeś pojedynek! Walka rozpoczyna się natychmiast." };
+      }
+
+      case "decline_invite": {
+        if (!isPlayer2) throw new HttpsError("permission-denied", "Tylko wyzwany gracz może odrzucić.");
+        if (duel.status !== "pending") throw new HttpsError("failed-precondition", "Tego zaproszenia nie da się już odrzucić.");
+
+        const { ref: p1Ref, data: p1 } = await getUserOrThrow(tx, duel.player1Id);
+        const refund = duel.player1XpBet || 0;
+
+        tx.update(p1Ref, applyXpDelta(p1, refund, now));
+        tx.update(duelRef, { status: "completed", winnerId: "declined", winnerName: "Odrzucono wyzwanie", updatedAt: nowIso });
+        return { message: `Odrzuciłeś wyzwanie. Zakład ${refund} XP wrócił do przeciwnika.` };
+      }
+
+      case "cancel": {
+        if (!isPlayer1) throw new HttpsError("permission-denied", "Możesz anulować tylko własne wyzwania.");
+        if (duel.status !== "pending") throw new HttpsError("failed-precondition", "Ten pojedynek nie jest już do anulowania.");
+
+        const { ref: p1Ref, data: p1 } = await getUserOrThrow(tx, uid);
+        const refund = duel.player1XpBet || 0;
+
+        tx.update(p1Ref, applyXpDelta(p1, refund, now));
+        tx.delete(duelRef);
+        return { message: `Anulowano wyzwanie. Zakład ${refund} XP wrócił na Twoje konto.` };
+      }
+
+      case "raise_stake": {
+        if (duel.status !== "active") throw new HttpsError("failed-precondition", "Stawkę można podbić tylko w trakcie aktywnego pojedynku.");
+        const addedXp = Math.floor(Number(data.addedXp));
+        if (!Number.isFinite(addedXp) || addedXp <= 0) {
+          throw new HttpsError("invalid-argument", "Nieprawidłowa kwota podbicia.");
+        }
+
+        const { ref: userRef, data: u } = await getUserOrThrow(tx, uid);
+        if (toTotalXp(u.level, u.xp) < addedXp) {
+          throw new HttpsError("failed-precondition", "Masz za mało XP, aby podbić stawkę o tyle punktów.");
+        }
+
+        tx.update(userRef, applyXpDelta(u, -addedXp, now));
+        tx.update(duelRef, {
+          status: "pending_ultimatum",
+          lastActionBy: uid,
+          proposedAddedXp: addedXp,
+          proposedReward: (data.customReward || "").slice(0, 200),
+          updatedAt: nowIso,
+        });
+        return { message: `Podbiłeś stawkę o +${addedXp} XP. Rywal musi wyrównać lub spasować.` };
+      }
+
+      case "accept_ultimatum": {
+        if (duel.status !== "pending_ultimatum") throw new HttpsError("failed-precondition", "Nie ma aktywnego ultimatum do zaakceptowania.");
+        if (duel.lastActionBy === uid) throw new HttpsError("failed-precondition", "Nie możesz zaakceptować własnego podbicia.");
+
+        const proposedAddedXp = duel.proposedAddedXp || 0;
+        const proposedReward = duel.proposedReward || "";
+        const { ref: userRef, data: u } = await getUserOrThrow(tx, uid);
+        if (toTotalXp(u.level, u.xp) < proposedAddedXp) {
+          throw new HttpsError("failed-precondition", "Masz za mało XP, by wyrównać podbicie rywala.");
+        }
+
+        const updatedPhysicalStakes = [...(duel.physicalStakes || [])];
+        if (proposedReward.trim() !== "") updatedPhysicalStakes.push(proposedReward.trim());
+
+        tx.update(userRef, applyXpDelta(u, -proposedAddedXp, now));
+        tx.update(duelRef, {
+          status: "active",
+          xpPool: (duel.xpPool || 0) + proposedAddedXp * 2,
+          player1XpBet: (duel.player1XpBet || 0) + proposedAddedXp,
+          player2XpBet: (duel.player2XpBet || 0) + proposedAddedXp,
+          physicalStakes: updatedPhysicalStakes,
+          proposedAddedXp: 0,
+          proposedReward: "",
+          updatedAt: nowIso,
+        });
+        return { message: `Zaakceptowałeś ultimatum! Pula XP wzrosła o ${proposedAddedXp * 2} XP.` };
+      }
+
+      case "surrender": {
+        if (duel.status !== "active" && duel.status !== "pending_ultimatum") {
+          throw new HttpsError("failed-precondition", "Ten pojedynek nie jest już w toku.");
+        }
+        const winnerId = isPlayer1 ? duel.player2Id : duel.player1Id;
+        const winnerName = isPlayer1 ? duel.player2Name : duel.player1Name;
+
+        const { ref: winnerRef, data: winner } = await getUserOrThrow(tx, winnerId);
+        const pool = duel.xpPool || 0;
+
+        tx.update(winnerRef, applyXpDelta(winner, pool, now));
+        tx.update(duelRef, { status: "completed", winnerId, winnerName, updatedAt: nowIso });
+        return { message: `Poddałeś pojedynek. Rywal zgarnia całą pulę: ${pool} XP.` };
+      }
+
+      default:
+        throw new HttpsError("invalid-argument", `Nieznana akcja: ${action}`);
+    }
+  });
+
+  logger.info(`resolveDuelAction: ${uid} performed ${action} on duel ${duelId}.`);
+  return result;
+});
+
+interface SubmitDuelDayRequest {
+  duelId: string;
+  action: "submit" | "approve" | "reject" | "claim_missed_self" | "claim_missed_opponent";
+  dayNumber: number;
+  proofUrl?: string;
+  proofText?: string;
+  rejectReason?: string;
+}
+
+/**
+ * Handles the day-by-day proof workflow (submit/approve/reject/claim missed)
+ * and, when a submission finishes the duel, the XP payout -- replaces
+ * ActiveDuelScreen.tsx's saveLogsToFirestore, which ran this whole thing
+ * (including the payout) on the client with no server check at all.
+ */
+export const submitDuelDay = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
+
+  const data = request.data as SubmitDuelDayRequest;
+  const { duelId, action, dayNumber } = data || ({} as SubmitDuelDayRequest);
+  if (!duelId || !action || !Number.isInteger(dayNumber) || dayNumber < 1) {
+    throw new HttpsError("invalid-argument", "Brak wymaganych parametrów.");
+  }
+
+  const duelRef = db.collection("duels").doc(duelId);
+
+  const result = await db.runTransaction(async (tx) => {
+    const duelSnap = await tx.get(duelRef);
+    if (!duelSnap.exists) throw new HttpsError("not-found", "Nie znaleziono pojedynku.");
+    const duel = duelSnap.data()!;
+
+    const isPlayer1 = duel.player1Id === uid;
+    const isPlayer2 = duel.player2Id === uid;
+    if (!isPlayer1 && !isPlayer2) {
+      throw new HttpsError("permission-denied", "Nie jesteś uczestnikiem tego pojedynku.");
+    }
+    if (duel.status !== "active") {
+      throw new HttpsError("failed-precondition", "Ten pojedynek nie jest aktywny.");
+    }
+
+    const durationDays: number = duel.durationDays || 7;
+    const phase: DuelPhase = duel.phase || "ONGOING";
+    const currentDay: number = duel.currentDay || 1;
+    const logLength = Math.max(durationDays, currentDay);
+
+    let myLogs = initLogs(duel.player1DailyLogs, logLength);
+    let opponentLogs = initLogs(duel.player2DailyLogs, logLength);
+    if (!isPlayer1) {
+      [myLogs, opponentLogs] = [initLogs(duel.player2DailyLogs, logLength), initLogs(duel.player1DailyLogs, logLength)];
+    }
+
+    const setStatus = (logs: DailyLog[], day: number, patch: Partial<DailyLog>): DailyLog[] =>
+      logs.map((l) => (l.dayNumber === day ? { ...l, ...patch } : l));
+
+    let message = "";
+
+    switch (action) {
+      case "submit": {
+        if (phase === "COMPLETED") throw new HttpsError("failed-precondition", "Ten pojedynek już się zakończył.");
+        if (duel.startedAt) {
+          const daysElapsed = Math.floor((Date.now() - new Date(duel.startedAt).getTime()) / (24 * 60 * 60 * 1000));
+          const unlockedDayMax = Math.max(1, daysElapsed + 1);
+          if (dayNumber > unlockedDayMax) {
+            throw new HttpsError("failed-precondition", "Ten dzień jest jeszcze zablokowany.");
+          }
+        }
+        const verificationType = (duel.verificationType || "HONOR").toUpperCase();
+        if (verificationType === "PHOTO" && !data.proofUrl) {
+          throw new HttpsError("invalid-argument", "Brak zdjęcia potwierdzającego.");
+        }
+        if (verificationType === "NOTE" && !data.proofText?.trim()) {
+          throw new HttpsError("invalid-argument", "Brak notatki z realizacji zadania.");
+        }
+        myLogs = setStatus(myLogs, dayNumber, {
+          status: "submitted_for_review" as DailyStatus,
+          proofUrl: verificationType === "PHOTO" ? data.proofUrl : undefined,
+          proofText: verificationType === "NOTE" ? data.proofText?.trim() : undefined,
+          rejectReason: undefined,
+        });
+        message = `Wysłano dowód dla Dnia ${dayNumber}! Czekaj na zatwierdzenie przez przeciwnika.`;
+        break;
+      }
+      case "approve": {
+        const target = opponentLogs.find((l) => l.dayNumber === dayNumber);
+        if (target?.status !== "submitted_for_review") {
+          throw new HttpsError("failed-precondition", "Ten dzień nie czeka na weryfikację.");
+        }
+        opponentLogs = setStatus(opponentLogs, dayNumber, { status: "approved" as DailyStatus });
+        message = `Zatwierdziłeś realizację Dnia ${dayNumber} dla przeciwnika!`;
+        break;
+      }
+      case "reject": {
+        if (!data.rejectReason?.trim()) throw new HttpsError("invalid-argument", "Podanie powodu odrzucenia jest wymagane.");
+        const target = opponentLogs.find((l) => l.dayNumber === dayNumber);
+        if (target?.status !== "submitted_for_review") {
+          throw new HttpsError("failed-precondition", "Ten dzień nie czeka na weryfikację.");
+        }
+        opponentLogs = setStatus(opponentLogs, dayNumber, { status: "rejected" as DailyStatus, rejectReason: data.rejectReason.trim() });
+        message = `Odrzuciłeś realizację Dnia ${dayNumber}.`;
+        break;
+      }
+      case "claim_missed_self": {
+        if (phase !== "SUDDEN_DEATH") throw new HttpsError("failed-precondition", "Zgłoszenie spóźnienia jest dostępne tylko w dogrywce.");
+        myLogs = setStatus(myLogs, dayNumber, { status: "missed" as DailyStatus });
+        message = "Zgłoszono spóźnienie. Pojedynek zostanie rozstrzygnięty.";
+        break;
+      }
+      case "claim_missed_opponent": {
+        if (phase !== "SUDDEN_DEATH") throw new HttpsError("failed-precondition", "Zgłoszenie spóźnienia rywala jest dostępne tylko w dogrywce.");
+        const target = opponentLogs.find((l) => l.dayNumber === dayNumber);
+        if (target?.status !== "pending") {
+          throw new HttpsError("failed-precondition", "Przeciwnik nie przegapił jeszcze tego dnia.");
+        }
+        opponentLogs = setStatus(opponentLogs, dayNumber, { status: "missed" as DailyStatus });
+        message = "Zgłoszono spóźnienie rywala. Pojedynek zostanie rozstrzygnięty.";
+        break;
+      }
+      default:
+        throw new HttpsError("invalid-argument", `Nieznana akcja: ${action}`);
+    }
+
+    const p1Logs = isPlayer1 ? myLogs : opponentLogs;
+    const p2Logs = isPlayer1 ? opponentLogs : myLogs;
+
+    const evaluation = evaluateDuel(
+      durationDays,
+      phase,
+      currentDay,
+      duel.player1Id,
+      duel.player1Name,
+      duel.player2Id,
+      duel.player2Name,
+      p1Logs,
+      p2Logs
+    );
+
+    const nowIso = new Date().toISOString();
+    const updateData: { [key: string]: any } = {
+      player1DailyLogs: evaluation.player1DailyLogs,
+      player2DailyLogs: evaluation.player2DailyLogs,
+      phase: evaluation.nextPhase,
+      currentDay: evaluation.nextCurrentDay,
+      player1Progress: evaluation.player1Progress,
+      player2Progress: evaluation.player2Progress,
+      updatedAt: nowIso,
+    };
+
+    if (evaluation.isDuelFinished) {
+      updateData.status = "completed";
+      updateData.winnerId = evaluation.winnerId;
+      updateData.winnerName = evaluation.winnerName;
+
+      const pool = duel.xpPool || 100;
+      if (evaluation.winnerId === "tie") {
+        const splitXp = Math.floor(pool / 2);
+        const { ref: p1Ref, data: p1 } = await getUserOrThrow(tx, duel.player1Id);
+        const { ref: p2Ref, data: p2 } = await getUserOrThrow(tx, duel.player2Id);
+        tx.update(p1Ref, applyXpDelta(p1, splitXp, new Date()));
+        tx.update(p2Ref, applyXpDelta(p2, splitXp, new Date()));
+      } else {
+        const { ref: winnerRef, data: winner } = await getUserOrThrow(tx, evaluation.winnerId);
+        tx.update(winnerRef, applyXpDelta(winner, pool, new Date()));
+      }
+    }
+
+    tx.update(duelRef, updateData);
+    return { message, isDuelFinished: evaluation.isDuelFinished, winnerId: evaluation.winnerId, winnerName: evaluation.winnerName };
+  });
+
+  logger.info(`submitDuelDay: ${uid} performed ${action} (day ${dayNumber}) on duel ${duelId}.`);
+  return result;
+});

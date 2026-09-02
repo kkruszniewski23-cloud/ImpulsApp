@@ -16,11 +16,9 @@ import {
   Info,
   Lock
 } from "lucide-react";
-import { db, auth } from "../firebase";
-import { doc, getDoc, updateDoc } from "firebase/firestore";
+import { auth, functions } from "../firebase";
+import { httpsCallable } from "firebase/functions";
 import { feedback } from "../utils/feedbackUtils";
-import { isNativeApp } from "../utils/api";
-import { getWeekKey } from "../utils/dateUtils";
 
 type VerificationType = 'PHOTO' | 'NOTE' | 'HONOR';
 type DailyStatus = 'pending' | 'submitted_for_review' | 'approved' | 'rejected' | 'missed';
@@ -175,193 +173,34 @@ export default function ActiveDuelScreen({ duel, onClose, onOpenNotifications }:
   const duelPhase: DuelPhase = duel.phase || 'ONGOING';
   const currentChallengeDay: number = duel.currentDay || 1;
 
-  // Helper function to update user XP
-  const awardXpToUserLocal = async (targetUserId: string, amount: number) => {
+  // Every mutation below is now a call to the submitDuelDay Cloud Function
+  // instead of the client computing the phase/winner transition itself and
+  // writing it straight to Firestore. The server re-derives everything from
+  // users/{uid}.currentChallenge-equivalent duel state (it reads the duel
+  // doc itself, never trusts log arrays from the caller) and is the only
+  // thing that can now pay out the XP pool (audit B9/B10). Once the call
+  // resolves, the `duel` prop update flowing down from the parent's
+  // Firestore listener refreshes player1Logs/player2Logs via the effect
+  // above -- no local log bookkeeping is needed here any more.
+  const callDuelDay = httpsCallable(functions, "submitDuelDay");
+
+  const submitDayAction = async (
+    action: "submit" | "approve" | "reject" | "claim_missed_self" | "claim_missed_opponent",
+    dayNumber: number,
+    extra?: { proofUrl?: string; proofText?: string; rejectReason?: string }
+  ) => {
     try {
-      const userRef = doc(db, "users", targetUserId);
-      const userSnap = await getDoc(userRef);
-      if (userSnap.exists()) {
-        const uData = userSnap.data();
-        let totalXP = (uData.xp || 0) + amount;
-        let newLevel = uData.level || 1;
-        const XP_PER_LEVEL = 200;
-        
-        if (amount > 0) {
-          while (totalXP >= XP_PER_LEVEL) {
-            totalXP -= XP_PER_LEVEL;
-            newLevel += 1;
-          }
-        }
-
-        const currentMonthStr = new Date().toISOString().substring(0, 7);
-        const isSameMonth = uData.lastXpUpdateMonth === currentMonthStr;
-        const newMonthlyXp = isSameMonth 
-          ? Math.max(0, (uData.monthlyXp || 0) + amount) 
-          : Math.max(0, amount);
-
-        const currentWeekStr = getWeekKey();
-        const isSameWeek = uData.lastXpUpdateWeek === currentWeekStr;
-        const newWeeklyXp = isSameWeek 
-          ? Math.max(0, (uData.weeklyXp || 0) + amount) 
-          : Math.max(0, amount);
-
-        await updateDoc(userRef, {
-          xp: totalXP,
-          level: newLevel,
-          monthlyXp: newMonthlyXp,
-          lastXpUpdateMonth: currentMonthStr,
-          weeklyXp: newWeeklyXp,
-          lastXpUpdateWeek: currentWeekStr,
-          updatedAt: new Date().toISOString()
-        });
+      const response: any = await callDuelDay({ duelId: duel.id, action, dayNumber, ...extra });
+      const msg = response.data?.message;
+      if (msg) onOpenNotifications(msg);
+      if (response.data?.isDuelFinished) {
+        feedback.playLevelUp();
       }
-    } catch (err) {
-      console.error("Failed to award XP to user:", targetUserId, err);
-    }
-  };
-
-  // Save changes to Firestore helper and evaluate sudden death rules
-  const saveLogsToFirestore = async (p1: DailyLog[], p2: DailyLog[]) => {
-    try {
-      let nextPhase: DuelPhase = duel.phase || 'ONGOING';
-      let nextCurrentDay: number = duel.currentDay || 1;
-      let isDuelFinished = false;
-      let winnerId = "";
-      let winnerName = "";
-
-      const p1ApprovedCount = p1.filter(l => l.status === 'approved').length;
-      const p2ApprovedCount = p2.filter(l => l.status === 'approved').length;
-
-      // Check if all durationDays logs are finalized (not pending, not submitted_for_review)
-      const p1LogsStandard = p1.filter(l => l.dayNumber <= durationDays);
-      const p2LogsStandard = p2.filter(l => l.dayNumber <= durationDays);
-
-      const allP1StandardFinalized = p1LogsStandard.length >= durationDays && p1LogsStandard.every(l => l.status === 'approved' || l.status === 'rejected' || l.status === 'missed');
-      const allP2StandardFinalized = p2LogsStandard.length >= durationDays && p2LogsStandard.every(l => l.status === 'approved' || l.status === 'rejected' || l.status === 'missed');
-
-      // 1. Check if we need to transition to SUDDEN_DEATH or COMPLETED from ONGOING
-      if (nextPhase === 'ONGOING') {
-        if (allP1StandardFinalized && allP2StandardFinalized) {
-          if (p1ApprovedCount === durationDays && p2ApprovedCount === durationDays) {
-            nextPhase = 'SUDDEN_DEATH';
-            nextCurrentDay = durationDays + 1; // e.g. 8
-            onOpenNotifications("💀 REMIS po regulaminowym czasie! Obaj gracze osiągnęli 100% skuteczności. Pojedynek przechodzi w tryb NAGŁEJ ŚMIERCI!");
-            feedback.playLevelUp();
-          } else {
-            // Automatic evaluation! Duel is completed.
-            isDuelFinished = true;
-            nextPhase = 'COMPLETED';
-            if (p1ApprovedCount > p2ApprovedCount) {
-              winnerId = duel.player1Id;
-              winnerName = duel.player1Name;
-              onOpenNotifications(`🏆 KONIEC POJEDYNKU! @${duel.player1Nickname} wygrywa pojedynek z wynikiem ${p1ApprovedCount}/${durationDays}!`);
-            } else if (p2ApprovedCount > p1ApprovedCount) {
-              winnerId = duel.player2Id;
-              winnerName = duel.player2Name;
-              onOpenNotifications(`🏆 KONIEC POJEDYNKU! @${duel.player2Nickname} wygrywa pojedynek z wynikiem ${p2ApprovedCount}/${durationDays}!`);
-            } else {
-              // Tie with less than perfect score
-              winnerId = "tie";
-              winnerName = "Remis";
-              onOpenNotifications(`🤝 Pojedynek zakończył się REMISEM z wynikiem ${p1ApprovedCount}/${durationDays}. Pula została podzielona!`);
-            }
-            feedback.playLevelUp();
-          }
-        }
-      }
-
-      // 2. In SUDDEN_DEATH, check if any player failed (rejected or missed)
-      if (nextPhase === 'SUDDEN_DEATH') {
-        const p1Failed = p1.some(l => l.dayNumber >= durationDays + 1 && (l.status === 'rejected' || l.status === 'missed'));
-        const p2Failed = p2.some(l => l.dayNumber >= durationDays + 1 && (l.status === 'rejected' || l.status === 'missed'));
-
-        if (p1Failed && !p2Failed) {
-          isDuelFinished = true;
-          nextPhase = 'COMPLETED';
-          winnerId = duel.player2Id;
-          winnerName = duel.player2Name;
-          onOpenNotifications(`🏆 KONIEC DOGRYWKI! @${duel.player2Nickname} wygrywa pojedynek, ponieważ @${duel.player1Nickname} popełnił błąd!`);
-          feedback.playLevelUp();
-        } else if (p2Failed && !p1Failed) {
-          isDuelFinished = true;
-          nextPhase = 'COMPLETED';
-          winnerId = duel.player1Id;
-          winnerName = duel.player1Name;
-          onOpenNotifications(`🏆 KONIEC DOGRYWKI! @${duel.player1Nickname} wygrywa pojedynek, ponieważ @${duel.player2Nickname} popełnił błąd!`);
-          feedback.playLevelUp();
-        } else if (p1Failed && p2Failed) {
-          isDuelFinished = true;
-          nextPhase = 'COMPLETED';
-          winnerId = "tie";
-          winnerName = "Remis";
-          onOpenNotifications(`🏆 KONIEC DOGRYWKI! Oboje zawodnicy popełnili błąd! Remis.`);
-        } else {
-          // If both players have approved status for nextCurrentDay, we increment nextCurrentDay
-          const d1 = p1.find(l => l.dayNumber === nextCurrentDay);
-          const d2 = p2.find(l => l.dayNumber === nextCurrentDay);
-          if (d1?.status === 'approved' && d2?.status === 'approved') {
-            nextCurrentDay += 1;
-            onOpenNotifications(`💀 Oboje przetrwaliście! Rozpoczyna się kolejny dzień dogrywki: Dzień ${nextCurrentDay}!`);
-            feedback.playSuccess();
-          }
-        }
-      }
-
-      const finalP1 = initLogs(p1, nextCurrentDay);
-      const finalP2 = initLogs(p2, nextCurrentDay);
-
-      // Clean undefined properties from log objects before writing to Firestore
-      const cleanLogs = (logs: DailyLog[]) => {
-        return logs.map(l => {
-          const item: any = {
-            dayNumber: l.dayNumber,
-            status: l.status
-          };
-          if (l.proofUrl !== undefined && l.proofUrl !== null) {
-            item.proofUrl = l.proofUrl;
-          }
-          if (l.proofText !== undefined && l.proofText !== null) {
-            item.proofText = l.proofText;
-          }
-          if (l.rejectReason !== undefined && l.rejectReason !== null) {
-            item.rejectReason = l.rejectReason;
-          }
-          return item;
-        });
-      };
-
-      const cleanedP1 = cleanLogs(finalP1);
-      const cleanedP2 = cleanLogs(finalP2);
-
-      const updateData: any = {
-        player1DailyLogs: cleanedP1,
-        player2DailyLogs: cleanedP2,
-        phase: nextPhase,
-        currentDay: nextCurrentDay,
-        player1Progress: Math.round((cleanedP1.filter((l: any) => l.status === 'approved').length / Math.max(durationDays, nextCurrentDay)) * 100),
-        player2Progress: Math.round((cleanedP2.filter((l: any) => l.status === 'approved').length / Math.max(durationDays, nextCurrentDay)) * 100),
-        updatedAt: new Date().toISOString()
-      };
-
-      if (isDuelFinished) {
-        updateData.status = 'completed';
-        updateData.winnerId = winnerId;
-        updateData.winnerName = winnerName;
-
-        if (winnerId === "tie") {
-          const splitXp = Math.floor((duel.xpPool || 100) / 2);
-          await awardXpToUserLocal(duel.player1Id, splitXp);
-          await awardXpToUserLocal(duel.player2Id, splitXp);
-        } else {
-          await awardXpToUserLocal(winnerId, duel.xpPool || 100);
-        }
-      }
-
-      const duelRef = doc(db, "duels", duel.id);
-      await updateDoc(duelRef, updateData);
-    } catch (err) {
-      console.error("Failed to save logs to Firestore:", err);
-      onOpenNotifications("❌ Wystąpił błąd zapisu w chmurze.");
+      return true;
+    } catch (err: any) {
+      console.error(`submitDuelDay(${action}) failed:`, err);
+      onOpenNotifications(`❌ ${err?.message || "Wystąpił błąd zapisu w chmurze."}`);
+      return false;
     }
   };
 
@@ -380,48 +219,25 @@ export default function ActiveDuelScreen({ duel, onClose, onOpenNotifications }:
       return;
     }
 
-    const updatedMyLogs = myLogs.map(l => {
-      if (l.dayNumber === selectedDay) {
-        return {
-          ...l,
-          status: 'submitted_for_review' as DailyStatus,
-          proofUrl: verificationType === 'PHOTO' ? proofUrl : undefined,
-          proofText: verificationType === 'NOTE' ? proofText.trim() : undefined,
-          rejectReason: undefined // clear past rejection on resubmit
-        };
-      }
-      return l;
+    const ok = await submitDayAction("submit", selectedDay, {
+      proofUrl: verificationType === 'PHOTO' ? proofUrl : undefined,
+      proofText: verificationType === 'NOTE' ? proofText.trim() : undefined,
     });
-
-    const updatedP1 = isPlayer1 ? updatedMyLogs : player1Logs;
-    const updatedP2 = isPlayer1 ? player2Logs : updatedMyLogs;
-
-    setProofText("");
-    setProofUrl("");
-    feedback.success();
-    feedback.playSuccess();
-    
-    onOpenNotifications(`🚀 Wysłano dowód dla Dnia ${selectedDay}! Czekaj na zatwierdzenie przez przeciwnika.`);
-    await saveLogsToFirestore(updatedP1, updatedP2);
+    if (ok) {
+      setProofText("");
+      setProofUrl("");
+      feedback.success();
+      feedback.playSuccess();
+    }
   };
 
   // Verifier actions
   const handleApproveDay = async (dayNum: number) => {
-    const updatedOpponentLogs = opponentLogs.map(l => {
-      if (l.dayNumber === dayNum) {
-        return { ...l, status: 'approved' as DailyStatus };
-      }
-      return l;
-    });
-
-    const updatedP1 = isPlayer1 ? player1Logs : updatedOpponentLogs;
-    const updatedP2 = isPlayer1 ? updatedOpponentLogs : player2Logs;
-
-    feedback.heavy();
-    feedback.playLevelUp();
-
-    onOpenNotifications(`✅ Zatwierdziłeś realizację Dnia ${dayNum} dla przeciwnika!`);
-    await saveLogsToFirestore(updatedP1, updatedP2);
+    const ok = await submitDayAction("approve", dayNum);
+    if (ok) {
+      feedback.heavy();
+      feedback.playLevelUp();
+    }
   };
 
   const handleOpenRejectModal = (dayNum: number) => {
@@ -437,26 +253,12 @@ export default function ActiveDuelScreen({ duel, onClose, onOpenNotifications }:
     }
     if (rejectDayNum === null) return;
 
-    const updatedOpponentLogs = opponentLogs.map(l => {
-      if (l.dayNumber === rejectDayNum) {
-        return { 
-          ...l, 
-          status: 'rejected' as DailyStatus,
-          rejectReason: rejectReason.trim()
-        };
-      }
-      return l;
-    });
-
-    const updatedP1 = isPlayer1 ? player1Logs : updatedOpponentLogs;
-    const updatedP2 = isPlayer1 ? updatedOpponentLogs : player2Logs;
-
-    feedback.warning();
-    feedback.playWarning();
-
-    onOpenNotifications(`❌ Odrzuciłeś realizację Dnia ${rejectDayNum}. Rywal otrzyma powód.`);
     setShowRejectModal(false);
-    await saveLogsToFirestore(updatedP1, updatedP2);
+    const ok = await submitDayAction("reject", rejectDayNum, { rejectReason: rejectReason.trim() });
+    if (ok) {
+      feedback.warning();
+      feedback.playWarning();
+    }
   };
 
   // Simulated file picker for fast, beautiful image loading
@@ -816,15 +618,7 @@ export default function ActiveDuelScreen({ duel, onClose, onOpenNotifications }:
                         type="button"
                         onClick={async () => {
                           if (confirm("Czy na pewno chcesz zgłosić spóźnienie/przegranie terminu? Spowoduje to natychmiastową przegraną!")) {
-                            const updatedMyLogs = myLogs.map(l => {
-                              if (l.dayNumber === selectedDay) {
-                                return { ...l, status: 'missed' as DailyStatus };
-                              }
-                              return l;
-                            });
-                            const updatedP1 = isPlayer1 ? updatedMyLogs : player1Logs;
-                            const updatedP2 = isPlayer1 ? player2Logs : updatedMyLogs;
-                            await saveLogsToFirestore(updatedP1, updatedP2);
+                            await submitDayAction("claim_missed_self", selectedDay);
                           }
                         }}
                         className="w-full py-2.5 rounded-xl bg-slate-950 hover:bg-slate-900 border border-red-500/30 text-rose-400 font-bold text-[11px] uppercase tracking-wider transition-all cursor-pointer mt-2"
@@ -976,15 +770,7 @@ export default function ActiveDuelScreen({ duel, onClose, onOpenNotifications }:
                         type="button"
                         onClick={async () => {
                           if (confirm(`Czy upłynął już termin 24h na dodanie dowodu przez rywala? Kliknięcie zakończy pojedynek Twoim zwycięstwem!`)) {
-                            const updatedOpponentLogs = opponentLogs.map(l => {
-                              if (l.dayNumber === selectedDay) {
-                                return { ...l, status: 'missed' as DailyStatus };
-                              }
-                              return l;
-                            });
-                            const updatedP1 = isPlayer1 ? player1Logs : updatedOpponentLogs;
-                            const updatedP2 = isPlayer1 ? updatedOpponentLogs : player1Logs;
-                            await saveLogsToFirestore(updatedP1, updatedP2);
+                            await submitDayAction("claim_missed_opponent", selectedDay);
                           }
                         }}
                         className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-red-950/40 hover:bg-red-950 border border-red-500/40 text-red-400 text-[10px] font-extrabold uppercase tracking-wide cursor-pointer transition-all"

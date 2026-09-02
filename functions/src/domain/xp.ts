@@ -22,6 +22,15 @@ export interface LevelData {
   progressPercentage: number;
 }
 
+/**
+ * Converts the remainder-based main xp/level pair into a single comparable
+ * total, matching how the client computes `userXp` for duel stake checks
+ * (App.tsx: `(stats.level - 1) * 200 + stats.xp`).
+ */
+export function toTotalXp(level: number, xp: number): number {
+  return (Math.max(1, level || 1) - 1) * XP_PER_LEVEL + Math.max(0, xp || 0);
+}
+
 /** Mirrors src/utils/levelUtils.ts calculateLevelData -- cumulative XP convention. */
 export function calculateLevelData(totalXp: number): LevelData {
   const xp = Math.max(0, totalXp || 0);
@@ -100,6 +109,42 @@ export function applyAttributeXp(currentTotalXp: number, amount: number): Attrib
     totalXp,
     level: newLevelData.currentLevel,
     leveledUp: newLevelData.currentLevel > oldLevel,
+  };
+}
+
+export interface XpFieldUpdate {
+  xp: number;
+  level: number;
+  monthlyXp: number;
+  lastXpUpdateMonth: string;
+  weeklyXp: number;
+  lastXpUpdateWeek: string;
+  updatedAt: string;
+}
+
+/**
+ * Full Firestore field update for crediting/debiting a user's own xp/level +
+ * monthly/weekly counters by `amount` (negative to debit, e.g. a duel
+ * stake). Mirrors the awardXpToUser/awardXpToUserLocal/handleAwardXp
+ * duplicates this replaces -- one implementation, used by every Cloud
+ * Function that needs to move XP in or out of a user's account.
+ */
+export function applyXpDelta(
+  userData: { xp?: number; level?: number; monthlyXp?: number; lastXpUpdateMonth?: string; weeklyXp?: number; lastXpUpdateWeek?: string },
+  amount: number,
+  now: Date = new Date()
+): XpFieldUpdate {
+  const mainXp = applyMainXp(userData.xp || 0, userData.level || 1, amount);
+  const monthly = applyPeriodRollover(userData.monthlyXp || 0, userData.lastXpUpdateMonth, getWarsawMonthKey(now), amount);
+  const weekly = applyPeriodRollover(userData.weeklyXp || 0, userData.lastXpUpdateWeek, getWeekKey(now), amount);
+  return {
+    xp: mainXp.xp,
+    level: mainXp.level,
+    monthlyXp: monthly.value,
+    lastXpUpdateMonth: monthly.key,
+    weeklyXp: weekly.value,
+    lastXpUpdateWeek: weekly.key,
+    updatedAt: now.toISOString(),
   };
 }
 
