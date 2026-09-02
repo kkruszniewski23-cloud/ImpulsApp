@@ -52,6 +52,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "783538008441-imb6fmeem2utnkugmr23aep3tb2c6jqd.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.impuls",
+            "certificate_hash": "7f1d617e05c2f5b171e30ec42e2599e1643b9ba7"
+          }
+        },
+        {
           "client_id": "783538008441-d7vlil5cdhe006miskqt3fpqdig6ooub.apps.googleusercontent.com",
           "client_type": 3
         }
