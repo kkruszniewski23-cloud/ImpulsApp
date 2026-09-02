@@ -15,6 +15,43 @@
       },
       "oauth_client": [
         {
+          "client_id": "783538008441-ongc9vr9baul8r1dgcjhioj2v75h06pq.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.impuls",
+            "certificate_hash": "6519962de401c104180799b26866845038fd3ab5"
+          }
+        },
+        {
+          "client_id": "783538008441-d7vlil5cdhe006miskqt3fpqdig6ooub.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDbvICZ2_TZwKrww_AJtvSmaNb04U_HDso"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "783538008441-d7vlil5cdhe006miskqt3fpqdig6ooub.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:783538008441:android:6a3c5b1e117cdbf5857fa8",
+        "android_client_info": {
+          "package_name": "com.impuls"
+        }
+      },
+      "oauth_client": [
+        {
           "client_id": "783538008441-d7vlil5cdhe006miskqt3fpqdig6ooub.apps.googleusercontent.com",
           "client_type": 3
         }
