@@ -1,0 +1,221 @@
+/**
+ * Single, server-side implementation of the XP/level/streak math that used
+ * to be duplicated (and drifted) across src/App.tsx, DuelsScreen.tsx,
+ * ActiveDuelScreen.tsx and AdminPanel.tsx (audit H1/H4/H7, F1-F3).
+ *
+ * Two XP conventions coexist in this app's existing data and are both
+ * replicated faithfully here (not unified -- that's a data-format change,
+ * audit H7, tracked separately):
+ *  - Main character xp/level: `xp` is the REMAINDER within the current
+ *    level (0-199), decremented on level-up. See applyMainXp().
+ *  - Attribute (Ciało/Umysł/Praca) xp/level: `totalXxxXp` is CUMULATIVE,
+ *    never decremented; level is derived via calculateLevelData(). See
+ *    applyAttributeXp().
+ */
+
+export const XP_PER_LEVEL = 200;
+
+export interface LevelData {
+  currentLevel: number;
+  xpInCurrentLevel: number;
+  xpToNextLevel: number;
+  progressPercentage: number;
+}
+
+/** Mirrors src/utils/levelUtils.ts calculateLevelData -- cumulative XP convention. */
+export function calculateLevelData(totalXp: number): LevelData {
+  const xp = Math.max(0, totalXp || 0);
+  const currentLevel = Math.floor(xp / XP_PER_LEVEL) + 1;
+  const xpInCurrentLevel = xp % XP_PER_LEVEL;
+  return {
+    currentLevel,
+    xpInCurrentLevel,
+    xpToNextLevel: XP_PER_LEVEL,
+    progressPercentage: (xpInCurrentLevel / XP_PER_LEVEL) * 100,
+  };
+}
+
+/** Mirrors src/App.tsx's mapCategoryToAttribute. */
+export function mapCategoryToAttribute(category: string): "Ciało" | "Umysł" | "Praca" {
+  const cat = (category || "").toLowerCase();
+  if (cat.includes("fitness") || cat.includes("sport") || cat.includes("zdrowie") || cat.includes("ciało")) {
+    return "Ciało";
+  }
+  if (
+    cat.includes("finanse") ||
+    cat.includes("biznes") ||
+    cat.includes("sprzedaż") ||
+    cat.includes("praca") ||
+    cat.includes("przedsiębiorczość") ||
+    cat.includes("technologia") ||
+    cat.includes("produktywność") ||
+    cat.includes("przywództwo")
+  ) {
+    return "Praca";
+  }
+  return "Umysł";
+}
+
+export interface MainXpResult {
+  xp: number;
+  level: number;
+  leveledUp: boolean;
+}
+
+/** Remainder-based convention used for the main character xp/level. */
+export function applyMainXp(currentXp: number, currentLevel: number, amount: number): MainXpResult {
+  let xp = (currentXp || 0) + amount;
+  let level = currentLevel || 1;
+  let leveledUp = false;
+
+  if (amount >= 0) {
+    while (xp >= XP_PER_LEVEL) {
+      xp -= XP_PER_LEVEL;
+      level += 1;
+      leveledUp = true;
+    }
+  } else {
+    while (xp < 0 && level > 1) {
+      level -= 1;
+      xp += XP_PER_LEVEL;
+    }
+    if (xp < 0) xp = 0;
+  }
+
+  return { xp, level, leveledUp };
+}
+
+export interface AttributeXpResult {
+  totalXp: number;
+  level: number;
+  leveledUp: boolean;
+}
+
+/** Cumulative convention used for the Ciało/Umysł/Praca attributes. */
+export function applyAttributeXp(currentTotalXp: number, amount: number): AttributeXpResult {
+  const oldLevel = calculateLevelData(currentTotalXp).currentLevel;
+  const totalXp = Math.max(0, (currentTotalXp || 0) + amount);
+  const newLevelData = calculateLevelData(totalXp);
+  return {
+    totalXp,
+    level: newLevelData.currentLevel,
+    leveledUp: newLevelData.currentLevel > oldLevel,
+  };
+}
+
+/** Mirrors src/utils/dateUtils.ts getWeekKey -- Monday's date, ISO yyyy-mm-dd. */
+export function getWeekKey(d: Date = new Date()): string {
+  const date = new Date(d);
+  const day = date.getDay();
+  const diff = date.getDate() - day + (day === 0 ? -6 : 1);
+  const monday = new Date(date.setDate(diff));
+  return monday.toISOString().substring(0, 10);
+}
+
+/** yyyy-mm calendar month key in Europe/Warsaw, not UTC or server-local time. */
+export function getWarsawMonthKey(date: Date = new Date()): string {
+  return getWarsawDayKey(date).substring(0, 7);
+}
+
+/** yyyy-mm-dd calendar day key in Europe/Warsaw, not UTC or server-local time. */
+export function getWarsawDayKey(date: Date = new Date()): string {
+  const formatter = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Warsaw",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  return formatter.format(date);
+}
+
+/**
+ * Calendar-day difference between a stored timestamp and now, using
+ * Europe/Warsaw day boundaries (the client's equivalent used the device's
+ * local timezone via toDateString() diffing -- this is deliberately more
+ * consistent since Cloud Functions have no "local" timezone of their own).
+ * Returns -1 for a missing/unparseable lastDateVal, matching the client's
+ * "first time completion" sentinel.
+ */
+export function warsawDayDiff(lastDateVal: unknown, now: Date = new Date()): number {
+  if (!lastDateVal) return -1;
+  let lastDate: Date;
+  if (typeof lastDateVal === "string") {
+    lastDate = new Date(lastDateVal);
+  } else if (
+    lastDateVal &&
+    typeof lastDateVal === "object" &&
+    typeof (lastDateVal as { toDate?: () => Date }).toDate === "function"
+  ) {
+    lastDate = (lastDateVal as { toDate: () => Date }).toDate();
+  } else if (lastDateVal && typeof lastDateVal === "object" && "seconds" in (lastDateVal as object)) {
+    lastDate = new Date((lastDateVal as { seconds: number }).seconds * 1000);
+  } else {
+    lastDate = new Date(lastDateVal as string | number);
+  }
+  if (isNaN(lastDate.getTime())) return -1;
+
+  const d1 = new Date(`${getWarsawDayKey(lastDate)}T00:00:00Z`);
+  const d2 = new Date(`${getWarsawDayKey(now)}T00:00:00Z`);
+  return Math.round((d2.getTime() - d1.getTime()) / (1000 * 60 * 60 * 24));
+}
+
+export interface RolloverResult {
+  value: number;
+  key: string;
+}
+
+/** Monthly/weekly XP counters reset when the period key changes. */
+export function applyPeriodRollover(prevValue: number, prevKey: string | undefined, currentKey: string, amount: number): RolloverResult {
+  const isSamePeriod = prevKey === currentKey;
+  const value = Math.max(0, (isSamePeriod ? prevValue || 0 : 0) + amount);
+  return { value, key: currentKey };
+}
+
+export interface StreakResult {
+  streak: number;
+  usedRestDay: boolean;
+}
+
+/**
+ * Mirrors App.tsx's daily streak rules (differenceInDays === 1 -> +1;
+ * an active or just-consumed rest day preserves the streak; a genuine gap
+ * or first-ever completion resets to 1; same-day resubmission is a no-op),
+ * but computed on Europe/Warsaw calendar days instead of the caller's
+ * device timezone.
+ */
+export function computeStreak(
+  currentStreak: number,
+  lastCompletedAtVal: unknown,
+  isRestDayActive: boolean,
+  restDayDateVal: unknown,
+  now: Date = new Date()
+): StreakResult {
+  const differenceInDays = warsawDayDiff(lastCompletedAtVal, now);
+
+  let isMissedDayCoveredByRestDay = false;
+  if (differenceInDays > 1 && restDayDateVal) {
+    const restDayKey = warsawDayDiff(restDayDateVal, now) >= 0 ? getWarsawDayKey(new Date(restDayDateVal as string)) : null;
+    if (restDayKey) {
+      for (let i = 1; i < differenceInDays; i++) {
+        const missedDate = new Date(now);
+        missedDate.setDate(missedDate.getDate() - i);
+        if (getWarsawDayKey(missedDate) === restDayKey) {
+          isMissedDayCoveredByRestDay = true;
+          break;
+        }
+      }
+    }
+  }
+
+  if (differenceInDays === 1) {
+    return { streak: currentStreak + 1, usedRestDay: false };
+  }
+  if (isRestDayActive || isMissedDayCoveredByRestDay) {
+    return { streak: currentStreak + 1, usedRestDay: true };
+  }
+  if (differenceInDays > 1 || lastCompletedAtVal == null || differenceInDays < 0) {
+    return { streak: 1, usedRestDay: false };
+  }
+  // differenceInDays === 0: already completed today, unchanged.
+  return { streak: currentStreak, usedRestDay: false };
+}

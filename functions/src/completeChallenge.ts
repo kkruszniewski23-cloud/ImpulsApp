@@ -1,0 +1,199 @@
+import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { logger } from "firebase-functions";
+import { db } from "./admin";
+import {
+  applyMainXp,
+  applyAttributeXp,
+  applyPeriodRollover,
+  computeStreak,
+  mapCategoryToAttribute,
+  getWeekKey,
+  getWarsawMonthKey,
+} from "./domain/xp";
+
+interface CompleteChallengeRequest {
+  challengeId: string;
+  visibility?: "private" | "friends" | "public";
+  mediaUrl?: string;
+  mediaType?: "image" | "video";
+}
+
+/**
+ * Server-side replacement for the direct Firestore batch.update() that used
+ * to live in src/App.tsx's handleCompleteChallenge (audit F1: that write was
+ * also silently rejected by firestore.rules for months because the rules'
+ * allow-list didn't match the fields it wrote -- fixed separately in Etap 1).
+ *
+ * The client no longer gets to assert "I earned N XP" -- this function reads
+ * the challenge that was actually assigned (users/{uid}.currentChallenge,
+ * written server-... well, Admin-SDK-bypassed-rules at generation time) and
+ * computes the reward from THAT, not from anything the caller sends. Fields
+ * this function exclusively owns (removed from the client's firestore.rules
+ * allow-list): completedCount, lastCompletedAt, streak, current_streak,
+ * bodyXp/mindXp/workXp, bodyLevel/mindLevel/workLevel,
+ * totalBodyXp/totalMindXp/totalWorkXp.
+ *
+ * xp/level/monthlyXp/weeklyXp/availableRestDays/isRestDayActive/restDayDate
+ * are still nominally client-writable in the rules, because Pomodoro/focus
+ * rewards (handleAwardXp) and the manual rest-day toggle (StreakCounterWidget)
+ * also legitimately write them and haven't been migrated yet -- migrating
+ * those, and duel XP (which shares handleAwardXp), is Milestone D.
+ */
+export const completeChallenge = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) {
+    throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
+  }
+
+  const data = request.data as CompleteChallengeRequest;
+  const challengeId = data?.challengeId;
+  if (!challengeId || typeof challengeId !== "string") {
+    throw new HttpsError("invalid-argument", "Brak challengeId.");
+  }
+  const visibility = data.visibility === "private" || data.visibility === "friends" ? data.visibility : "public";
+
+  const userRef = db.collection("users").doc(uid);
+  const postRef = db.collection("posts").doc();
+
+  const result = await db.runTransaction(async (tx) => {
+    const userSnap = await tx.get(userRef);
+    if (!userSnap.exists) {
+      throw new HttpsError("not-found", "Nie znaleziono profilu użytkownika.");
+    }
+    const u = userSnap.data() ?? {};
+
+    const currentChallenge = u.currentChallenge;
+    if (!currentChallenge || currentChallenge.id !== challengeId) {
+      throw new HttpsError(
+        "failed-precondition",
+        "To nie jest Twoje aktualnie przypisane wyzwanie. Odśwież aplikację i spróbuj ponownie."
+      );
+    }
+    if (currentChallenge.completed) {
+      throw new HttpsError("already-exists", "To wyzwanie zostało już ukończone.");
+    }
+
+    const now = new Date();
+
+    // 1. Streak (Europe/Warsaw calendar days, not the caller's device clock).
+    const { streak: newStreak } = computeStreak(
+      u.streak || 0,
+      u.lastCompletedAt || null,
+      !!u.isRestDayActive,
+      u.restDayDate || null,
+      now
+    );
+
+    // 2. Main XP/level.
+    const isPremium = u.premiumPlan === "premium";
+    const challengeMultiplier = currentChallenge.xpMultiplier || 1;
+    let baseXP = (currentChallenge.xp || 50) * challengeMultiplier;
+    if (isPremium) {
+      baseXP = Math.ceil(baseXP * 1.1);
+    }
+    const bonusXP = newStreak;
+    const totalAwardedXP = baseXP + bonusXP;
+
+    const mainXp = applyMainXp(u.xp || 0, u.level || 1, totalAwardedXP);
+
+    // 3. Attribute XP (Ciało/Umysł/Praca).
+    const attribute = mapCategoryToAttribute(currentChallenge.category || "Ogólne");
+    const totals = {
+      Ciało: u.totalBodyXp ?? u.bodyXp ?? 0,
+      Umysł: u.totalMindXp ?? u.mindXp ?? 0,
+      Praca: u.totalWorkXp ?? u.workXp ?? 0,
+    };
+    const attrResult = applyAttributeXp(totals[attribute], totalAwardedXP);
+    totals[attribute] = attrResult.totalXp;
+
+    // 4. Monthly/weekly rollover.
+    const monthKey = getWarsawMonthKey(now);
+    const monthly = applyPeriodRollover(u.monthlyXp || 0, u.lastXpUpdateMonth, monthKey, totalAwardedXP);
+    const weekKey = getWeekKey(now);
+    const weekly = applyPeriodRollover(u.weeklyXp || 0, u.lastXpUpdateWeek, weekKey, totalAwardedXP);
+
+    // 5. Rest-day reward: +1 every 30-day streak milestone.
+    const currentRestDays = u.availableRestDays !== undefined ? u.availableRestDays : 1;
+    const earnedRestDay = newStreak % 30 === 0 && newStreak > (u.streak || 0);
+    const newRestDays = earnedRestDay ? currentRestDays + 1 : currentRestDays;
+
+    const nowIso = now.toISOString();
+    const completedChallenge = { ...currentChallenge, completed: true, completedAt: nowIso };
+    const drawnChallengesThisDay: any[] = Array.isArray(u.drawnChallengesThisDay) ? u.drawnChallengesThisDay : [];
+    const updatedDrawn = drawnChallengesThisDay.map((c) => (c.id === challengeId ? completedChallenge : c));
+
+    const userUpdate = {
+      xp: mainXp.xp,
+      level: mainXp.level,
+      streak: newStreak,
+      current_streak: newStreak,
+      completedCount: (u.completedCount || 0) + 1,
+      lastCompletedAt: nowIso,
+      currentChallenge: completedChallenge,
+      drawnChallengesThisDay: updatedDrawn,
+      updatedAt: nowIso,
+      monthlyXp: monthly.value,
+      lastXpUpdateMonth: monthly.key,
+      weeklyXp: weekly.value,
+      lastXpUpdateWeek: weekly.key,
+      availableRestDays: newRestDays,
+      isRestDayActive: false,
+      restDayDate: "",
+      bodyXp: totals["Ciało"],
+      mindXp: totals["Umysł"],
+      workXp: totals["Praca"],
+      bodyLevel: applyAttributeXp(totals["Ciało"], 0).level,
+      mindLevel: applyAttributeXp(totals["Umysł"], 0).level,
+      workLevel: applyAttributeXp(totals["Praca"], 0).level,
+      totalBodyXp: totals["Ciało"],
+      totalMindXp: totals["Umysł"],
+      totalWorkXp: totals["Praca"],
+    };
+    tx.update(userRef, userUpdate);
+
+    const nickname = u.nickname || u.name?.toLowerCase() || "uzytkownik";
+    const post = {
+      authorId: uid,
+      authorName: u.name || "Użytkownik",
+      authorNickname: nickname,
+      authorLevel: mainXp.level,
+      content: `${nickname} właśnie wykonał swoje zadanie! "${currentChallenge.title}"`,
+      category: currentChallenge.category || "Ogólne",
+      likes: 0,
+      commentsCount: 0,
+      comments: [],
+      visibility,
+      createdAt: nowIso,
+      reactions: { like: [], great: [], how: [], exaggeration: [] },
+      xpGained: totalAwardedXP,
+      ...(data.mediaUrl ? { mediaUrl: data.mediaUrl, mediaType: data.mediaType || "image" } : {}),
+    };
+    tx.set(postRef, post);
+
+    return {
+      xp: mainXp.xp,
+      level: mainXp.level,
+      leveledUp: mainXp.leveledUp,
+      streak: newStreak,
+      completedCount: userUpdate.completedCount,
+      monthlyXp: monthly.value,
+      weeklyXp: weekly.value,
+      availableRestDays: newRestDays,
+      earnedRestDay,
+      bodyXp: totals["Ciało"],
+      mindXp: totals["Umysł"],
+      workXp: totals["Praca"],
+      bodyLevel: userUpdate.bodyLevel,
+      mindLevel: userUpdate.mindLevel,
+      workLevel: userUpdate.workLevel,
+      attributeLeveledUp: attrResult.leveledUp,
+      leveledUpAttributeName: attrResult.leveledUp ? attribute : null,
+      totalAwardedXP,
+      postId: postRef.id,
+      post,
+    };
+  });
+
+  logger.info(`completeChallenge: ${uid} completed ${challengeId}, +${result.totalAwardedXP} XP.`);
+  return result;
+});

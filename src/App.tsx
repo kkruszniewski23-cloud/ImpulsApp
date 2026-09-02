@@ -27,7 +27,8 @@ import { feedback } from "./utils/feedbackUtils";
 import { calculateLevelData } from "./utils/levelUtils";
 
 // Firebase imports
-import { auth, db, googleProvider, appleProvider, handleFirestoreError, OperationType, storage } from "./firebase";
+import { auth, db, googleProvider, appleProvider, handleFirestoreError, OperationType, storage, functions } from "./firebase";
+import { httpsCallable } from "firebase/functions";
 import { 
   signInWithEmailAndPassword, 
   createUserWithEmailAndPassword, 
@@ -1932,350 +1933,122 @@ export default function App() {
 
   // Complete challenge callback
   const handleCompleteChallenge = async (
-    mediaUrl: string, 
-    mediaType: "image" | "video", 
+    mediaUrl: string,
+    mediaType: "image" | "video",
     visibility: "private" | "friends" | "public" = "public"
   ) => {
     if (!currentChallenge || currentChallenge.completed) return;
-
-    // Helper to calculate difference in calendar days, ignoring exact hours/minutes/seconds
-    const getDifferenceInDays = (lastDateVal: any): number => {
-      if (!lastDateVal) return -1;
-      let lastDate: Date;
-      if (typeof lastDateVal === "string") {
-        lastDate = new Date(lastDateVal);
-      } else if (lastDateVal && typeof lastDateVal.toDate === "function") {
-        lastDate = lastDateVal.toDate();
-      } else if (lastDateVal && lastDateVal.seconds) {
-        lastDate = new Date(lastDateVal.seconds * 1000);
-      } else {
-        lastDate = new Date(lastDateVal);
-      }
-      if (isNaN(lastDate.getTime())) return -1;
-      const today = new Date();
-      const d1 = new Date(lastDate.getFullYear(), lastDate.getMonth(), lastDate.getDate());
-      const d2 = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-      const diffTime = d2.getTime() - d1.getTime();
-      return Math.round(diffTime / (1000 * 60 * 60 * 24));
-    };
-
-    let currentStreak = stats.streak || 0;
-    let lastCompletedAtVal: any = stats.lastCompletedAt || null;
-
-    // Fetch up-to-date user profile directly from Firestore for streak calculations
-    if (auth.currentUser) {
-      try {
-        const userDocSnap = await getDoc(doc(db, "users", auth.currentUser.uid));
-        if (userDocSnap.exists()) {
-          const userData = userDocSnap.data();
-          currentStreak = typeof userData.streak === "number" ? userData.streak : (userData.current_streak || currentStreak);
-          lastCompletedAtVal = userData.lastCompletedAt || null;
-        }
-      } catch (err) {
-        console.warn("Failed to fetch fresh user profile, using local stats fallback:", err);
-      }
+    if (!auth.currentUser) {
+      triggerAlert("Musisz być zalogowany, aby ukończyć wyzwanie.");
+      return;
     }
 
-    const differenceInDays = getDifferenceInDays(lastCompletedAtVal);
-    let newStreak = currentStreak;
-    const isRestDayActive = !!stats.isRestDayActive;
-    let usedRestDayThisTime = false;
-
-    // Check if any of the missed days was a recovery day
-    let isMissedDayCoveredByRestDay = false;
-    if (differenceInDays > 1 && stats.restDayDate) {
-      for (let i = 1; i < differenceInDays; i++) {
-        const missedDate = new Date();
-        missedDate.setDate(missedDate.getDate() - i);
-        if (missedDate.toDateString() === stats.restDayDate) {
-          isMissedDayCoveredByRestDay = true;
-          break;
-        }
-      }
-    }
-
-    // Daily Streak Logic:
-    // - differenceInDays === 1: completed exactly yesterday, increment streak
-    // - isRestDayActive is true: rest day was previously activated, so we preserve and continue the streak!
-    // - isMissedDayCoveredByRestDay is true: one of the missed days was a recovery day, so we preserve and continue the streak!
-    // - differenceInDays > 1 or lastCompletedAtVal is null: missed a day or first time completion, reset to 1
-    // - differenceInDays === 0: already completed a challenge today, keep streak unchanged to prevent double counting
-    if (differenceInDays === 1) {
-      newStreak = currentStreak + 1;
-    } else if (isRestDayActive || isMissedDayCoveredByRestDay) {
-      newStreak = currentStreak + 1;
-      usedRestDayThisTime = true;
-    } else if (differenceInDays > 1 || lastCompletedAtVal == null || differenceInDays < 0) {
-      newStreak = 1;
-    } else if (differenceInDays === 0) {
-      newStreak = currentStreak;
-    }
-
-    const updatedChallenge = {
-      ...currentChallenge,
-      completed: true,
-      completedAt: new Date().toISOString()
-    };
-    setCurrentChallenge(updatedChallenge);
-
-    // Sync completed state to drawnChallengesThisDay so it can be updated in storage/database
-    const updatedDrawn = drawnChallengesThisDay.map(ch => 
-      ch.id === currentChallenge.id ? { ...ch, completed: true, completedAt: new Date().toISOString() } : ch
+    // Optimistic local UI: mark the challenge complete right away so the
+    // button/state updates without waiting on the round-trip below. The
+    // authoritative XP/level/streak numbers -- the whole point of routing
+    // this through completeChallenge instead of writing Firestore directly
+    // -- come back from the Cloud Function and are what actually get stored.
+    const previousChallenge = currentChallenge;
+    const previousDrawn = drawnChallengesThisDay;
+    const optimisticChallenge = { ...currentChallenge, completed: true, completedAt: new Date().toISOString() };
+    setCurrentChallenge(optimisticChallenge);
+    const optimisticDrawn = drawnChallengesThisDay.map(ch =>
+      ch.id === currentChallenge.id ? optimisticChallenge : ch
     );
-    setDrawnChallengesThisDay(updatedDrawn);
-    localStorage.setItem("dc_drawn_challenges", JSON.stringify(updatedDrawn));
+    setDrawnChallengesThisDay(optimisticDrawn);
+    localStorage.setItem("dc_drawn_challenges", JSON.stringify(optimisticDrawn));
+    setHistory(prev => [optimisticChallenge, ...prev]);
 
-    // Update history
-    const newHistory = [updatedChallenge, ...history];
-    setHistory(newHistory);
+    try {
+      const callCompleteChallenge = httpsCallable(functions, "completeChallenge");
+      const response = await callCompleteChallenge({
+        challengeId: currentChallenge.id,
+        visibility,
+        ...(mediaUrl ? { mediaUrl, mediaType: mediaType || "image" } : {})
+      });
+      const result = response.data as {
+        xp: number; level: number; leveledUp: boolean; streak: number; completedCount: number;
+        monthlyXp: number; weeklyXp: number; availableRestDays: number; earnedRestDay: boolean;
+        bodyXp: number; mindXp: number; workXp: number; bodyLevel: number; mindLevel: number; workLevel: number;
+        attributeLeveledUp: boolean; leveledUpAttributeName: string | null; totalAwardedXP: number;
+        postId: string; post: any;
+      };
 
-    // Determine the baseXP and daily streak bonus XP
-    const isPremium = premiumPlan === "premium";
-    const challengeMultiplier = currentChallenge.xpMultiplier || 1;
-    let baseXP = (currentChallenge.xp || 50) * challengeMultiplier;
-    if (isPremium) {
-      baseXP = Math.ceil(baseXP * 1.1);
-    }
-    const bonusXP = newStreak;
-    const totalAwardedXP = baseXP + bonusXP;
+      setStats(prev => ({
+        ...prev,
+        xp: result.xp,
+        level: result.level,
+        streak: result.streak,
+        completedCount: result.completedCount,
+        lastCompletedAt: new Date().toISOString(),
+        monthlyXp: result.monthlyXp,
+        weeklyXp: result.weeklyXp,
+        availableRestDays: result.availableRestDays,
+        isRestDayActive: false,
+        restDayDate: "",
+        bodyXp: result.bodyXp,
+        mindXp: result.mindXp,
+        workXp: result.workXp,
+        bodyLevel: result.bodyLevel,
+        mindLevel: result.mindLevel,
+        workLevel: result.workLevel,
+        totalBodyXp: result.bodyXp,
+        totalMindXp: result.mindXp,
+        totalWorkXp: result.workXp
+      }));
+      setUser(prev => prev ? { ...prev, weeklyXp: result.weeklyXp, lastXpUpdateWeek: getWeekKey() } : null);
 
-    // Update Stats & Level System
-    let totalXP = stats.xp + totalAwardedXP;
-    let newLevel = stats.level;
-    const XP_PER_LEVEL = 200;
-    
-    let hasLeveledUp = false;
-    while (totalXP >= XP_PER_LEVEL) {
-      totalXP -= XP_PER_LEVEL;
-      newLevel += 1;
-      hasLeveledUp = true;
-      triggerAlert(`AWANS! Osiągnąłeś poziom ${newLevel}! Gratulacje! 🎉`);
-    }
+      setFeedPosts(prev => [{ id: result.postId, ...result.post } as unknown as FeedPost, ...prev]);
+      await fanOutPostToTimelines(result.postId, { id: result.postId, ...result.post });
 
-    // New RPG stats logic for Ciało, Umysł, Praca
-    const attribute = mapCategoryToAttribute(currentChallenge.category || "Ogólne");
-    let totalBodyXp = stats.totalBodyXp || stats.bodyXp || 0;
-    let totalMindXp = stats.totalMindXp || stats.mindXp || 0;
-    let totalWorkXp = stats.totalWorkXp || stats.workXp || 0;
-
-    let attributeLeveledUp = false;
-    let leveledUpAttributeName = "";
-    let newAttrLevel = 1;
-
-    if (attribute === "Ciało") {
-      const oldLevel = calculateLevelData(totalBodyXp).currentLevel;
-      totalBodyXp += totalAwardedXP;
-      const levelData = calculateLevelData(totalBodyXp);
-      if (levelData.currentLevel > oldLevel) {
-        attributeLeveledUp = true;
-        leveledUpAttributeName = "Ciało";
-        newAttrLevel = levelData.currentLevel;
+      if (result.leveledUp) {
+        feedback.heavy();
+        feedback.playLevelUp();
+        triggerAlert(`AWANS! Osiągnąłeś poziom ${result.level}! Gratulacje! 🎉`);
+      } else {
+        feedback.success();
+        feedback.playSuccess();
       }
-    } else if (attribute === "Umysł") {
-      const oldLevel = calculateLevelData(totalMindXp).currentLevel;
-      totalMindXp += totalAwardedXP;
-      const levelData = calculateLevelData(totalMindXp);
-      if (levelData.currentLevel > oldLevel) {
-        attributeLeveledUp = true;
-        leveledUpAttributeName = "Umysł";
-        newAttrLevel = levelData.currentLevel;
+      if (result.attributeLeveledUp && result.leveledUpAttributeName) {
+        const attrLevel = result.leveledUpAttributeName === "Ciało" ? result.bodyLevel
+          : result.leveledUpAttributeName === "Umysł" ? result.mindLevel
+          : result.workLevel;
+        setTimeout(() => {
+          triggerAlert(`AWANS ATRYBUTU! Twój atrybut ${result.leveledUpAttributeName} awansował na poziom ${attrLevel}! 🌟⚔️`);
+        }, 1000);
       }
-    } else if (attribute === "Praca") {
-      const oldLevel = calculateLevelData(totalWorkXp).currentLevel;
-      totalWorkXp += totalAwardedXP;
-      const levelData = calculateLevelData(totalWorkXp);
-      if (levelData.currentLevel > oldLevel) {
-        attributeLeveledUp = true;
-        leveledUpAttributeName = "Praca";
-        newAttrLevel = levelData.currentLevel;
+      if (result.earnedRestDay) {
+        setTimeout(() => {
+          triggerAlert(`Wspaniała seria! Osiągnąłeś ${result.streak} dni nieprzerwanego Impulsu! Otrzymujesz +1 Dzień Regeneracji! 🧘🔋`);
+        }, 1000);
       }
-    }
 
-    if (attributeLeveledUp) {
-      setTimeout(() => {
-        triggerAlert(`AWANS ATRYBUTU! Twój atrybut ${leveledUpAttributeName} awansował na poziom ${newAttrLevel}! 🌟⚔️`);
-      }, 1000);
-    }
+      const shareSuffix = visibility === "private"
+        ? "🔒 (Wpis prywatny)"
+        : visibility === "friends"
+        ? "👥 (Udostępniono znajomym)"
+        : "🎉 (Opublikowano społeczności)";
+      // bonusXP always equals the resulting streak (see functions/src/completeChallenge.ts).
+      const bonusXP = result.streak;
+      const baseXP = result.totalAwardedXP - bonusXP;
+      triggerAlert(`Wyzwanie wykonane! Zdobywasz ${baseXP} XP + ${bonusXP} XP za serię ${result.streak} dni! 🔥 ${shareSuffix}`);
+    } catch (error: any) {
+      console.error("completeChallenge failed:", error);
+      // Roll back the optimistic completion -- the server didn't accept it.
+      setCurrentChallenge(previousChallenge);
+      setDrawnChallengesThisDay(previousDrawn);
+      localStorage.setItem("dc_drawn_challenges", JSON.stringify(previousDrawn));
+      setHistory(prev => prev.filter(h => h !== optimisticChallenge));
 
-    const bodyXp = totalBodyXp;
-    const mindXp = totalMindXp;
-    const workXp = totalWorkXp;
-
-    const bodyLevel = calculateLevelData(totalBodyXp).currentLevel;
-    const mindLevel = calculateLevelData(totalMindXp).currentLevel;
-    const workLevel = calculateLevelData(totalWorkXp).currentLevel;
-
-    if (hasLeveledUp) {
-      feedback.heavy();
-      feedback.playLevelUp();
-    } else {
-      feedback.success();
-      feedback.playSuccess();
-    }
-
-    const newCompletedCount = stats.completedCount + 1;
-
-    const currentMonthStr = new Date().toISOString().substring(0, 7);
-    const isSameMonth = stats.lastXpUpdateMonth === currentMonthStr;
-    const newMonthlyXp = isSameMonth ? (stats.monthlyXp || 0) + totalAwardedXP : totalAwardedXP;
-
-    const currentWeekStr = getWeekKey();
-    const isSameWeek = (stats.lastXpUpdateWeek || user?.lastXpUpdateWeek) === currentWeekStr;
-    const newWeeklyXp = isSameWeek ? (stats.weeklyXp || user?.weeklyXp || 0) + totalAwardedXP : totalAwardedXP;
-
-    if (user) {
-      setUser(prev => prev ? { ...prev, weeklyXp: newWeeklyXp, lastXpUpdateWeek: currentWeekStr } : null);
-    }
-
-    const currentRestDays = stats.availableRestDays !== undefined ? stats.availableRestDays : 1;
-    let newRestDays = currentRestDays;
-    let nextIsRestDayActive = stats.isRestDayActive;
-
-    // Reward with +1 recovery day for every 30 days of uninterrupted streak
-    if (newStreak % 30 === 0 && newStreak > currentStreak) {
-      newRestDays = currentRestDays + 1;
-      setTimeout(() => {
-        triggerAlert(`Wspaniała seria! Osiągnąłeś ${newStreak} dni nieprzerwanego Impulsu! Otrzymujesz +1 Dzień Regeneracji! 🧘🔋`);
-      }, 1000);
-    }
-
-    // Always deactivate the active rest day status when completing a challenge
-    nextIsRestDayActive = false;
-
-    const updatedStats = {
-      ...stats,
-      level: newLevel,
-      xp: totalXP,
-      streak: newStreak,
-      completedCount: newCompletedCount,
-      lastCompletedAt: new Date().toISOString(),
-      monthlyXp: newMonthlyXp,
-      lastXpUpdateMonth: currentMonthStr,
-      weeklyXp: newWeeklyXp,
-      lastXpUpdateWeek: currentWeekStr,
-      availableRestDays: newRestDays,
-      isRestDayActive: nextIsRestDayActive,
-      restDayDate: "",
-      bodyXp,
-      mindXp,
-      workXp,
-      bodyLevel,
-      mindLevel,
-      workLevel,
-      totalBodyXp,
-      totalMindXp,
-      totalWorkXp
-    };
-    setStats(updatedStats);
-
-    // Automatically post task completion to community feed with appropriate nickname!
-    const activePseudonim = user?.nickname || user?.name?.toLowerCase() || auth.currentUser?.email?.split("@")[0] || "uzytkownik";
-    const postContentText = `${activePseudonim} właśnie wykonał swoje zadanie! "${currentChallenge.title}"`;
-    
-    const newPost = {
-      authorId: auth.currentUser?.uid || "mock_user_id", // Fallback for local feed displays under guest/mock sessions
-      authorName: user?.name || "Krzysztof",
-      authorNickname: activePseudonim,
-      authorLevel: newLevel,
-      content: postContentText,
-      category: currentChallenge.category || "Ogólne",
-      likes: 0,
-      commentsCount: 0,
-      comments: [],
-      visibility: visibility,
-      createdAt: new Date().toISOString(),
-      reactions: {
-        like: [],
-        great: [],
-        how: [],
-        exaggeration: []
-      },
-      xpGained: totalAwardedXP,
-      ...(mediaUrl ? { mediaUrl, mediaType: mediaType || "image" } : {})
-    };
-
-    // Prepend the post locally for immediate display feedback (offline/guest/quota resilient)
-    setFeedPosts(prev => {
-      const exists = prev.some(p => p.content === postContentText && p.authorNickname === activePseudonim);
-      if (exists) return prev;
-      return [
-        {
-          id: `local_post_${Date.now()}`,
-          ...newPost
-        } as unknown as FeedPost,
-        ...prev
-      ];
-    });
-
-    const shareSuffix = visibility === "private"
-      ? "🔒 (Wpis prywatny)"
-      : visibility === "friends"
-      ? "👥 (Udostępniono znajomym)"
-      : "🎉 (Opublikowano społeczności)";
-
-    const successMessage = `Wyzwanie wykonane! Zdobywasz ${baseXP} XP + ${bonusXP} XP za serię ${newStreak} dni! 🔥 ${shareSuffix}`;
-
-    // Sync to Firestore if logged in
-    if (auth.currentUser) {
-      const userId = auth.currentUser.uid;
-      try {
-        const batch = writeBatch(db);
-        const postRef = doc(collection(db, "posts"));
-        const finalMediaUrl = mediaUrl;
-
-        const postToSave = {
-          ...newPost,
-          id: postRef.id,
-          authorId: userId,
-          ...(finalMediaUrl ? { mediaUrl: finalMediaUrl } : {})
-        };
-
-        // 1. Queue post creation
-        batch.set(postRef, postToSave);
-
-        // 2. Queue user stats update
-        batch.update(doc(db, "users", userId), {
-          xp: totalXP,
-          level: newLevel,
-          streak: newStreak,
-          current_streak: newStreak, // Keep both fields in sync in Firestore for design consistency
-          completedCount: newCompletedCount,
-          lastCompletedAt: serverTimestamp(),
-          currentChallenge: updatedChallenge,
-          drawnChallengesThisDay: updatedDrawn,
-          updatedAt: new Date().toISOString(),
-          monthlyXp: newMonthlyXp,
-          lastXpUpdateMonth: currentMonthStr,
-          weeklyXp: newWeeklyXp,
-          lastXpUpdateWeek: currentWeekStr,
-          availableRestDays: newRestDays,
-          isRestDayActive: nextIsRestDayActive,
-          restDayDate: "",
-          bodyXp,
-          mindXp,
-          workXp,
-          bodyLevel,
-          mindLevel,
-          workLevel,
-          totalBodyXp,
-          totalMindXp,
-          totalWorkXp
-        });
-
-        // Commit both user stats update and post creation atomically
-        await batch.commit();
-
-        // Perform optimized batched fan-out to timelines
-        await fanOutPostToTimelines(postRef.id, postToSave);
-      } catch (error) {
-        console.error("Failed atomic batch challenge completion:", error);
-        handleFirestoreError(error, OperationType.UPDATE, `users/${userId}`);
+      const code = String(error?.code || "");
+      if (code.includes("already-exists")) {
+        triggerAlert("To wyzwanie zostało już wcześniej ukończone.");
+      } else if (code.includes("failed-precondition")) {
+        triggerAlert("Twoje wyzwanie zmieniło się w międzyczasie. Odśwież aplikację i spróbuj ponownie.");
+      } else {
         triggerAlert("Błąd podczas zapisywania postępu. Spróbuj ponownie. ❌");
-        return;
       }
     }
-
-    triggerAlert(successMessage);
   };
 
   // Award XP helper (e.g. for focus / Pomodoro completion)

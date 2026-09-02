@@ -7,6 +7,7 @@ import {
   memoryLocalCache 
 } from "firebase/firestore";
 import { getStorage } from "firebase/storage";
+import { getFunctions } from "firebase/functions";
 import firebaseConfig from "../firebase-applet-config.json";
 
 // Initialize Firebase App
@@ -31,6 +32,7 @@ try {
 export const db = firestoreDb;
 export const auth = getAuth(app);
 export const storage = getStorage(app);
+export const functions = getFunctions(app);
 export const googleProvider = new GoogleAuthProvider();
 export const appleProvider = new OAuthProvider("apple.com");
 

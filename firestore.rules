@@ -185,13 +185,23 @@ service cloud.firestore {
                     // paymentPlan/premiumPlan/subscription* are deliberately absent
                     // from this list -- only the RevenueCat webhook (Admin SDK) may
                     // write them now. See Milestone B of the audit remediation plan.
+                    //
+                    // completedCount/lastCompletedAt/streak/current_streak/
+                    // bodyXp/mindXp/workXp/bodyLevel/mindLevel/workLevel/
+                    // totalBodyXp/totalMindXp/totalWorkXp are ALSO absent --
+                    // the completeChallenge Cloud Function (Admin SDK) is now
+                    // the only writer of these. xp/level/monthlyXp/weeklyXp/
+                    // availableRestDays/isRestDayActive/restDayDate stay
+                    // client-writable for now: Pomodoro/focus rewards and duel
+                    // staking (handleAwardXp) and the manual rest-day toggle
+                    // still write them directly and haven't been migrated yet
+                    // (Milestone D). See Milestone C of the remediation plan.
                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-                      'name', 'level', 'xp', 'streak', 'completedCount', 'interests', 'goals', 'difficulty', 'ageRange', 'updatedAt', 'badges', 'nickname', 'currentChallenge', 'drawnChallengesThisDay', 'contactsShared', 'phone', 'friends', 'savedQuotes',
-                      'notifications_enabled', 'current_streak', 'last_app_open_date', 'notification_token', 'created_at', 'avatarUrl', 'notification_time', 'isBanned', 'email', 'emailLowercase',
-                      'monthlyXp', 'lastXpUpdateMonth', 'lastCompletedAt', 'aiInsight',
+                      'name', 'level', 'xp', 'interests', 'goals', 'difficulty', 'ageRange', 'updatedAt', 'badges', 'nickname', 'currentChallenge', 'drawnChallengesThisDay', 'contactsShared', 'phone', 'friends', 'savedQuotes',
+                      'notifications_enabled', 'last_app_open_date', 'notification_token', 'created_at', 'avatarUrl', 'notification_time', 'isBanned', 'email', 'emailLowercase',
+                      'monthlyXp', 'lastXpUpdateMonth', 'aiInsight',
                       'isGoldenDay', 'xpMultiplier', 'goldenDayDate', 'weeklyXp', 'lastXpUpdateWeek',
                       'walkthroughCompleted', 'isRestDayActive', 'restDayDate', 'availableRestDays', 'leagueTier', 'leagueGroupId',
-                      'bodyXp', 'mindXp', 'workXp', 'bodyLevel', 'mindLevel', 'workLevel', 'totalBodyXp', 'totalMindXp', 'totalWorkXp',
                       'photoURL', 'photoUrl'
                     ])) || (
                       // Action: React to posts and update author's legacy level and experience points
