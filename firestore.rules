@@ -212,11 +212,13 @@ service cloud.firestore {
                       'isGoldenDay', 'xpMultiplier', 'goldenDayDate', 'weeklyXp', 'lastXpUpdateWeek',
                       'walkthroughCompleted', 'isRestDayActive', 'restDayDate', 'availableRestDays', 'leagueTier', 'leagueGroupId',
                       'photoURL', 'photoUrl'
-                    ])) || (
-                      // Action: React to posts and update author's legacy level and experience points
-                      isSignedIn() && isValidId(userId)
-                      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['xp', 'level'])
-                    );
+                    ]));
+      // The previous version of this rule also allowed any signed-in user to
+      // modify ANY other user's ['xp', 'level'] directly, to support
+      // reaction-XP awards from the client. That's audit B8/B9's root cause
+      // (arbitrary self- or third-party XP grants) and is gone now that the
+      // awardReactionXp Cloud Function (Admin SDK, bypasses this rule
+      // entirely) owns that write instead.
       allow delete: if isOwner(userId);
 
       // Isolated PII split collection

@@ -1,0 +1,229 @@
+import { readFileSync } from "fs";
+import { beforeAll, afterAll, beforeEach, describe, it } from "vitest";
+import {
+  assertFails,
+  assertSucceeds,
+  initializeTestEnvironment,
+  RulesTestEnvironment,
+} from "@firebase/rules-unit-testing";
+
+/**
+ * Regression tests for the exact holes the 2026-08-28 audit found and this
+ * remediation project closed. Each test names the audit finding it guards
+ * so a future change that accidentally re-opens one fails loudly instead of
+ * shipping quietly -- this is the whole point of Milestone E: nothing above
+ * (the Cloud Functions) matters if these rules can be loosened back by a
+ * future "just add this field to hasOnly" edit without anyone noticing.
+ *
+ * Run with `npm run test:rules` (wraps this in `firebase emulators:exec`,
+ * which needs Java -- see Milestone E notes).
+ */
+
+let testEnv: RulesTestEnvironment;
+
+const PROJECT_ID = "impuls-rules-test";
+const USER_A = "user-a";
+const USER_B = "user-b";
+
+beforeAll(async () => {
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules: readFileSync("firestore.rules", "utf8"),
+      host: "127.0.0.1",
+      port: 8080,
+    },
+  });
+});
+
+afterAll(async () => {
+  await testEnv.cleanup();
+});
+
+beforeEach(async () => {
+  await testEnv.clearFirestore();
+});
+
+function asUser(uid: string) {
+  return testEnv.authenticatedContext(uid).firestore();
+}
+function asAnon() {
+  return testEnv.unauthenticatedContext().firestore();
+}
+
+async function seedUser(uid: string, data: Record<string, unknown> = {}) {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx
+      .firestore()
+      .collection("users")
+      .doc(uid)
+      .set({
+        name: "Test User",
+        level: 1,
+        xp: 0,
+        streak: 0,
+        premiumPlan: "free",
+        paymentPlan: "none",
+        ...data,
+      });
+  });
+}
+
+async function seedDuel(id: string, data: Record<string, unknown> = {}) {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx
+      .firestore()
+      .collection("duels")
+      .doc(id)
+      .set({
+        player1Id: USER_A,
+        player2Id: USER_B,
+        challengeTitle: "Test duel",
+        xpPool: 100,
+        player1XpBet: 50,
+        player2XpBet: 50,
+        status: "active",
+        player1Progress: 0,
+        player2Progress: 0,
+        ...data,
+      });
+  });
+}
+
+describe("audit C1 -- /users was `allow read: if true`", () => {
+  it("blocks an anonymous get", async () => {
+    await seedUser(USER_A);
+    await assertFails(asAnon().collection("users").doc(USER_A).get());
+  });
+
+  it("blocks an anonymous list", async () => {
+    await seedUser(USER_A);
+    await assertFails(asAnon().collection("users").get());
+  });
+
+  it("allows a signed-in get", async () => {
+    await seedUser(USER_A);
+    await assertSucceeds(asUser(USER_B).collection("users").doc(USER_A).get());
+  });
+
+  it("blocks a signed-in list with no limit", async () => {
+    await seedUser(USER_A);
+    await assertFails(asUser(USER_B).collection("users").get());
+  });
+
+  it("allows a signed-in list capped at 50", async () => {
+    await seedUser(USER_A);
+    const { query, limit, collection, getDocs } = await import("firebase/firestore");
+    await assertSucceeds(getDocs(query(collection(asUser(USER_B), "users"), limit(50))));
+  });
+});
+
+describe("audit B4/B7/C7 -- client could self-grant premium", () => {
+  it("blocks creating an account with premiumPlan already 'premium'", async () => {
+    await assertFails(
+      asUser(USER_A)
+        .collection("users")
+        .doc(USER_A)
+        .set({ name: "x", level: 1, xp: 0, streak: 0, premiumPlan: "premium" })
+    );
+  });
+
+  it("allows creating an account with premiumPlan 'free'", async () => {
+    await assertSucceeds(
+      asUser(USER_A)
+        .collection("users")
+        .doc(USER_A)
+        .set({ name: "x", level: 1, xp: 0, streak: 0, premiumPlan: "free" })
+    );
+  });
+
+  it("blocks updating an existing account to premiumPlan 'premium'", async () => {
+    await seedUser(USER_A);
+    await assertFails(asUser(USER_A).collection("users").doc(USER_A).update({ premiumPlan: "premium" }));
+  });
+
+  it("blocks updating subscriptionCancelled directly", async () => {
+    await seedUser(USER_A);
+    await assertFails(asUser(USER_A).collection("users").doc(USER_A).update({ subscriptionCancelled: true }));
+  });
+});
+
+describe("audit F1 -- completeChallenge-owned fields are no longer client-writable", () => {
+  it("blocks a direct client write to completedCount", async () => {
+    await seedUser(USER_A);
+    await assertFails(asUser(USER_A).collection("users").doc(USER_A).update({ completedCount: 999 }));
+  });
+
+  it("blocks a direct client write to streak", async () => {
+    await seedUser(USER_A);
+    await assertFails(asUser(USER_A).collection("users").doc(USER_A).update({ streak: 999 }));
+  });
+
+  it("blocks a direct client write to bodyXp", async () => {
+    await seedUser(USER_A);
+    await assertFails(asUser(USER_A).collection("users").doc(USER_A).update({ bodyXp: 999999 }));
+  });
+});
+
+describe("audit B8/F3 -- any signed-in user could grant themselves/others arbitrary xp/level", () => {
+  it("blocks user A from setting user B's xp directly", async () => {
+    await seedUser(USER_B);
+    await assertFails(asUser(USER_A).collection("users").doc(USER_B).update({ xp: 999999 }));
+  });
+
+  it("blocks user A from setting user B's level directly", async () => {
+    await seedUser(USER_B);
+    await assertFails(asUser(USER_A).collection("users").doc(USER_B).update({ level: 999 }));
+  });
+});
+
+describe("audit B9/B10 -- duel status/winner/pool/logs were direct client writes", () => {
+  it("blocks a participant from setting status/winnerId directly", async () => {
+    await seedDuel("duel-1");
+    await assertFails(
+      asUser(USER_A).collection("duels").doc("duel-1").update({ status: "completed", winnerId: USER_A })
+    );
+  });
+
+  it("blocks a participant from inflating xpPool directly", async () => {
+    await seedDuel("duel-1");
+    await assertFails(asUser(USER_A).collection("duels").doc("duel-1").update({ xpPool: 999999999 }));
+  });
+
+  it("blocks a participant from writing their own daily logs directly", async () => {
+    await seedDuel("duel-1");
+    await assertFails(
+      asUser(USER_A)
+        .collection("duels")
+        .doc("duel-1")
+        .update({ player1DailyLogs: [{ dayNumber: 1, status: "approved" }] })
+    );
+  });
+
+  it("still allows a participant to update the legacy progress sliders", async () => {
+    await seedDuel("duel-1");
+    await assertSucceeds(asUser(USER_A).collection("duels").doc("duel-1").update({ player1Progress: 40 }));
+  });
+
+  it("blocks a participant from deleting an active duel to dodge a loss", async () => {
+    await seedDuel("duel-1");
+    await assertFails(asUser(USER_A).collection("duels").doc("duel-1").delete());
+  });
+
+  it("blocks creating a duel with an inconsistent xpPool vs. bets", async () => {
+    await assertFails(
+      asUser(USER_A)
+        .collection("duels")
+        .doc("duel-2")
+        .set({
+          player1Id: USER_A,
+          player2Id: USER_B,
+          challengeTitle: "x",
+          xpPool: 999999999,
+          player1XpBet: 50,
+          player2XpBet: 50,
+          status: "pending",
+        })
+    );
+  });
+});

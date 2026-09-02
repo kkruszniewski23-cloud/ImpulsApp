@@ -1,0 +1,220 @@
+import { describe, it, expect } from "vitest";
+import {
+  XP_PER_LEVEL,
+  calculateLevelData,
+  mapCategoryToAttribute,
+  applyMainXp,
+  applyAttributeXp,
+  toTotalXp,
+  getWeekKey,
+  getWarsawDayKey,
+  getWarsawMonthKey,
+  warsawDayDiff,
+  applyPeriodRollover,
+  applyXpDelta,
+  computeStreak,
+} from "./xp";
+
+describe("calculateLevelData", () => {
+  it("starts at level 1 with 0 xp", () => {
+    expect(calculateLevelData(0)).toMatchObject({ currentLevel: 1, xpInCurrentLevel: 0 });
+  });
+
+  it("reaches level 2 at exactly 200 xp", () => {
+    expect(calculateLevelData(200).currentLevel).toBe(2);
+    expect(calculateLevelData(199).currentLevel).toBe(1);
+  });
+
+  it("wraps xpInCurrentLevel across multiple levels", () => {
+    const data = calculateLevelData(450);
+    expect(data.currentLevel).toBe(3);
+    expect(data.xpInCurrentLevel).toBe(50);
+  });
+
+  it("clamps negative input to 0", () => {
+    expect(calculateLevelData(-500)).toMatchObject({ currentLevel: 1, xpInCurrentLevel: 0 });
+  });
+});
+
+describe("mapCategoryToAttribute", () => {
+  it.each([
+    ["Fitness", "Ciało"],
+    ["Zdrowie", "Ciało"],
+    ["Biznes", "Praca"],
+    ["Produktywność", "Praca"],
+    ["Mindfulness", "Umysł"],
+    ["", "Umysł"],
+  ] as const)("%s -> %s", (category, expected) => {
+    expect(mapCategoryToAttribute(category)).toBe(expected);
+  });
+});
+
+describe("applyMainXp (remainder-based main level)", () => {
+  it("accumulates without leveling up below the threshold", () => {
+    expect(applyMainXp(50, 3, 100)).toEqual({ xp: 150, level: 3, leveledUp: false });
+  });
+
+  it("rolls over a single level", () => {
+    expect(applyMainXp(150, 3, 100)).toEqual({ xp: 50, level: 4, leveledUp: true });
+  });
+
+  it("rolls over multiple levels at once", () => {
+    expect(applyMainXp(0, 1, 550)).toEqual({ xp: 150, level: 3, leveledUp: true });
+  });
+
+  it("rolls a level down on a negative amount (duel stake)", () => {
+    expect(applyMainXp(20, 3, -50)).toEqual({ xp: 170, level: 2, leveledUp: false });
+  });
+
+  it("floors at level 1 / xp 0, never goes negative", () => {
+    expect(applyMainXp(20, 1, -500)).toEqual({ xp: 0, level: 1, leveledUp: false });
+  });
+});
+
+describe("applyAttributeXp (cumulative attribute level)", () => {
+  it("reports a level-up when crossing a 200 xp boundary", () => {
+    const result = applyAttributeXp(150, 100);
+    expect(result.totalXp).toBe(250);
+    expect(result.level).toBe(2);
+    expect(result.leveledUp).toBe(true);
+  });
+
+  it("does not report a level-up when staying within the same level", () => {
+    const result = applyAttributeXp(150, 30);
+    expect(result.leveledUp).toBe(false);
+  });
+
+  it("never goes below 0 total xp", () => {
+    expect(applyAttributeXp(10, -100).totalXp).toBe(0);
+  });
+});
+
+describe("toTotalXp", () => {
+  it("matches the client's (level-1)*200+xp formula", () => {
+    expect(toTotalXp(3, 50)).toBe(2 * XP_PER_LEVEL + 50);
+  });
+
+  it("treats a missing/zero level as level 1", () => {
+    expect(toTotalXp(0, 50)).toBe(50);
+  });
+});
+
+describe("getWeekKey", () => {
+  // getWeekKey is a deliberate, faithful port of the client's own
+  // src/utils/dateUtils.ts getWeekKey -- including its known flaw (audit
+  // G1: it uses the *runtime's local* calendar day, so the key can flip
+  // mid-week depending on timezone/time of day). It's not fixed here
+  // because Pomodoro/duel-stake XP (handleAwardXp) still computes this key
+  // client-side; fixing only the server side would make the two disagree
+  // near local midnight instead of agreeing-but-flawed. Test with
+  // timestamps at local noon so this test itself doesn't become
+  // timezone-flaky across CI machines while still proving the same-week
+  // property holds mid-week.
+  it("returns the same Monday for every day in the same ISO week", () => {
+    // Mon 2026-08-24 .. Sun 2026-08-30, all at local noon.
+    const monday = getWeekKey(new Date(2026, 7, 24, 12, 0, 0));
+    const wednesday = getWeekKey(new Date(2026, 7, 26, 12, 0, 0));
+    const sunday = getWeekKey(new Date(2026, 7, 30, 12, 0, 0));
+    expect(wednesday).toBe(monday);
+    expect(sunday).toBe(monday);
+  });
+});
+
+describe("getWarsawDayKey / getWarsawMonthKey (audit G4/G5)", () => {
+  it("reflects Warsaw local date even late in the UTC evening", () => {
+    // 23:30 UTC on 2026-06-30 is already 2026-07-01 01:30 in Warsaw (CEST, UTC+2)
+    const key = getWarsawDayKey(new Date("2026-06-30T23:30:00Z"));
+    expect(key).toBe("2026-07-01");
+  });
+
+  it("uses the correct winter offset (UTC+1), unlike the old hardcoded +2 fallback", () => {
+    // 22:30 UTC on 2026-01-15 is 23:30 in Warsaw during winter (CET, UTC+1) -- still the same day.
+    // The old `utcTime + 2h` fallback would have wrongly rolled this to 00:30 the next day.
+    const key = getWarsawDayKey(new Date("2026-01-15T22:30:00Z"));
+    expect(key).toBe("2026-01-15");
+  });
+
+  it("month key is the first 7 characters of the day key", () => {
+    const d = new Date("2026-03-15T12:00:00Z");
+    expect(getWarsawMonthKey(d)).toBe(getWarsawDayKey(d).substring(0, 7));
+  });
+});
+
+describe("warsawDayDiff", () => {
+  it("returns -1 for a missing timestamp", () => {
+    expect(warsawDayDiff(null)).toBe(-1);
+  });
+
+  it("returns 0 for the same Warsaw day", () => {
+    const now = new Date("2026-05-10T10:00:00Z");
+    expect(warsawDayDiff("2026-05-10T08:00:00Z", now)).toBe(0);
+  });
+
+  it("returns 1 for the previous Warsaw day", () => {
+    const now = new Date("2026-05-10T10:00:00Z");
+    expect(warsawDayDiff("2026-05-09T10:00:00Z", now)).toBe(1);
+  });
+
+  it("returns -1 for an unparseable value", () => {
+    expect(warsawDayDiff("not-a-date")).toBe(-1);
+  });
+});
+
+describe("applyPeriodRollover", () => {
+  it("accumulates within the same period", () => {
+    expect(applyPeriodRollover(40, "2026-08", "2026-08", 10)).toEqual({ value: 50, key: "2026-08" });
+  });
+
+  it("resets when the period key changes", () => {
+    expect(applyPeriodRollover(40, "2026-07", "2026-08", 10)).toEqual({ value: 10, key: "2026-08" });
+  });
+
+  it("never goes negative", () => {
+    expect(applyPeriodRollover(5, "2026-08", "2026-08", -50).value).toBe(0);
+  });
+});
+
+describe("applyXpDelta", () => {
+  it("produces a coherent full field update", () => {
+    const now = new Date("2026-08-26T10:00:00Z");
+    const result = applyXpDelta({ xp: 180, level: 2, monthlyXp: 100, lastXpUpdateMonth: "2026-08", weeklyXp: 20, lastXpUpdateWeek: "2026-08-24" }, 50, now);
+    expect(result.xp).toBe(30);
+    expect(result.level).toBe(3);
+    expect(result.monthlyXp).toBe(150);
+    expect(result.weeklyXp).toBe(70);
+    expect(result.updatedAt).toBe(now.toISOString());
+  });
+});
+
+describe("computeStreak", () => {
+  const now = new Date("2026-05-10T10:00:00Z");
+
+  it("increments on a consecutive day", () => {
+    expect(computeStreak(4, "2026-05-09T10:00:00Z", false, null, now)).toEqual({ streak: 5, usedRestDay: false });
+  });
+
+  it("resets to 1 after a genuine gap", () => {
+    expect(computeStreak(4, "2026-05-07T10:00:00Z", false, null, now)).toEqual({ streak: 1, usedRestDay: false });
+  });
+
+  it("resets to 1 on first-ever completion", () => {
+    expect(computeStreak(0, null, false, null, now)).toEqual({ streak: 1, usedRestDay: false });
+  });
+
+  it("stays unchanged for a same-day resubmission", () => {
+    expect(computeStreak(4, "2026-05-10T02:00:00Z", false, null, now)).toEqual({ streak: 4, usedRestDay: false });
+  });
+
+  it("preserves the streak when a rest day is active", () => {
+    expect(computeStreak(4, "2026-05-07T10:00:00Z", true, null, now)).toEqual({ streak: 5, usedRestDay: true });
+  });
+
+  it("preserves the streak when a missed day was covered by a rest day", () => {
+    // Last completion 2026-05-08, today is 2026-05-10 -> 2026-05-09 was skipped,
+    // and a rest day was activated on exactly that skipped date.
+    expect(computeStreak(4, "2026-05-08T10:00:00Z", false, "2026-05-09T10:00:00Z", now)).toEqual({
+      streak: 5,
+      usedRestDay: true,
+    });
+  });
+});

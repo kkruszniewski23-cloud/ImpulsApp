@@ -3,3 +3,4 @@ export { processWeeklyLeagues } from "./leagues";
 export { revenueCatWebhook } from "./revenueCatWebhook";
 export { completeChallenge } from "./completeChallenge";
 export { resolveDuelAction, submitDuelDay } from "./duelActions";
+export { awardReactionXp } from "./awardReactionXp";

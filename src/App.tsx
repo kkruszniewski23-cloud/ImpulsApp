@@ -56,10 +56,7 @@ import {
   startAfter,
   onSnapshot,
   getDocFromServer,
-  increment,
   writeBatch,
-  arrayUnion,
-  arrayRemove,
   serverTimestamp
 } from "firebase/firestore";
 import {
@@ -2861,152 +2858,16 @@ export default function App() {
       return;
     }
 
-    // 2. Define XP values
-    const xpValues: Record<string, number> = {
-      'like': 1,
-      'great': 2,
-      'how': 3,
-      'exaggeration': 5
-    };
-    
-    const xpAmount = xpValues[reactionType] || 0;
-
+    // The reaction toggle + author XP award now happens server-side
+    // (awardReactionXp Cloud Function). This used to be a direct client
+    // batch write that incremented another user's xp/monthlyXp/weeklyXp by
+    // a client-chosen amount -- the matching firestore.rules clause let any
+    // signed-in user modify any other user's xp/level for it (audit B8/F3).
+    // The optimistic setFeedPosts above already gives instant feedback; the
+    // call below confirms (and, if the two disagree, corrects) it.
     try {
-      // 3. Fetch the post to find the REAL author if authorId is not passed
-      const postRef = doc(db, "posts", postId);
-      const postSnap = await getDoc(postRef);
-      
-      if (!postSnap.exists()) return;
-      
-      const postData = postSnap.data();
-      let resolvedAuthorId = (authorId && typeof authorId === "string" && authorId.trim() !== "" && authorId !== "undefined")
-        ? authorId.trim()
-        : postData.authorId;
-
-      // Fallback query if authorId is undefined, missing, or empty
-      if (!resolvedAuthorId || resolvedAuthorId === "undefined") {
-        if (postData.authorNickname) {
-          const usersQuery = query(
-            collection(db, "users"),
-            where("nickname", "==", postData.authorNickname)
-          );
-          const querySnap = await getDocs(usersQuery);
-          if (!querySnap.empty) {
-            resolvedAuthorId = querySnap.docs[0].id;
-          }
-        }
-        if ((!resolvedAuthorId || resolvedAuthorId === "undefined") && postData.authorName) {
-          const usersQuery = query(
-            collection(db, "users"),
-            where("name", "==", postData.authorName)
-          );
-          const querySnap = await getDocs(usersQuery);
-          if (!querySnap.empty) {
-            resolvedAuthorId = querySnap.docs[0].id;
-          }
-        }
-      }
-
-      // 4. Check if user already reacted (to handle XP addition or subtraction)
-      const currentReactions = postData.reactions?.[reactionType] || [];
-      const hasReacted = currentReactions.includes(activeNick);
-      
-      // Check if user has some other previous reaction type
-      let previousReactionType: string | null = null;
-      const allReactions = postData.reactions || {};
-      Object.keys(allReactions).forEach((type) => {
-        if (type !== reactionType) {
-          const arr = allReactions[type];
-          if (Array.isArray(arr) && arr.includes(activeNick)) {
-            previousReactionType = type;
-          }
-        }
-      });
-
-      // 5. Prepare a batch write
-      const batch = writeBatch(db);
-      
-      // Update the post array
-      if (hasReacted) {
-        batch.update(postRef, {
-          [`reactions.${reactionType}`]: arrayRemove(activeNick)
-        });
-      } else {
-        batch.update(postRef, {
-          [`reactions.${reactionType}`]: arrayUnion(activeNick)
-        });
-        if (previousReactionType) {
-          batch.update(postRef, {
-            [`reactions.${previousReactionType}`]: arrayRemove(activeNick)
-          });
-        }
-      }
-      
-      // Update the likes count (total reactions across all types)
-      let likesDelta = 0;
-      if (hasReacted) {
-        likesDelta = -1;
-      } else {
-        likesDelta = previousReactionType ? 0 : 1;
-      }
-      if (likesDelta !== 0) {
-        batch.update(postRef, {
-          likes: increment(likesDelta)
-        });
-      }
-      
-      // 6. Update the Author's XP (Only if they are not reacting to their own post)
-      let xpChange = 0;
-      if (hasReacted) {
-        xpChange = -xpAmount;
-      } else {
-        xpChange = xpAmount;
-        if (previousReactionType) {
-          const previousXpAmount = xpValues[previousReactionType] || 0;
-          xpChange -= previousXpAmount;
-        }
-      }
-
-      if (resolvedAuthorId && resolvedAuthorId !== currentUser.uid && xpChange !== 0) {
-        const authorRef = doc(db, "users", resolvedAuthorId);
-        batch.update(authorRef, {
-          xp: increment(xpChange),
-          monthlyXp: increment(xpChange),
-          weeklyXp: increment(xpChange)
-        });
-      }
-      
-      // ADD STRICT CONSOLE LOGS RIGHT BEFORE BATCH COMMIT
-      console.log("Reactor UID:", currentUser.uid);
-      console.log("Target Post Author ID:", resolvedAuthorId);
-      console.log("Awarding XP Amount to Author:", xpChange);
-
-      await batch.commit();
-
-      // 7. Trigger in-app notification if we added a reaction
-      if (!hasReacted && resolvedAuthorId && resolvedAuthorId !== currentUser.uid) {
-        const postContent = postData.content || "";
-        const labelMap: Record<string, string> = {
-          like: "Polubienie (❤️)",
-          great: "Świetnie! (🔥)",
-          how: "Ale jak? (🤔)",
-          exaggeration: "Przasada (🤯)"
-        };
-        const friendlyReactionName = labelMap[reactionType] || reactionType;
-        const xpString = xpChange > 0 ? `+${xpChange}` : `${xpChange}`;
-        const contentSnippet = postContent.length > 40 ? postContent.substring(0, 40) + "..." : postContent;
-        await addDoc(collection(db, "notifications"), {
-          recipientId: resolvedAuthorId,
-          senderName: user?.nickname || user?.name || "Znajomy",
-          type: "like",
-          postId: postId,
-          commentText: `Reakcja: ${friendlyReactionName} (Otrzymano ${xpString} XP)`,
-          postContentSnippet: contentSnippet,
-          read: false,
-          createdAt: new Date().toISOString()
-        });
-      }
-      
+      const callAwardReactionXp = httpsCallable(functions, "awardReactionXp");
+      await callAwardReactionXp({ postId, reactionType });
     } catch (error) {
       console.error("Failed to process reaction and XP:", error);
     }
