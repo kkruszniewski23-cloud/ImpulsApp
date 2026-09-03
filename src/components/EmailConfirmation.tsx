@@ -137,14 +137,16 @@ export default function EmailConfirmation({ email, onConfirmSuccess, onBackToReg
             <ChevronLeft className="w-3.5 h-3.5" /> Powrót do rejestracji
           </button>
 
-          <button
-            type="button"
-            onClick={() => setShowConfig(true)}
-            className="text-xs text-slate-400 hover:text-white cursor-pointer bg-slate-900 border border-slate-800 p-1.5 rounded-lg flex items-center justify-center"
-            title="Ustawienia połączenia serwera"
-          >
-            <Settings className="w-4 h-4" />
-          </button>
+          {import.meta.env.DEV && (
+            <button
+              type="button"
+              onClick={() => setShowConfig(true)}
+              className="text-xs text-slate-400 hover:text-white cursor-pointer bg-slate-900 border border-slate-800 p-1.5 rounded-lg flex items-center justify-center"
+              title="Ustawienia połączenia serwera"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+          )}
         </div>
         
         <div className="text-center mb-6">
@@ -303,11 +305,8 @@ export default function EmailConfirmation({ email, onConfirmSuccess, onBackToReg
           Zgłoś ponowne wysłanie kodu
         </button>
         
-        <p className="text-[10px] text-slate-500 max-w-xs">
-          Możesz również wpisać uniwersalny kod testowy <strong>123456</strong>, aby pomyślnie aktywować i zweryfikować konto demonstracyjne.
-        </p>
       </div>
-      {showConfig && (
+      {import.meta.env.DEV && showConfig && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-sm animate-fade-in">
           <div className="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-2xl relative text-left">
             <h3 className="text-sm font-bold text-white mb-3 flex items-center gap-1.5">

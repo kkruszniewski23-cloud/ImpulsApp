@@ -55,10 +55,17 @@ export const getApiServerUrl = (): string => {
     return "";
   }
 
-  // Under native clients (Capacitor/Mobile wrappers), respect explicit localStorage overrides:
-  const savedUrl = localStorage.getItem("API_SERVER_URL");
-  if (savedUrl && savedUrl.trim() !== "") {
-    return savedUrl.trim().replace(/\/$/, "").replace(/\.+$/, "");
+  // Under native clients (Capacitor/Mobile wrappers), respect explicit localStorage
+  // overrides -- but only in dev builds. This is a developer convenience for
+  // pointing a locally-built app at an emulator/LAN dev server; honoring it in a
+  // shipped build would mean anything that can write localStorage (a future XSS,
+  // or physical device access) can silently redirect every /api/* call -- OTP
+  // codes and password-reset requests included -- to an attacker-controlled host.
+  if (import.meta.env.DEV) {
+    const savedUrl = localStorage.getItem("API_SERVER_URL");
+    if (savedUrl && savedUrl.trim() !== "") {
+      return savedUrl.trim().replace(/\/$/, "").replace(/\.+$/, "");
+    }
   }
 
   // Fallback default for native wrappers: use the resolved cloud development/production URL

@@ -4074,18 +4074,13 @@ export default function App() {
         error?.code === "auth/wrong-password" ||
         (error?.message && error.message.includes("invalid-credential"))
       ) {
-        try {
-          const q = query(collection(db, "users"), where("emailLowercase", "==", emailKey));
-          const querySnapshot = await getDocs(q);
-          if (querySnapshot.empty) {
-            setLoginError("Podany adres e-mail nie znajduje się w bazie danych.");
-          } else {
-            setLoginError("Nieprawidłowe hasło dla podanego adresu e-mail.");
-          }
-        } catch (checkErr) {
-          console.error("Failed to verify email in database:", checkErr);
-          setLoginError("Podany adres e-mail lub hasło jest nieprawidłowe.");
-        }
+        // Deliberately identical whether the email is unregistered or the
+        // password is wrong -- distinguishing them (as this used to, via an
+        // extra Firestore lookup) is an account-enumeration oracle: it lets
+        // anyone signed in probe arbitrary emails for whether they're
+        // registered, which defeats Firebase Auth's own unified error code
+        // for exactly this reason.
+        setLoginError("Podany adres e-mail lub hasło jest nieprawidłowe.");
       } else {
         setLoginError(`Błąd logowania Firebase: ${error?.message || error}`);
       }
