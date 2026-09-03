@@ -2220,14 +2220,28 @@ export default function App() {
       }
     } else {
       setTempUser(preferences);
-      localStorage.setItem("dc_temp_user", JSON.stringify(preferences));
+      // Password stays in memory only (tempUser state) for the rest of this
+      // session -- it must never touch localStorage, where it would sit in
+      // plaintext, readable by anything with device access or an XSS, until
+      // registration completes (audit A13).
+      const { password: _password, ...preferencesForStorage } = preferences;
+      localStorage.setItem("dc_temp_user", JSON.stringify(preferencesForStorage));
       setShowEmailVerify(true);
     }
   };
 
   const registerUserInFirebase = async (tempUser: UserPreferences) => {
     try {
-      const authResult = await createUserWithEmailAndPassword(auth, tempUser.email, tempUser.password || "123456");
+      // No fallback password: since A13, the password is no longer persisted
+      // to localStorage, so it's genuinely absent (not just falsy) whenever a
+      // page reload interrupted registration between the onboarding form and
+      // completing email verification. Silently falling back to a fixed
+      // password here would create the account with a known, guessable one
+      // instead -- worse than the plaintext-storage issue it replaced.
+      if (!tempUser.password) {
+        throw new Error("Sesja rejestracji wygasła. Wróć i podaj swoje hasło ponownie.");
+      }
+      const authResult = await createUserWithEmailAndPassword(auth, tempUser.email, tempUser.password);
       const userId = authResult.user.uid;
       
       const newPublicProfile = {
