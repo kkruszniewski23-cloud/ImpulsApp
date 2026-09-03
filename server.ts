@@ -37,6 +37,11 @@ if (apiKey && apiKey !== "MY_GEMINI_API_KEY") {
 
 const app = express();
 
+// Cloud Run always sits behind a proxy, so req.ip is the load balancer's own
+// address unless this is set -- needed for req.ip to reflect the real client
+// (via X-Forwarded-For) instead of everyone landing in one IP bucket.
+app.set("trust proxy", true);
+
 // Custom CORS & OPTIONS Preflight middleware for native Capacitor/Android/iOS wrappers and local emulation
 app.use((req, res, next) => {
   const origin = req.headers.origin || "*";
@@ -672,11 +677,33 @@ function getFirestoreInstance() {
   }
 }
 
+// Rate limiting for password reset: caps how many reset emails one IP can
+// trigger (blunts mass reset-link spam across the whole user base) and how
+// often the same account can be re-targeted (blunts harassment of one inbox).
+const passwordResetAttemptsByIp = new Map<string, { count: number; windowStart: number }>();
+const passwordResetLastSentByEmail = new Map<string, number>();
+const PASSWORD_RESET_IP_WINDOW_MS = 15 * 60 * 1000;
+const PASSWORD_RESET_IP_MAX = 5;
+const PASSWORD_RESET_EMAIL_COOLDOWN_MS = 60 * 1000;
+
 // Custom Password Reset Endpoint using Email, Nickname and Resend
 app.post("/api/password-reset", async (req, res) => {
   const { email, nickname } = req.body;
   if (!email || !nickname) {
     return res.status(400).json({ error: "E-mail oraz pseudonim są wymagane." });
+  }
+
+  const clientIp = req.ip || req.socket.remoteAddress || "unknown";
+  const nowTs = Date.now();
+  const ipRecord = passwordResetAttemptsByIp.get(clientIp);
+  if (ipRecord && nowTs - ipRecord.windowStart < PASSWORD_RESET_IP_WINDOW_MS) {
+    if (ipRecord.count >= PASSWORD_RESET_IP_MAX) {
+      console.warn(`[PASSWORD-RESET] Rate limit exceeded for IP ${clientIp}.`);
+      return res.status(429).json({ error: "Zbyt wiele prób. Spróbuj ponownie za kilka minut." });
+    }
+    ipRecord.count += 1;
+  } else {
+    passwordResetAttemptsByIp.set(clientIp, { count: 1, windowStart: nowTs });
   }
 
   const cleanEmail = email.toLowerCase().trim();
@@ -688,6 +715,14 @@ app.post("/api/password-reset", async (req, res) => {
     success: true,
     message: "Jeśli podane dane są poprawne, wysłaliśmy link do zresetowania hasła na powiązany adres e-mail."
   });
+
+  // Per-email cooldown, checked after the generic-response helper exists above
+  // so a rate-limited request looks identical to a normal one either way.
+  const lastSentForEmail = passwordResetLastSentByEmail.get(cleanEmail);
+  if (lastSentForEmail && nowTs - lastSentForEmail < PASSWORD_RESET_EMAIL_COOLDOWN_MS) {
+    console.warn(`[PASSWORD-RESET] Cooldown active for ${cleanEmail}, not resending.`);
+    return genericSuccess();
+  }
 
   let uid: string | null = null;
   let userData: any = { nickname: cleanNickname, name: cleanNickname };
@@ -730,6 +765,7 @@ app.post("/api/password-reset", async (req, res) => {
       throw new Error("Usługa autoryzacji Admin SDK nie jest dostępna.");
     }
     resetLink = await getAuth(adminAppInstance).generatePasswordResetLink(cleanEmail);
+    passwordResetLastSentByEmail.set(cleanEmail, nowTs);
     console.log(`[PASSWORD-RESET] Reset link generated for user ${uid}.`);
 
   } catch (err: any) {
