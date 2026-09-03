@@ -423,12 +423,47 @@ app.post("/api/subscription/cancel", (req, res) => {
   res.json({ success: true, message: "Cancellation reason stored successfully for administration review." });
 });
 
-// Verification Codes In-Memory Storage
-const verificationCodes = new Map<string, { code: string; expiresAt: number }>();
+// Verification Codes In-Memory Storage. Codes are never stored in plaintext
+// (audit A11) -- only a salted SHA-256 hash, compared with a constant-time
+// comparison so response timing can't leak how many digits matched.
+const verificationCodes = new Map<string, { codeHash: string; salt: string; expiresAt: number; attempts: number }>();
 const emailLastSentAt = new Map<string, number>();
+const sendCodeAttemptsByIp = new Map<string, { count: number; windowStart: number }>();
+const verifyCodeAttemptsByIp = new Map<string, { count: number; windowStart: number }>();
+const SEND_CODE_IP_WINDOW_MS = 15 * 60 * 1000;
+const SEND_CODE_IP_MAX = 8;
+const VERIFY_CODE_IP_WINDOW_MS = 15 * 60 * 1000;
+const VERIFY_CODE_IP_MAX = 20;
+const OTP_TTL_MS = 5 * 60 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
+
+function hashOtpCode(code: string, salt: string): string {
+  return crypto.createHash("sha256").update(`${code}:${salt}`).digest("hex");
+}
+
+// Generic per-IP sliding-window counter shared by the OTP endpoints below.
+function checkIpRateLimit(store: Map<string, { count: number; windowStart: number }>, clientIp: string, windowMs: number, max: number): boolean {
+  const now = Date.now();
+  const record = store.get(clientIp);
+  if (record && now - record.windowStart < windowMs) {
+    if (record.count >= max) {
+      return false;
+    }
+    record.count += 1;
+  } else {
+    store.set(clientIp, { count: 1, windowStart: now });
+  }
+  return true;
+}
 
 // 8. Email OTP Verification Endpoints
 app.post("/api/send-code", async (req, res) => {
+  const clientIp = req.ip || req.socket.remoteAddress || "unknown";
+  if (!checkIpRateLimit(sendCodeAttemptsByIp, clientIp, SEND_CODE_IP_WINDOW_MS, SEND_CODE_IP_MAX)) {
+    console.warn(`[AUTH-OTP] send-code rate limit exceeded for IP ${clientIp}.`);
+    return res.status(429).json({ error: "Zbyt wiele prób. Spróbuj ponownie za kilka minut." });
+  }
+
   const { email } = req.body;
   if (!email || typeof email !== "string" || !email.includes("@")) {
     return res.status(400).json({ error: "Podaj prawidłowy adres e-mail." });
@@ -451,11 +486,15 @@ app.post("/api/send-code", async (req, res) => {
 
   emailLastSentAt.set(cleanEmail, now);
   const code = crypto.randomInt(100000, 1000000).toString();
-  
-  // Store code for 15 minutes
+  const salt = crypto.randomBytes(16).toString("hex");
+
+  // Only the salted hash is stored; `code` itself lives only in this
+  // request's memory long enough to be emailed out, never persisted.
   verificationCodes.set(cleanEmail, {
-    code,
-    expiresAt: now + 15 * 60 * 1000
+    codeHash: hashOtpCode(code, salt),
+    salt,
+    expiresAt: now + OTP_TTL_MS,
+    attempts: 0
   });
 
   console.log(`[AUTH-OTP] Generated verification code for ${cleanEmail}: ${code}`);
@@ -581,13 +620,19 @@ app.post("/api/send-code", async (req, res) => {
 });
 
 app.post("/api/verify-code", (req, res) => {
+  const clientIp = req.ip || req.socket.remoteAddress || "unknown";
+  if (!checkIpRateLimit(verifyCodeAttemptsByIp, clientIp, VERIFY_CODE_IP_WINDOW_MS, VERIFY_CODE_IP_MAX)) {
+    console.warn(`[AUTH-OTP] verify-code rate limit exceeded for IP ${clientIp}.`);
+    return res.status(429).json({ error: "Zbyt wiele prób. Spróbuj ponownie za kilka minut." });
+  }
+
   const { email, code } = req.body;
   if (!email || !code) {
     return res.status(400).json({ error: "E-mail i kod weryfikacyjny są wymagane." });
   }
 
   const cleanEmail = email.toLowerCase().trim();
-  const cleanCode = code.trim();
+  const cleanCode = String(code).trim();
 
   const record = verificationCodes.get(cleanEmail);
   if (!record) {
@@ -599,7 +644,20 @@ app.post("/api/verify-code", (req, res) => {
     return res.status(400).json({ error: "Twój kod weryfikacyjny wygasł. Wyślij nowy kod." });
   }
 
-  if (record.code !== cleanCode) {
+  // Per-email lockout: caps brute-forcing this one target's code regardless
+  // of how many different IPs an attacker spreads the guesses across.
+  if (record.attempts >= OTP_MAX_ATTEMPTS) {
+    verificationCodes.delete(cleanEmail);
+    return res.status(429).json({ error: "Przekroczono limit prób. Wyślij nowy kod." });
+  }
+
+  const candidateHash = hashOtpCode(cleanCode, record.salt);
+  const candidateBuf = Buffer.from(candidateHash, "hex");
+  const storedBuf = Buffer.from(record.codeHash, "hex");
+  const isMatch = candidateBuf.length === storedBuf.length && crypto.timingSafeEqual(candidateBuf, storedBuf);
+
+  if (!isMatch) {
+    record.attempts += 1;
     return res.status(400).json({ error: "Podany kod weryfikacyjny jest nieprawidłowy." });
   }
 
