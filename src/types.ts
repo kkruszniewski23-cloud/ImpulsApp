@@ -8,8 +8,6 @@ export interface UserPreferences {
   photoUrl?: string;
   profilePicture?: string;
   avatar?: string;
-  phone?: string;
-  contactsShared?: boolean;
   password?: string;
   interests: string[];
   goals: string[];

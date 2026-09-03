@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from "react";
 import { FeedPost, UserPreferences, UserStats } from "../types";
-import { MessageSquare, Heart, Share2, PenSquare, X, Send, Award, Flame, MessageCircle, AlertCircle, Lock, Users, Globe, Search, Plus, UserPlus, UserMinus, Flag, Sparkles, Phone, UserCheck, RefreshCw, Crown } from "lucide-react";
+import { MessageSquare, Heart, Share2, PenSquare, X, Send, Award, Flame, MessageCircle, AlertCircle, Lock, Users, Globe, Search, Plus, UserPlus, UserMinus, Flag, Sparkles, UserCheck, RefreshCw, Crown } from "lucide-react";
 import { CachedImage } from "./CachedImage";
 import { feedback } from "../utils/feedbackUtils";
 
@@ -66,7 +66,7 @@ interface CommunityProps {
   posts: FeedPost[];
   user: UserPreferences;
   stats: UserStats;
-  allRegisteredUsers?: { id?: string; name: string; nickname: string; level: number; category: string; phone?: string; contactsShared?: boolean; friends?: string[]; avatarUrl?: string; premiumPlan?: string; isPremium?: boolean }[];
+  allRegisteredUsers?: { id?: string; name: string; nickname: string; level: number; category: string; friends?: string[]; avatarUrl?: string; premiumPlan?: string; isPremium?: boolean }[];
   onReactToPost?: (postId: string, reactionType: string, authorId: string) => void;
   onAddComment: (postId: string, commentText: string) => void;
   onAddPost: (content: string, category: string, visibility: "private" | "friends" | "public") => void;
@@ -99,7 +99,7 @@ interface CommentSectionProps {
   onAddComment: (postId: string, commentText: string) => void;
   onOpenNotifications: (text: string) => void;
   onViewUserProfile?: (name: string) => void;
-  allRegisteredUsers?: { id?: string; name: string; nickname: string; level: number; category: string; phone?: string; contactsShared?: boolean; friends?: string[]; avatarUrl?: string; premiumPlan?: string; isPremium?: boolean }[];
+  allRegisteredUsers?: { id?: string; name: string; nickname: string; level: number; category: string; friends?: string[]; avatarUrl?: string; premiumPlan?: string; isPremium?: boolean }[];
 }
 
 const CommentSection = ({
@@ -266,7 +266,7 @@ export default function Community({
     // KROK 1: Pobranie listy znajomych aktualnie zalogowanego użytkownika (currentUserFriends)
     const currentUserFriends = friends.map(f => f.toLowerCase().trim());
 
-    const list: { name: string; nickname: string; level: number; category: string; phone?: string; friends: string[]; mutualCount: number; mutualNames: string }[] = [];
+    const list: { name: string; nickname: string; level: number; category: string; friends: string[]; mutualCount: number; mutualNames: string }[] = [];
 
     // KROK 2: Wykluczenie (SEARCHABLE_USERS już wyklucza samego zalogowanego użytkownika)
     SEARCHABLE_USERS.forEach(u => {
@@ -308,7 +308,6 @@ export default function Community({
         nickname: u.nickname || "",
         level: u.level || 1,
         category: u.category || "Ogólne",
-        phone: u.phone,
         friends: candidateFriends,
         mutualCount: mutual.length,
         mutualNames
@@ -408,16 +407,6 @@ export default function Community({
   const [dbSearchResults, setDbSearchResults] = useState<any[]>([]);
   const [isDBSearchLoading, setIsDBSearchLoading] = useState(false);
 
-  // Phone Contacts Synchronization states for secure matching (RODO compliant)
-  const [contactsBookRawInput, setContactsBookRawInput] = useState(
-    user?.phone 
-      ? `+48 501 234 567, ${user.phone}, +48 603 888 999, +48 777 555 333`
-      : "+48 501 234 567, +48 602 987 654, +48 703 111 222, +48 603 888 999"
-  );
-  const [syncedContactsMatches, setSyncedContactsMatches] = useState<any[]>([]);
-  const [isContactsMatchingLoading, setIsContactsMatchingLoading] = useState(false);
-  const [hasPerformedSync, setHasPerformedSync] = useState(false);
-
   // Debounced prefix index-based query on Firestore users collection
   React.useEffect(() => {
     const q = friendSearchQuery.trim().toLowerCase();
@@ -441,40 +430,6 @@ export default function Community({
 
     return () => clearTimeout(delayDebounceFn);
   }, [friendSearchQuery]);
-
-  // Handle RODO-compliant phone book matching
-  const handleHashAndMatchContacts = async () => {
-    if (!contactsBookRawInput.trim()) {
-      onOpenNotifications("Wprowadź przynajmniej jeden numer telefonu!");
-      return;
-    }
-    
-    setIsContactsMatchingLoading(true);
-    try {
-      const numbers = contactsBookRawInput
-        .split(",")
-        .map(n => n.trim())
-        .filter(n => n.length > 5);
-
-      const { matchDeviceContactsWithDB, registerSecurePhoneHash } = await import("../utils/friendsService");
-      
-      // If the current logged-in user has shared their contacts, register their own phone hash for mutual discovered lookups
-      if (user && user.phone) {
-        const currentUid = (allRegisteredUsers.find(u => u.name === user.name)?.id) || "simulated_user";
-        await registerSecurePhoneHash(currentUid, user.phone, user.name);
-      }
-
-      const matches = await matchDeviceContactsWithDB(numbers);
-      setSyncedContactsMatches(matches);
-      setHasPerformedSync(true);
-      onOpenNotifications(`Zakończono weryfikację! Znaleziono ${matches.length} dopasowanych użytkowników.`);
-    } catch (err) {
-      console.error("Contacts matching failed:", err);
-      onOpenNotifications("Błąd szyfrowania lub pobierania danych.");
-    } finally {
-      setIsContactsMatchingLoading(false);
-    }
-  };
 
   // Report post states
   const [reportedPostIds, setReportedPostIds] = useState<string[]>([]);

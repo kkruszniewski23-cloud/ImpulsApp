@@ -404,7 +404,7 @@ export default function App() {
   const [lastTimelineDoc, setLastTimelineDoc] = useState<any | null>(null);
   const [hasMoreFeed, setHasMoreFeed] = useState<boolean>(true);
   const [isLoadingFeedMore, setIsLoadingFeedMore] = useState<boolean>(false);
-  const [registeredUsers, setRegisteredUsers] = useState<{ id?: string; name: string; nickname: string; level: number; xp?: number; streak?: number; category: string; phone?: string; contactsShared?: boolean; friends?: string[]; avatarUrl?: string; isBanned?: boolean; premiumPlan?: string; isPremium?: boolean }[]>([]);
+  const [registeredUsers, setRegisteredUsers] = useState<{ id?: string; name: string; nickname: string; level: number; xp?: number; streak?: number; category: string; friends?: string[]; avatarUrl?: string; isBanned?: boolean; premiumPlan?: string; isPremium?: boolean }[]>([]);
   const [friendsList, setFriendsList] = useState<string[]>(() => {
     const cached = localStorage.getItem("dc_friends");
     return cached ? JSON.parse(cached) : [];
@@ -670,8 +670,6 @@ export default function App() {
               nickname: userData.nickname || "",
               email: firebaseUser.email || "",
               avatarUrl: userData.avatarUrl || "",
-              phone: userData.phone || "",
-              contactsShared: userData.contactsShared || false,
               interests: userData.interests || [],
               goals: userData.goals || [],
               ageRange: userData.ageRange || "25-34",
@@ -849,7 +847,7 @@ export default function App() {
     // (search-by-nickname, friends-by-id) instead of syncing everyone.
     const usersQuery = query(collection(db, "users"), limit(50));
     const unsubscribeUsers = onSnapshot(usersQuery, (snapshot) => {
-      const loadedUsers: { id: string; name: string; nickname: string; level: number; xp: number; streak: number; category: string; phone?: string; contactsShared?: boolean; friends?: string[]; avatarUrl?: string; isBanned?: boolean; monthlyXp?: number; lastXpUpdateMonth?: string; premiumPlan?: string; isPremium?: boolean }[] = [];
+      const loadedUsers: { id: string; name: string; nickname: string; level: number; xp: number; streak: number; category: string; friends?: string[]; avatarUrl?: string; isBanned?: boolean; monthlyXp?: number; lastXpUpdateMonth?: string; premiumPlan?: string; isPremium?: boolean }[] = [];
       snapshot.forEach((userDoc) => {
         const d = userDoc.data();
         if (d.name) {
@@ -861,8 +859,6 @@ export default function App() {
             xp: d.xp || 0,
             streak: d.streak || 0,
             category: d.interests && d.interests[0] ? d.interests[0] : "Ogólne",
-            phone: d.phone || "",
-            contactsShared: d.contactsShared || false,
             friends: d.friends || [],
             avatarUrl: d.avatarUrl || "",
             isBanned: d.isBanned || false,
@@ -1649,7 +1645,7 @@ export default function App() {
 
       // 2. Manually fetch latest registered users
       const usersSnap = await getDocs(collection(db, "users"));
-      const loadedUsers: { id: string; name: string; nickname: string; level: number; xp: number; streak: number; category: string; phone?: string; contactsShared?: boolean; friends?: string[]; avatarUrl?: string; isBanned?: boolean; monthlyXp?: number; lastXpUpdateMonth?: string; premiumPlan?: string; isPremium?: boolean }[] = [];
+      const loadedUsers: { id: string; name: string; nickname: string; level: number; xp: number; streak: number; category: string; friends?: string[]; avatarUrl?: string; isBanned?: boolean; monthlyXp?: number; lastXpUpdateMonth?: string; premiumPlan?: string; isPremium?: boolean }[] = [];
       usersSnap.forEach((docSnap) => {
         const d = docSnap.data();
         if (docSnap.id === auth.currentUser?.uid) {
@@ -1672,8 +1668,6 @@ export default function App() {
             xp: d.xp || 0,
             streak: d.streak || 0,
             category: d.interests && d.interests[0] ? d.interests[0] : "Ogólne",
-            phone: d.phone || "",
-            contactsShared: d.contactsShared || false,
             friends: d.friends || [],
             avatarUrl: d.avatarUrl || "",
             isBanned: d.isBanned || false,
@@ -2174,8 +2168,6 @@ export default function App() {
           name: preferences.name,
           nickname: preferences.nickname || "",
           nicknameLowercase: (preferences.nickname || "").trim().toLowerCase(),
-          phone: preferences.phone || "",
-          contactsShared: preferences.contactsShared || false,
           interests: preferences.interests,
           goals: preferences.goals,
           ageRange: preferences.ageRange,
@@ -2195,7 +2187,6 @@ export default function App() {
 
         const newPrivatePii = {
           email: preferences.email,
-          phone: preferences.phone || "",
           isEmailConfirmed: true,
           updatedAt: new Date().toISOString()
         };
@@ -2258,7 +2249,6 @@ export default function App() {
 
       const newPrivatePii = {
         email: tempUser.email,
-        phone: tempUser.phone || "",
         isEmailConfirmed: true,
         updatedAt: new Date().toISOString()
       };
@@ -2341,8 +2331,6 @@ export default function App() {
           nickname: userData.nickname || "",
           email: firebaseUser.email || "",
           avatarUrl: userData.avatarUrl || firebaseUser.photoURL || "",
-          phone: userData.phone || "",
-          contactsShared: userData.contactsShared || false,
           interests: userData.interests || [],
           goals: userData.goals || [],
           ageRange: userData.ageRange || "25-34",
@@ -2458,8 +2446,6 @@ export default function App() {
           nickname: userData.nickname || "",
           email: firebaseUser.email || "",
           avatarUrl: userData.avatarUrl || firebaseUser.photoURL || "",
-          phone: userData.phone || "",
-          contactsShared: userData.contactsShared || false,
           interests: userData.interests || [],
           goals: userData.goals || [],
           ageRange: userData.ageRange || "25-34",
@@ -2556,8 +2542,6 @@ export default function App() {
           nickname: userData.nickname || email.split("@")[0],
           email: email,
           avatarUrl: userData.avatarUrl || avatarUrl,
-          phone: userData.phone || "",
-          contactsShared: userData.contactsShared || false,
           interests: userData.interests || [],
           goals: userData.goals || [],
           ageRange: userData.ageRange || "25-34",
@@ -3876,16 +3860,6 @@ export default function App() {
         console.error("Błąd podczas usuwania wpisów autora na tablicy:", err);
       }
 
-      // 7. Usuwanie zindeksowanych bezpiecznych skrótów telefonu (hashed_phones - RODO)
-      try {
-        const phoneSnap = await getDocs(query(collection(db, "hashed_phones"), where("userId", "==", userId)));
-        for (const docSnap of phoneSnap.docs) {
-          await deleteDoc(doc(db, "hashed_phones", docSnap.id));
-        }
-      } catch (err) {
-        console.error("Błąd usuwania poufnych skrótów telefonu:", err);
-      }
-
       // 8. Usuwanie prywatnego dokumentu PII
       try {
         await deleteDoc(doc(db, "users", userId, "private", "pii"));
@@ -4011,8 +3985,6 @@ export default function App() {
           nickname: userData.nickname || "",
           email: credentials.user.email || "",
           avatarUrl: userData.avatarUrl || "",
-          phone: userData.phone || "",
-          contactsShared: userData.contactsShared || false,
           interests: userData.interests || [],
           goals: userData.goals || [],
           ageRange: userData.ageRange || "25-34",

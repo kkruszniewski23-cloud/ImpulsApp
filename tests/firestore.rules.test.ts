@@ -227,3 +227,61 @@ describe("audit B9/B10 -- duel status/winner/pool/logs were direct client writes
     );
   });
 });
+
+async function seedReflection(id: string, data: Record<string, unknown> = {}) {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx
+      .firestore()
+      .collection("reflections")
+      .doc(id)
+      .set({
+        userId: USER_A,
+        challengeId: "challenge-1",
+        challengeTitle: "Test challenge",
+        content: "Private reflection content",
+        createdAt: new Date().toISOString(),
+        sharedWithPartner: true,
+        sharedWithCoach: true,
+        ...data,
+      });
+  });
+}
+
+describe("audit C6 -- reflections were readable via unverifiable sharedWithPartner/sharedWithCoach flags", () => {
+  it("blocks a non-owner get even when sharedWithPartner is true", async () => {
+    await seedReflection("refl-1");
+    await assertFails(asUser(USER_B).collection("reflections").doc("refl-1").get());
+  });
+
+  it("blocks a non-owner list even when sharedWithCoach is true", async () => {
+    await seedReflection("refl-1");
+    await assertFails(asUser(USER_B).collection("reflections").get());
+  });
+
+  it("still allows the owner to read their own reflection", async () => {
+    await seedReflection("refl-1");
+    await assertSucceeds(asUser(USER_A).collection("reflections").doc("refl-1").get());
+  });
+});
+
+describe("audit C5 -- hashed_phones was listable by any signed-in user", () => {
+  it("blocks a signed-in get", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("hashed_phones").doc("hash-1").set({ userId: USER_A });
+    });
+    await assertFails(asUser(USER_B).collection("hashed_phones").doc("hash-1").get());
+  });
+
+  it("blocks a signed-in list", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("hashed_phones").doc("hash-1").set({ userId: USER_A });
+    });
+    await assertFails(asUser(USER_B).collection("hashed_phones").get());
+  });
+
+  it("blocks creating a new hashed phone entry", async () => {
+    await assertFails(
+      asUser(USER_A).collection("hashed_phones").doc("hash-2").set({ userId: USER_A })
+    );
+  });
+});

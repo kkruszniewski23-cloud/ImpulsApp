@@ -289,10 +289,13 @@ service cloud.firestore {
 
     // D. Daily Reflections
     match /reflections/{reflectionId} {
-      allow get: if isSignedIn() && isValidId(reflectionId) 
-                 && (resource.data.userId == request.auth.uid || resource.data.sharedWithPartner == true || resource.data.sharedWithCoach == true);
-      allow list: if isSignedIn() 
-                  && (resource.data.userId == request.auth.uid || resource.data.sharedWithPartner == true || resource.data.sharedWithCoach == true);
+      // Owner-only read: `sharedWithPartner`/`sharedWithCoach` are unverifiable
+      // client-set booleans with no pairing mechanism behind them, so they
+      // cannot safely gate access to another user's private reflection content.
+      allow get: if isSignedIn() && isValidId(reflectionId)
+                 && resource.data.userId == request.auth.uid;
+      allow list: if isSignedIn()
+                  && resource.data.userId == request.auth.uid;
       allow create: if isSignedIn() && isValidId(reflectionId) 
                     && request.resource.data.userId == request.auth.uid 
                     && isValidDailyReflection(request.resource.data);
@@ -328,13 +331,13 @@ service cloud.firestore {
       allow update, delete: if isSignedIn() && isValidId(requestId) && (resource.data.senderId == request.auth.uid || resource.data.receiverId == request.auth.uid);
     }
 
-    // I. Secure Hashed Phones (RODO lookup directory)
+    // I. Hashed Phones lookup directory - REMOVED (audit C5): the app no longer
+    // collects or hashes phone numbers, and this collection let any signed-in
+    // user list every entry, defeating the point of hashing (unsalted SHA-256
+    // over a small phone-number keyspace is trivially reversible by lookup).
+    // Deny all client access; nothing in the app writes here anymore.
     match /hashed_phones/{phoneHash} {
-      allow get: if isSignedIn();
-      allow list: if isSignedIn();
-      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
-      allow update: if isSignedIn() && resource.data.userId == request.auth.uid;
-      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow read, write: if false;
     }
 
     // J. Deletion Feedback Logs
