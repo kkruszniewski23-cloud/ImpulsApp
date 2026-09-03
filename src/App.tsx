@@ -576,34 +576,22 @@ export default function App() {
             // Check RevenueCat subscription status silently on auth load
             const loginRes = await revenueCatService.logIn(userId);
             const rcProActive = loginRes.hasActiveEntitlement;
+            // Local state mirrors RevenueCat's own answer; premiumPlan/paymentPlan
+            // in Firestore are written exclusively by the RevenueCat webhook
+            // (Admin SDK) now, so there's nothing for the client to sync back --
+            // firestore.rules rejects a client write to those fields outright.
             if (rcProActive) {
               setIsPro(true);
               setPaymentPlan("lifetime");
               setPremiumPlan("premium");
               localStorage.setItem("dc_payment_plan", "lifetime");
               localStorage.setItem("dc_premium", "premium");
-              
-              if (auth.currentUser) {
-                updateDoc(doc(db, "users", userId), {
-                  paymentPlan: "lifetime",
-                  premiumPlan: "premium",
-                  updatedAt: new Date().toISOString()
-                }).catch(e => console.error("Failed to sync premium state to firestore on auto-login:", e));
-              }
             } else {
               setIsPro(false);
               setPaymentPlan("none");
               setPremiumPlan("free");
               localStorage.setItem("dc_payment_plan", "none");
               localStorage.setItem("dc_premium", "free");
-              
-              if (auth.currentUser) {
-                updateDoc(doc(db, "users", userId), {
-                  paymentPlan: "none",
-                  premiumPlan: "free",
-                  updatedAt: new Date().toISOString()
-                }).catch(e => console.error("Failed to sync free state to firestore on auto-login:", e));
-              }
             }
 
             const todayStr = new Date().toDateString();
