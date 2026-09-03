@@ -552,7 +552,15 @@ app.post("/api/send-code", async (req, res) => {
 
   // No email provider configured. Never leak the code to the client in production;
   // only surface it in server logs, and only when not running in production.
-  if (process.env.NODE_ENV !== "production") {
+  //
+  // Checking NODE_ENV alone is a single point of failure -- if the deploy
+  // pipeline ever forgets to set it, this branch would leak the OTP straight
+  // to the response body on every environment, prod included (audit A3).
+  // Cloud Run always injects K_SERVICE into every container it runs
+  // (both the production service and the AI Studio share/preview one), so
+  // requiring its absence too means the code can only ever leak when this is
+  // genuinely running on someone's own machine, not on any Cloud Run deploy.
+  if (process.env.NODE_ENV !== "production" && !process.env.K_SERVICE) {
     console.warn(`[AUTH-OTP][DEV] Brak skonfigurowanego dostawcy e-mail. Kod dla ${cleanEmail}: ${code}`);
     return res.json({
       success: true,
