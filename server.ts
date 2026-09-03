@@ -56,6 +56,29 @@ app.use(express.urlencoded({ limit: "50mb", extended: true }));
 
 const PORT = 3000;
 
+// Requires a valid Firebase ID token on the Authorization header. Used on
+// endpoints that don't touch per-user Firestore data (so they can't rely on
+// Firestore's own security rules) but still cost real money per call (Gemini
+// API usage) -- without this, anyone on the internet could hit them directly
+// and run up the AI bill (audit A1).
+async function requireAuth(req: express.Request, res: express.Response, next: express.NextFunction) {
+  const authHeader = req.headers.authorization;
+  const token = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : null;
+  if (!token) {
+    return res.status(401).json({ error: "Brak tokenu uwierzytelniającego." });
+  }
+  try {
+    const adminApp = getFirebaseAdmin();
+    if (!adminApp) {
+      return res.status(503).json({ error: "Usługa uwierzytelniania jest chwilowo niedostępna." });
+    }
+    await getAuth(adminApp).verifyIdToken(token);
+    next();
+  } catch (err) {
+    return res.status(401).json({ error: "Nieprawidłowy lub wygasły token uwierzytelniający." });
+  }
+}
+
 // Local persistent memory for demo purposes
 interface FeedPost {
   id: string;
@@ -75,56 +98,6 @@ interface FeedPost {
 
 // In-memory collections with Polish visibility-aware content (deleted existing groups/posts)
 let feedPosts: FeedPost[] = [];
-
-let groups: any[] = [
-  {
-    id: "g-1",
-    name: "Gildia Produktywności",
-    description: "Grupa dla osób chcących wycisnąć 100% ze swojej doby. Dzielimy się technikami i nawykami skupienia.",
-    category: "Produktywność",
-    memberCount: 24,
-    xp: 450,
-    isMember: false,
-    rankings: [
-      { rank: 1, name: "Szymon Nowicki", xp: 1240, level: 16, streak: 92 },
-      { rank: 2, name: "Tomasz Kot", xp: 512, level: 8, streak: 14 }
-    ],
-    challenges: [
-      { id: "gc-1-1", title: "Blok Skupienia 90 min", description: "Popracuj nad swoim kluczowym projektem przez 90 minut w trybie samolotowym.", xp: 150, completed: false }
-    ]
-  },
-  {
-    id: "g-2",
-    name: "Poranna Joga & Fitness",
-    description: "Codzienny zdrowy rozruch dla ciała i umysłu rano. Buduj nawyk ruchu każdego dnia!",
-    category: "Fitness",
-    memberCount: 18,
-    xp: 320,
-    isMember: false,
-    rankings: [
-      { rank: 1, name: "Anna Wiśniewska", xp: 845, level: 12, streak: 45 },
-      { rank: 2, name: "Kamil Nowak", xp: 450, level: 3, streak: 2 }
-    ],
-    challenges: [
-      { id: "gc-2-1", title: "Rozciąganie o Świcie", description: "Zrób 15 minut jogi lub lekkiego rozciągania zaraz po przebudzeniu.", xp: 100, completed: false }
-    ]
-  },
-  {
-    id: "g-3",
-    name: "Biznes & Marka Osobista",
-    description: "Przestrzeń dla przedsiębiorców, freelancerów i marzycieli dążących do sukcesu zawodowego.",
-    category: "Biznes",
-    memberCount: 15,
-    xp: 290,
-    isMember: false,
-    rankings: [
-      { rank: 1, name: "Jan Kowalski", xp: 350, level: 2, streak: 3 }
-    ],
-    challenges: [
-      { id: "gc-3-1", title: "Networkingowy ruch", description: "Napisz do jednej nowej osoby z Twojej branży i zaoferuj bezinteresowną pomoc.", xp: 120, completed: false }
-    ]
-  }
-];
 
 // Fallback generator for beautiful challenges populated dynamically from CATEGORY_DATA
 const PolishLocalChallenges: Array<{
@@ -257,49 +230,8 @@ function generateMockChallenge(interests: string[], goals: string[], difficulty:
 
 // API Routes
 
-// Ensure /tmp/uploads exists for serving uploaded media bypassing Firebase Storage permission blocks
-const UPLOADS_DIR = "/tmp/uploads";
-if (!fs.existsSync(UPLOADS_DIR)) {
-  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-}
-
-// Mount static serving route for uploaded media
-app.use("/uploads", express.static(UPLOADS_DIR));
-
-// Endpoint to upload base64 images to local node container storage
-app.post("/api/upload-media", (req, res) => {
-  try {
-    const { mediaUrl, type, userId } = req.body;
-    if (!mediaUrl) {
-      return res.status(400).json({ error: "No media content provided." });
-    }
-
-    // Parse base64 data URL
-    const match = mediaUrl.match(/^data:(image\/\w+|application\/\w+|video\/\w+);base64,(.+)$/);
-    if (!match) {
-      return res.status(400).json({ error: "Invalid data URL format. Must be a valid base64 data URL." });
-    }
-
-    const mimeType = match[1];
-    const base64Data = match[2];
-    const extension = mimeType.split("/")[1] || "jpg";
-    const filename = `${type || "upload"}_${userId || "anon"}_${Date.now()}.${extension}`;
-    const filePath = path.join(UPLOADS_DIR, filename);
-
-    fs.writeFileSync(filePath, Buffer.from(base64Data, "base64"));
-    console.log(`Saved uploaded file to ${filePath}`);
-
-    // Return the relative URL which works under all domain environments (local, pre, live)
-    const fileUrl = `/uploads/${filename}`;
-    res.json({ url: fileUrl });
-  } catch (err: any) {
-    console.error("Error saving uploaded media:", err);
-    res.status(500).json({ error: err.message || "Failed to save media." });
-  }
-});
-
 // 1. Generate challenge with Gemini (or proceed with beautiful procedural generation)
-app.post("/api/challenge/generate", async (req, res) => {
+app.post("/api/challenge/generate", requireAuth, async (req, res) => {
   const { interests, goals, ageRange, difficulty, streak, completedCount, history, reflections } = req.body;
 
   const interestsList = (interests && Array.isArray(interests) && interests.length > 0) ? interests : ["Produktywność", "Biznes", "Fitness"];
@@ -393,7 +325,7 @@ Zwróć odpowiedź w ścisłym formacie JSON zgodnym ze strukturą.`;
 });
 
 // 1b. Generate AI Insight for Analytics
-app.post("/api/analytics/ai-insight", async (req, res) => {
+app.post("/api/analytics/ai-insight", requireAuth, async (req, res) => {
   const { name, difficulty, streak, completedCount, interests, goals, habits, categoryBreakdown } = req.body;
 
   const interestsList = (interests && Array.isArray(interests)) ? interests : [];
@@ -458,172 +390,6 @@ app.get("/api/feed", (req, res) => {
   res.json(feedPosts);
 });
 
-// 3. Add feed post
-app.post("/api/feed/post", (req, res) => {
-  const { authorName, authorLevel, content, category, visibility, targetGroup } = req.body;
-  if (!authorName || !content) {
-    return res.status(400).json({ error: "Imię oraz treść wpisu są wymagane." });
-  }
-
-  const newPost: FeedPost = {
-    id: `post-${Date.now()}`,
-    authorName,
-    authorLevel: authorLevel || 1,
-    content,
-    category: category || "Ogólne",
-    likes: 0,
-    commentsCount: 0,
-    comments: [],
-    timeString: "przed chwilą",
-    visibility: visibility || "public",
-    targetGroup: targetGroup || undefined
-  };
-
-  feedPosts.unshift(newPost);
-  res.json(newPost);
-});
-
-// 4. Like / comment endpoints in memory
-app.post("/api/feed/like", (req, res) => {
-  const { postId } = req.body;
-  const post = feedPosts.find(p => p.id === postId);
-  if (post) {
-    post.likes += 1;
-    post.likedByCurrentUser = true;
-    return res.json(post);
-  }
-  res.status(404).json({ error: "Wpis nie odnaleziony." });
-});
-
-app.post("/api/feed/comment", (req, res) => {
-  const { postId, authorName, content } = req.body;
-  const post = feedPosts.find(p => p.id === postId);
-  if (post && authorName && content) {
-    const newComment = {
-      id: `comment-${Date.now()}`,
-      authorName,
-      content,
-      timeString: "przed chwilą"
-    };
-    post.comments.push(newComment);
-    post.commentsCount = post.comments.length;
-    return res.json(post);
-  }
-  res.status(400).json({ error: "Brakujące parametry." });
-});
-
-// 5. Groups Endpoint
-app.get("/api/groups", (req, res) => {
-  res.json(groups);
-});
-
-app.post("/api/groups/join", (req, res) => {
-  const { groupId, username } = req.body;
-  const group = groups.find(g => g.id === groupId);
-  if (group) {
-    group.isMember = true;
-    group.memberCount += 1;
-    // Check if user is in rankings
-    const exists = group.rankings.some(r => r.isCurrentUser);
-    if (!exists) {
-      group.rankings.push({
-        rank: group.rankings.length + 1,
-        name: username || "Krzysztof",
-        xp: 0,
-        level: 1,
-        streak: 0,
-        isCurrentUser: true
-      });
-    }
-    return res.json(group);
-  }
-  res.status(404).json({ error: "Grupa nie istnieje." });
-});
-
-app.post("/api/groups/leave", (req, res) => {
-  const { groupId } = req.body;
-  const group = groups.find(g => g.id === groupId);
-  if (group) {
-    group.isMember = false;
-    group.memberCount = Math.max(0, group.memberCount - 1);
-    group.rankings = group.rankings.filter(r => !r.isCurrentUser);
-    return res.json(group);
-  }
-  res.status(404).json({ error: "Grupa nie istnieje." });
-});
-
-app.post("/api/groups/create", (req, res) => {
-  const { name, description, category, challengeTitle, challengeDescription, challengeXp, username } = req.body;
-  if (!name || !description || !category) {
-    return res.status(400).json({ error: "Nazwa, opis oraz kategoria grupy są wymagane." });
-  }
-
-  const newGroup = {
-    id: `g-${Date.now()}`,
-    name,
-    description,
-    category,
-    memberCount: 1,
-    xp: 0,
-    isMember: true,
-    rankings: [
-      { rank: 1, name: username || "Krzysztof", xp: 0, level: 1, streak: 1, isCurrentUser: true }
-    ],
-    challenges: [
-      {
-        id: `gc-${Date.now()}-1`,
-        title: challengeTitle || "Zadanie startowe grupy",
-        description: challengeDescription || "Codzienny nawyk z kategorii: " + category,
-        xp: Number(challengeXp) || 120,
-        completed: false
-      }
-    ]
-  };
-
-  groups.unshift(newGroup);
-  res.json(newGroup);
-});
-
-// Complete group challenges in memory
-app.post("/api/groups/challenge/complete", (req, res) => {
-  const { groupId, challengeId } = req.body;
-  const group = groups.find(g => g.id === groupId);
-  if (group) {
-    const ch = group.challenges.find(c => c.id === challengeId);
-    if (ch) {
-      ch.completed = true;
-      // update user ranking in this group
-      const me = group.rankings.find(r => r.isCurrentUser);
-      if (me) {
-        me.xp += ch.xp;
-      }
-      return res.json({ group, completedChallenge: ch });
-    }
-  }
-  res.status(404).json({ error: "Grupa lub zadanie nie odnalezione." });
-});
-
-// 6. Global stats & rankings
-app.get("/api/leaderboards", (req, res) => {
-  // Return pre-seeded lists of rankings without fake accounts like Tomasz Kot
-  const globalRankings = [
-    { rank: 1, name: "Szymon Nowicki", xp: 12400, level: 16, streak: 92 },
-    { rank: 2, name: "Anna Wiśniewska", xp: 8450, level: 12, streak: 45 },
-    { rank: 3, name: "Michał Kowalczyk", xp: 7120, level: 11, streak: 30 },
-    { rank: 4, name: "Karolina Marzec", xp: 6200, level: 9, streak: 21 }
-  ];
-
-  const friendsRankings = [
-    { rank: 1, name: "Anna Wiśniewska", xp: 8450, level: 12, streak: 45 },
-    { rank: 2, name: "Marta Dąbrowska", xp: 3200, level: 5, streak: 8 }
-  ];
-
-  res.json({
-    global: globalRankings,
-    friends: friendsRankings
-  });
-});
-
 // Local cancellations storage for administrator review
 interface CancellationFeedback {
   email: string;
@@ -650,10 +416,6 @@ app.post("/api/subscription/cancel", (req, res) => {
   console.log(`[ADMIN REVIEW] New subscription cancellation received:`, cancellation);
   
   res.json({ success: true, message: "Cancellation reason stored successfully for administration review." });
-});
-
-app.get("/api/admin/cancellations", (req, res) => {
-  res.json(cancellationsList);
 });
 
 // Verification Codes In-Memory Storage

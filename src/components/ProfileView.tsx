@@ -528,9 +528,10 @@ export default function ProfileView({
     };
 
     try {
+      const idToken = await auth.currentUser!.getIdToken();
       const response = await fetch("/api/analytics/ai-insight", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
         body: JSON.stringify(payload)
       });
 

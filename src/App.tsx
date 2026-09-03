@@ -1719,10 +1719,14 @@ export default function App() {
     try {
       const historyTitles = history.map(h => h.title);
       const interestsToUse = customUser.interests || [];
+      const idToken = auth.currentUser ? await auth.currentUser.getIdToken() : null;
 
       const res = await fetch(getApiUrl("/api/challenge/generate"), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {})
+        },
         body: JSON.stringify({
           interests: interestsToUse,
           goals: customUser.goals,
