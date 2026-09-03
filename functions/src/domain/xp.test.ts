@@ -13,6 +13,7 @@ import {
   applyPeriodRollover,
   applyXpDelta,
   computeStreak,
+  isGoldenDayForUser,
 } from "./xp";
 
 describe("calculateLevelData", () => {
@@ -137,6 +138,47 @@ describe("getWarsawDayKey / getWarsawMonthKey (audit G4/G5)", () => {
   it("month key is the first 7 characters of the day key", () => {
     const d = new Date("2026-03-15T12:00:00Z");
     expect(getWarsawMonthKey(d)).toBe(getWarsawDayKey(d).substring(0, 7));
+  });
+});
+
+describe("isGoldenDayForUser (audit B14)", () => {
+  it("is deterministic: same uid + day always gives the same answer", () => {
+    const first = isGoldenDayForUser("user-abc", "2026-06-01");
+    for (let i = 0; i < 20; i++) {
+      expect(isGoldenDayForUser("user-abc", "2026-06-01")).toBe(first);
+    }
+  });
+
+  it("different users can get different answers on the same day", () => {
+    const results = new Set<boolean>();
+    for (let i = 0; i < 200; i++) {
+      results.add(isGoldenDayForUser(`user-${i}`, "2026-06-01"));
+    }
+    // With ~10% odds across 200 users, both true and false should show up --
+    // guards against an accidental always-true/always-false implementation.
+    expect(results.size).toBe(2);
+  });
+
+  it("the same user can get different answers on different days", () => {
+    const results = new Set<boolean>();
+    const base = new Date("2026-01-01T12:00:00Z");
+    for (let i = 0; i < 400; i++) {
+      const d = new Date(base);
+      d.setDate(d.getDate() + i);
+      results.add(isGoldenDayForUser("user-fixed", getWarsawDayKey(d)));
+    }
+    expect(results.size).toBe(2);
+  });
+
+  it("roughly matches the intended 10% odds over a large sample", () => {
+    let goldenCount = 0;
+    const sampleSize = 5000;
+    for (let i = 0; i < sampleSize; i++) {
+      if (isGoldenDayForUser(`user-${i}`, "2026-06-01")) goldenCount++;
+    }
+    const ratio = goldenCount / sampleSize;
+    expect(ratio).toBeGreaterThan(0.07);
+    expect(ratio).toBeLessThan(0.13);
   });
 });
 

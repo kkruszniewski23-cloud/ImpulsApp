@@ -9,6 +9,8 @@ import {
   mapCategoryToAttribute,
   getWeekKey,
   getWarsawMonthKey,
+  getWarsawDayKey,
+  isGoldenDayForUser,
 } from "./domain/xp";
 
 interface CompleteChallengeRequest {
@@ -100,8 +102,16 @@ export const completeChallenge = onCall(async (request) => {
     );
 
     // 2. Main XP/level.
+    // Golden Day status is computed here, not trusted from
+    // currentChallenge.isGolden/xpMultiplier -- those live on a document
+    // field the client can write directly (needed for legitimate reasons,
+    // like drawing a new challenge), so trusting a stored multiplier meant
+    // nothing stopped someone from setting xpMultiplier to anything they
+    // liked (audit B14). uid + calendar day always produces the same
+    // result, so this can't be re-rolled by retrying either.
     const isPremium = u.premiumPlan === "premium";
-    const challengeMultiplier = currentChallenge.xpMultiplier || 1;
+    const isGoldenToday = isGoldenDayForUser(uid, getWarsawDayKey(now));
+    const challengeMultiplier = isGoldenToday ? 3 : 1;
     let baseXP = (currentChallenge.xp || 50) * challengeMultiplier;
     if (isPremium) {
       baseXP = Math.ceil(baseXP * 1.1);
@@ -133,7 +143,15 @@ export const completeChallenge = onCall(async (request) => {
     const newRestDays = earnedRestDay ? currentRestDays + 1 : currentRestDays;
 
     const nowIso = now.toISOString();
-    const completedChallenge = { ...currentChallenge, completed: true, completedAt: nowIso };
+    // Overwrite with the server-computed values so what's stored/returned
+    // matches what was actually awarded, regardless of what was there before.
+    const completedChallenge = {
+      ...currentChallenge,
+      completed: true,
+      completedAt: nowIso,
+      isGolden: isGoldenToday,
+      xpMultiplier: challengeMultiplier,
+    };
     const drawnChallengesThisDay: any[] = Array.isArray(u.drawnChallengesThisDay) ? u.drawnChallengesThisDay : [];
     const updatedDrawn = drawnChallengesThisDay.map((c) => (c.id === challengeId ? completedChallenge : c));
 

@@ -174,6 +174,39 @@ export function getWarsawDayKey(date: Date = new Date()): string {
 }
 
 /**
+ * Deterministic per-user daily "Golden Day" (3x XP) roll: same uid + day
+ * always gives the same answer, computed fresh every time rather than
+ * trusted from anything stored on the user document. Replaces a client-side
+ * Math.random() roll whose result (isGoldenDay/xpMultiplier) was written to
+ * a document field the client could also just set directly to any number --
+ * completeChallenge used to multiply the reward by whatever currentChallenge
+ * .xpMultiplier said, with no bound (audit B14). This doesn't need to be
+ * cryptographically unguessable, only unspoofable: a user could in principle
+ * compute in advance whether today is their golden day, but they can't make
+ * every day golden or claim a multiplier this function didn't independently
+ * produce. Same algorithm is mirrored client-side (src/utils/dateUtils.ts)
+ * purely for optimistic display -- completeChallenge never trusts that copy.
+ */
+export function isGoldenDayForUser(uid: string, dayKey: string): boolean {
+  // FNV-1a, not a naive polynomial hash: a hash = hash*31 + charCode style
+  // rolling hash barely changes output when only the last character or two
+  // of a long, mostly-fixed input differ (which is exactly this input shape
+  // -- same uid prefix, day key differing only in its last digits), so
+  // nearly every day came out on the same side of the 0.1 threshold for a
+  // given user. FNV-1a's per-character multiply+xor mixes fully every step,
+  // giving the day-to-day and user-to-user spread this needs to actually
+  // behave like a ~10% daily roll instead of "golden forever" or "never".
+  const input = `${uid}:${dayKey}`;
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  const ratio = (hash >>> 0) / 4294967295;
+  return ratio < 0.1;
+}
+
+/**
  * Calendar-day difference between a stored timestamp and now, using
  * Europe/Warsaw day boundaries (the client's equivalent used the device's
  * local timezone via toDateString() diffing -- this is deliberately more
