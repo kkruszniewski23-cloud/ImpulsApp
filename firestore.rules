@@ -62,6 +62,19 @@ service cloud.firestore {
         && (!data.keys().hasAny(['totalWorkXp']) || (data.totalWorkXp is int || data.totalWorkXp is float || data.totalWorkXp == null));
     }
 
+    // currentChallenge as a whole stays client-writable (drawing a new daily
+    // challenge, marking local-only UI fields, etc.), but focusMinutesSpent
+    // inside it must not change on the same challenge -- only endFocusSession
+    // (Admin SDK, real elapsed server time) may increase it. Without this, a
+    // client could set currentChallenge.focusMinutesSpent directly and defeat
+    // the whole server-side focus-session tracking (audit B13).
+    function preservesFocusMinutes(before, after) {
+      return !before.keys().hasAny(['currentChallenge'])
+        || !after.keys().hasAny(['currentChallenge'])
+        || before.currentChallenge.get('id', null) != after.currentChallenge.get('id', null)
+        || before.currentChallenge.get('focusMinutesSpent', 0) == after.currentChallenge.get('focusMinutesSpent', 0);
+    }
+
     // Isolated PII split collection
     function isValidUserPrivate(data) {
       return (!data.keys().hasAny(['email']) || (data.email is string && data.email.size() <= 200))
@@ -143,24 +156,6 @@ service cloud.firestore {
         && data.authorName is string && data.authorName.size() <= 100;
     }
 
-    function isValidDuel(data) {
-      // Bounds + internal consistency at creation time (audit B12 partial fix).
-      // Doesn't check the creator's actual XP balance against the stake --
-      // that still happens client-side, same as Pomodoro/rest-day (see
-      // Milestone C/D notes on completeChallenge/duelActions); a Cloud
-      // Function-owned creation flow would be needed to close that fully.
-      return data.keys().hasAll(['player1Id', 'player2Id', 'challengeTitle', 'xpPool', 'status'])
-        && data.player1Id is string && data.player1Id.size() <= 128
-        && data.player2Id is string && data.player2Id.size() <= 128
-        && data.challengeTitle is string && data.challengeTitle.size() <= 1000
-        && data.xpPool is int && data.xpPool > 0 && data.xpPool <= 1000000
-        && data.status == 'pending'
-        && (!data.keys().hasAny(['player1XpBet', 'player2XpBet']) ||
-            (data.player1XpBet is int && data.player2XpBet is int
-             && data.player1XpBet > 0 && data.player2XpBet > 0
-             && data.player1XpBet + data.player2XpBet == data.xpPool));
-    }
-
     function isValidDailyReview(data) {
       return data.keys().hasAll(['userId', 'energyLevel', 'submittedAt', 'date'])
         && data.userId is string && data.userId.size() <= 128
@@ -191,6 +186,7 @@ service cloud.firestore {
                     && (!request.resource.data.keys().hasAny(['premiumPlan']) || request.resource.data.premiumPlan == 'free')
                     && (!request.resource.data.keys().hasAny(['paymentPlan']) || request.resource.data.paymentPlan == 'none');
       allow update: if isAdmin() || (isOwner(userId) && isValidId(userId) && isValidUserPublic(request.resource.data)
+                    && preservesFocusMinutes(resource.data, request.resource.data)
                     // paymentPlan/premiumPlan/subscription* are deliberately absent
                     // from this list -- only the RevenueCat webhook (Admin SDK) may
                     // write them now. See Milestone B of the audit remediation plan.
@@ -368,7 +364,14 @@ service cloud.firestore {
     // M. Duels (1v1 PvP)
     match /duels/{duelId} {
       allow read, list: if isSignedIn();
-      allow create: if isSignedIn() && isValidId(duelId) && request.resource.data.player1Id == request.auth.uid && isValidDuel(request.resource.data);
+      // Client creation is gone (audit B11/B12): the old direct addDoc()
+      // deducted the challenger's stake and created the duel as two separate,
+      // uncoordinated writes (no rollback if the second failed), and the old
+      // isValidDuel() validator here only ever bounded xpPool -- it never
+      // checked either player's actual balance. createDuel (Admin SDK) now
+      // debits the stake and creates the duel in one transaction, with both
+      // balances verified server-side first.
+      allow create: if false;
       // status/winnerId/xpPool/player*XpBet/physicalStakes/proposedAddedXp/
       // proposedReward/lastActionBy/startedAt/phase/currentDay/
       // player*DailyLogs are deliberately absent here -- the resolveDuelAction

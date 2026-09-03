@@ -231,6 +231,7 @@ interface DashboardProps {
   onAddXp: (amount: number) => void;
   onUpdateStats?: (updated: Partial<UserStats>) => void;
   onNavigateToTab?: (tab: "home" | "community" | "leaderboard" | "goals" | "profile" | "admin" | "duels", subtab?: "profile" | "analytics") => void;
+  onFocusMinutesUpdated?: (newFocusMinutesSpent: number) => void;
 }
 
 // Helper to compress images client-side before upload to stay within Firestore limits (max 1MB per document)
@@ -339,7 +340,8 @@ export default function Dashboard({
   feedPosts = [],
   onAddXp,
   onUpdateStats,
-  onNavigateToTab
+  onNavigateToTab,
+  onFocusMinutesUpdated
 }: DashboardProps) {
   const [completeCompleted, setCompleteCompleted] = useState(false);
   const [selectedCat, setSelectedCat] = useState<string>("Dowolna");
@@ -1227,8 +1229,9 @@ export default function Dashboard({
               ) : (
                 (() => {
                   const reqMinutes = getRequiredMinutesForChallenge(currentChallenge);
-                  const key = `focus_minutes_spent_${currentChallenge.id}`;
-                  const spentMinutes = parseFloat(localStorage.getItem(key) || "0");
+                  // Server-tracked (audit B13): only endFocusSession ever writes this,
+                  // from real elapsed server time, so it can't be spoofed via localStorage.
+                  const spentMinutes = currentChallenge.focusMinutesSpent || 0;
                   const isLocked = reqMinutes > 0 && spentMinutes < reqMinutes;
                   const hasRequiredFocus = currentChallenge.requiredFocusMinutes !== undefined && currentChallenge.requiredFocusMinutes !== null && currentChallenge.requiredFocusMinutes > 0;
 
@@ -1832,6 +1835,7 @@ export default function Dashboard({
           goals={goals}
           onAddXp={onAddXp}
           onOpenNotifications={onOpenNotifications}
+          onFocusMinutesUpdated={onFocusMinutesUpdated}
         />
       </div>
 

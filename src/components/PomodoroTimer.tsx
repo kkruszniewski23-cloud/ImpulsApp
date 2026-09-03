@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef } from "react";
 import confetti from "canvas-confetti";
 import { Challenge, SmartGoal } from "../types";
 import { feedback } from "../utils/feedbackUtils";
+import { functions } from "../firebase";
+import { httpsCallable } from "firebase/functions";
 import FocusModeScreen from "./FocusModeScreen";
 import { 
   Play, 
@@ -30,6 +32,7 @@ interface PomodoroTimerProps {
   goals: SmartGoal[];
   onAddXp: (amount: number) => void;
   onOpenNotifications: (text: string) => void;
+  onFocusMinutesUpdated?: (newFocusMinutesSpent: number) => void;
 }
 
 // Safe helper to check if running in a native Capacitor environment
@@ -91,7 +94,8 @@ export default function PomodoroTimer({
   currentChallenge,
   goals,
   onAddXp,
-  onOpenNotifications
+  onOpenNotifications,
+  onFocusMinutesUpdated
 }: PomodoroTimerProps) {
   // Session parameters
   const [selectedTaskType, setSelectedTaskType] = useState<"challenge" | "goal" | "custom">("custom");
@@ -114,6 +118,15 @@ export default function PomodoroTimer({
   const [isDndActive, setIsDndActive] = useState<boolean>(false);
   const [isForestActive, setIsForestActive] = useState<boolean>(false);
   const [showFocusScreen, setShowFocusScreen] = useState<boolean>(false);
+  const [isStartingFocusSession, setIsStartingFocusSession] = useState<boolean>(false);
+
+  // Server-tracked focus session for the current Forest-lock run, if any --
+  // real elapsed minutes are only ever credited via endFocusSession, keyed
+  // by this id, never computed or asserted by the client (audit B13).
+  const activeFocusSessionIdRef = useRef<string | null>(null);
+  const activeFocusChallengeIdRef = useRef<string | null>(null);
+  const callStartFocusSession = httpsCallable(functions, "startFocusSession");
+  const callEndFocusSession = httpsCallable(functions, "endFocusSession");
 
   // Audio synthesis state (Web Audio API for zero dependencies)
   const [ambientSound, setAmbientSound] = useState<"none" | "binaural" | "whitenoise">("none");
@@ -195,10 +208,32 @@ export default function PomodoroTimer({
   };
 
   // Play / Pause toggle
-  const toggleTimer = () => {
+  const toggleTimer = async () => {
     if (timerMode === "work" && isForestActive) {
       feedback.selection();
       feedback.playTap();
+
+      // Only challenge-linked sessions need a server-tracked session (that's
+      // the only case that ever unlocks a focus-gated challenge). Goal/custom
+      // Forest sessions still work exactly as before, no session needed.
+      if (selectedTaskType === "challenge" && currentChallenge) {
+        setIsStartingFocusSession(true);
+        try {
+          const response: any = await callStartFocusSession({ challengeId: currentChallenge.id });
+          activeFocusSessionIdRef.current = response.data?.sessionId || null;
+          activeFocusChallengeIdRef.current = currentChallenge.id;
+        } catch (err) {
+          console.error("Failed to start focus session:", err);
+          onOpenNotifications("⚠️ Nie udało się rozpocząć sesji skupienia. Spróbuj ponownie.");
+          setIsStartingFocusSession(false);
+          return;
+        }
+        setIsStartingFocusSession(false);
+      } else {
+        activeFocusSessionIdRef.current = null;
+        activeFocusChallengeIdRef.current = null;
+      }
+
       setShowFocusScreen(true);
       return;
     }
@@ -439,12 +474,25 @@ export default function PomodoroTimer({
       const focusXPBonus = 10;
       onAddXp(focusXPBonus);
       
-      // Save focus minutes if we focused on a challenge in lock/Forest mode
-      if (isForestActive && selectedTaskType === "challenge" && currentChallenge) {
-        const key = `focus_minutes_spent_${currentChallenge.id}`;
-        const prevSpent = parseFloat(localStorage.getItem(key) || "0");
-        const newSpent = prevSpent + durationMinutes;
-        localStorage.setItem(key, newSpent.toString());
+      // Credit focus minutes if we focused on a challenge in lock/Forest mode.
+      // Ends the server-tracked session started in toggleTimer -- the
+      // credited amount is real elapsed server time, not durationMinutes
+      // (which is just what the user selected, not proof they stayed).
+      if (isForestActive && selectedTaskType === "challenge" && currentChallenge && activeFocusSessionIdRef.current) {
+        const sessionId = activeFocusSessionIdRef.current;
+        const challengeId = activeFocusChallengeIdRef.current;
+        activeFocusSessionIdRef.current = null;
+        activeFocusChallengeIdRef.current = null;
+        callEndFocusSession({ sessionId })
+          .then((response: any) => {
+            const newSpent = response.data?.focusMinutesSpent;
+            if (typeof newSpent === "number" && challengeId === currentChallenge.id) {
+              onFocusMinutesUpdated?.(newSpent);
+            }
+          })
+          .catch((err) => {
+            console.error("Failed to end focus session:", err);
+          });
       }
 
       const nextCount = completedWorkSessions + 1;
@@ -664,8 +712,7 @@ export default function PomodoroTimer({
                     {(() => {
                       const reqMin = getRequiredMinutesForChallenge(currentChallenge);
                       if (reqMin > 0) {
-                        const key = `focus_minutes_spent_${currentChallenge.id}`;
-                        const spent = parseFloat(localStorage.getItem(key) || "0");
+                        const spent = currentChallenge.focusMinutesSpent || 0;
                         return (
                           <div className="mt-1.5 flex items-center gap-1 text-[10px]">
                             {spent >= reqMin ? (
@@ -972,7 +1019,8 @@ export default function PomodoroTimer({
           <button
             type="button"
             onClick={toggleTimer}
-            className={`w-16 h-16 rounded-full flex items-center justify-center transition-all cursor-pointer hover:scale-105 active:scale-95 shadow-lg ${getPlayButtonColor()}`}
+            disabled={isStartingFocusSession}
+            className={`w-16 h-16 rounded-full flex items-center justify-center transition-all cursor-pointer hover:scale-105 active:scale-95 shadow-lg disabled:opacity-50 disabled:cursor-not-allowed ${getPlayButtonColor()}`}
           >
             {isRunning ? <Pause className="w-7 h-7 fill-current" /> : <Play className="w-7 h-7 fill-current ml-1" />}
           </button>
@@ -1035,6 +1083,11 @@ export default function PomodoroTimer({
             handleTimerComplete();
           }}
           onFail={(reason) => {
+            // No credit on failure -- matches the original behavior (only a
+            // natural completion ever bumped the counter). The session doc
+            // is simply left active/unfinished server-side; harmless.
+            activeFocusSessionIdRef.current = null;
+            activeFocusChallengeIdRef.current = null;
             setShowFocusScreen(false);
             onOpenNotifications(`⚠️ Skupienie przerwane: ${reason}`);
             resetTimer();

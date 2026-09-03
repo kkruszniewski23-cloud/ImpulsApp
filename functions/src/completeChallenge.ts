@@ -73,6 +73,21 @@ export const completeChallenge = onCall(async (request) => {
       throw new HttpsError("already-exists", "To wyzwanie zostało już ukończone.");
     }
 
+    // Focus-time-gated challenges (audit B13): focusMinutesSpent is only ever
+    // written by endFocusSession, from real elapsed server time -- never
+    // client-supplied -- so this check can't be satisfied by anything but a
+    // genuinely completed Forest-lock session.
+    const requiredFocusMinutes = currentChallenge.requiredFocusMinutes || 0;
+    if (requiredFocusMinutes > 0) {
+      const spentFocusMinutes = currentChallenge.focusMinutesSpent || 0;
+      if (spentFocusMinutes < requiredFocusMinutes) {
+        throw new HttpsError(
+          "failed-precondition",
+          `To wyzwanie wymaga co najmniej ${requiredFocusMinutes} minut skupienia w trybie blokady (masz ${Math.round(spentFocusMinutes)} min).`
+        );
+      }
+    }
+
     const now = new Date();
 
     // 1. Streak (Europe/Warsaw calendar days, not the caller's device clock).

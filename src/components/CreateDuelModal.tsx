@@ -15,27 +15,23 @@ import {
   ThumbsUp, 
   Trophy 
 } from "lucide-react";
-import { db, auth, OperationType, handleFirestoreError } from "../firebase";
-import { getWeekKey } from "../utils/dateUtils";
+import { db, auth, functions, OperationType, handleFirestoreError } from "../firebase";
+import { httpsCallable } from "firebase/functions";
 import { feedback } from "../utils/feedbackUtils";
-import { 
-  collection, 
-  query, 
-  where, 
-  onSnapshot, 
-  doc, 
-  updateDoc, 
-  addDoc, 
-  getDoc, 
-  getDocs, 
-  limit 
+import {
+  collection,
+  query,
+  where,
+  onSnapshot,
+  doc,
+  getDocs,
+  limit
 } from "firebase/firestore";
 
 interface CreateDuelModalProps {
   isOpen: boolean;
   onClose: () => void;
   currentUserXp: number;
-  onAddXp: (amount: number) => void;
   onOpenNotifications: (text: string) => void;
 }
 
@@ -79,10 +75,9 @@ function DuelAvatar({ src, name, borderColorClass = "border-indigo-500", classNa
 
 export default function CreateDuelModal({ 
   isOpen, 
-  onClose, 
-  currentUserXp, 
-  onAddXp, 
-  onOpenNotifications 
+  onClose,
+  currentUserXp,
+  onOpenNotifications
 }: CreateDuelModalProps) {
   // Form State
   const [newDuelOpponent, setNewDuelOpponent] = useState<string>("");
@@ -91,6 +86,7 @@ export default function CreateDuelModal({
   const [newDuelPhysicalStake, setNewDuelPhysicalStake] = useState<string>("");
   const [durationDays, setDurationDays] = useState<1 | 7 | 30>(1);
   const [verificationType, setVerificationType] = useState<'photo' | 'note' | 'honor'>('photo');
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
   // Friends and Users Search State
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -180,6 +176,7 @@ export default function CreateDuelModal({
       setNewDuelPhysicalStake("");
       setDurationDays(1);
       setVerificationType("photo");
+      setIsSubmitting(false);
     }
   }, [isOpen]);
 
@@ -220,9 +217,11 @@ export default function CreateDuelModal({
     return "Rozwój";
   };
 
+  const callCreateDuel = httpsCallable(functions, "createDuel");
+
   const handleCreateDuel = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!auth.currentUser) return;
+    if (!auth.currentUser || isSubmitting) return;
 
     if (!newDuelChallenge.trim()) {
       onOpenNotifications("⚠️ Wpisz nazwę wyzwania lub wybierz szybki szablon!");
@@ -234,16 +233,22 @@ export default function CreateDuelModal({
       return;
     }
 
+    // Instant client-side feedback only -- createDuel re-checks both
+    // balances authoritatively server-side (audit B11/B12). Debiting the
+    // stake and creating the duel used to be two separate, uncoordinated
+    // writes here (onAddXp + addDoc, no rollback if the second failed); the
+    // Cloud Function now does both in one transaction.
     if (currentUserXp < newDuelXpStake) {
       onOpenNotifications("❌ Masz za mało XP, by założyć się o tyle punktów!");
       return;
     }
 
+    setIsSubmitting(true);
     try {
       const usersRef = collection(db, "users");
       const q = query(usersRef, where("nickname", "==", newDuelOpponent.trim().toLowerCase()), limit(1));
       const querySnapshot = await getDocs(q);
-      
+
       let opponentDoc = null;
       if (querySnapshot.empty) {
         const q2 = query(usersRef, where("nicknameLowercase", "==", newDuelOpponent.trim().toLowerCase()), limit(1));
@@ -265,8 +270,8 @@ export default function CreateDuelModal({
         return;
       }
 
-      const opponentTotalXP = opponentData.totalXP !== undefined 
-        ? opponentData.totalXP 
+      const opponentTotalXP = opponentData.totalXP !== undefined
+        ? opponentData.totalXP
         : ((opponentData.level || 1) - 1) * 200 + (opponentData.xp || 0);
 
       if (opponentTotalXP < newDuelXpStake) {
@@ -274,66 +279,29 @@ export default function CreateDuelModal({
         return;
       }
 
-      const currentUserDoc = await getDoc(doc(db, "users", auth.currentUser.uid));
-      if (!currentUserDoc.exists()) {
-        onOpenNotifications("❌ Błąd: Nie znaleziono Twojego profilu w bazie danych.");
-        return;
-      }
-      const currentUserData = currentUserDoc.data();
-
-      // Deduct starting bet from the creator
-      onAddXp(-newDuelXpStake);
-
-      const duelsRef = collection(db, "duels");
-      
-      const newDuelDoc = {
-        player1Id: auth.currentUser.uid,
-        player1Name: currentUserData.name || "Użytkownik",
-        player1Nickname: currentUserData.nickname || "uzytkownik",
-        player1Avatar: currentUserData.avatarUrl || "",
-        player1Level: currentUserData.level || 1,
-        player1Streak: currentUserData.streak || 0,
-        player1Progress: 0,
-        
-        player2Id: opponentId,
-        player2Name: opponentData.name || "Rywal",
-        player2Nickname: opponentData.nickname || "rywal",
-        player2Avatar: opponentData.avatarUrl || "",
-        player2Level: opponentData.level || 1,
-        player2Streak: opponentData.streak || 0,
-        player2Progress: 0,
-        
+      await callCreateDuel({
+        opponentId,
         challengeTitle: newDuelChallenge,
         category: getCategoryForChallenge(newDuelChallenge),
-        xpPool: newDuelXpStake * 2,
-        player1XpBet: newDuelXpStake,
-        player2XpBet: newDuelXpStake,
-        physicalStakes: newDuelPhysicalStake.trim() ? [newDuelPhysicalStake.trim()] : ["Duma i chwała"],
-        status: "pending",
-        minimumDurationHours: durationDays * 24,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-
-        // Requested specific fields:
-        challengerId: auth.currentUser.uid,
-        opponentId: opponentId,
-        title: newDuelChallenge,
-        durationDays: durationDays,
-        verificationType: verificationType,
-        stakeXP: newDuelXpStake,
-        totalPoolXP: newDuelXpStake * 2,
-        physicalStake: newDuelPhysicalStake.trim() || "Duma i chwała",
-      };
-
-      await addDoc(duelsRef, newDuelDoc);
+        stakeXp: newDuelXpStake,
+        physicalStake: newDuelPhysicalStake.trim(),
+        durationDays,
+        verificationType,
+      });
 
       feedback.medium();
       feedback.playNotify();
 
       onOpenNotifications(`⚔️ Wyzwanie wysłane do @${opponentData.nickname}! Pojedynek oczekuje na akceptację.`);
       onClose();
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, "duels");
+    } catch (error: any) {
+      if (error?.code?.startsWith("functions/")) {
+        onOpenNotifications(`❌ ${error?.message || "Nie udało się utworzyć pojedynku."}`);
+      } else {
+        handleFirestoreError(error, OperationType.CREATE, "duels");
+      }
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -754,9 +722,10 @@ export default function CreateDuelModal({
             </button>
             <button
               type="submit"
-              className="flex-1 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs py-3 rounded-xl cursor-pointer shadow-md transition-all text-center min-h-[44px]"
+              disabled={isSubmitting}
+              className="flex-1 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs py-3 rounded-xl cursor-pointer shadow-md transition-all text-center min-h-[44px]"
             >
-              Wyślij wyzwanie
+              {isSubmitting ? "Wysyłanie..." : "Wyślij wyzwanie"}
             </button>
           </div>
 

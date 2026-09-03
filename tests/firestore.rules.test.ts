@@ -226,6 +226,23 @@ describe("audit B9/B10 -- duel status/winner/pool/logs were direct client writes
         })
     );
   });
+
+  it("blocks creating a duel outright, even a well-formed one -- creation is createDuel Cloud Function-only now (audit B11/B12)", async () => {
+    await assertFails(
+      asUser(USER_A)
+        .collection("duels")
+        .doc("duel-3")
+        .set({
+          player1Id: USER_A,
+          player2Id: USER_B,
+          challengeTitle: "Well-formed duel",
+          xpPool: 100,
+          player1XpBet: 50,
+          player2XpBet: 50,
+          status: "pending",
+        })
+    );
+  });
 });
 
 async function seedReflection(id: string, data: Record<string, unknown> = {}) {
@@ -282,6 +299,48 @@ describe("audit C5 -- hashed_phones was listable by any signed-in user", () => {
   it("blocks creating a new hashed phone entry", async () => {
     await assertFails(
       asUser(USER_A).collection("hashed_phones").doc("hash-2").set({ userId: USER_A })
+    );
+  });
+});
+
+describe("audit B13 -- focus_minutes_spent used to live in localStorage, spoofable via one setItem call", () => {
+  it("blocks a client from reading their own focusSessions subcollection (Admin-SDK-only, no matching rule)", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("users").doc(USER_A).collection("focusSessions").doc("s1").set({
+        challengeId: "challenge-1",
+        status: "active",
+      });
+    });
+    await assertFails(asUser(USER_A).collection("users").doc(USER_A).collection("focusSessions").doc("s1").get());
+  });
+
+  it("blocks a client from writing focusMinutesSpent onto their own currentChallenge directly", async () => {
+    await seedUser(USER_A, { currentChallenge: { id: "challenge-1", requiredFocusMinutes: 25, focusMinutesSpent: 0 } });
+    await assertFails(
+      asUser(USER_A)
+        .collection("users")
+        .doc(USER_A)
+        .update({ currentChallenge: { id: "challenge-1", requiredFocusMinutes: 25, focusMinutesSpent: 9999 } })
+    );
+  });
+
+  it("still allows drawing a new challenge (different id) even though focusMinutesSpent resets", async () => {
+    await seedUser(USER_A, { currentChallenge: { id: "challenge-1", requiredFocusMinutes: 25, focusMinutesSpent: 20 } });
+    await assertSucceeds(
+      asUser(USER_A)
+        .collection("users")
+        .doc(USER_A)
+        .update({ currentChallenge: { id: "challenge-2", requiredFocusMinutes: 0, focusMinutesSpent: 0 } })
+    );
+  });
+
+  it("still allows updating other currentChallenge fields on the same challenge as long as focusMinutesSpent is unchanged", async () => {
+    await seedUser(USER_A, { currentChallenge: { id: "challenge-1", title: "Old title", requiredFocusMinutes: 25, focusMinutesSpent: 10 } });
+    await assertSucceeds(
+      asUser(USER_A)
+        .collection("users")
+        .doc(USER_A)
+        .update({ currentChallenge: { id: "challenge-1", title: "New title", requiredFocusMinutes: 25, focusMinutesSpent: 10 } })
     );
   });
 });

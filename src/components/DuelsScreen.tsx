@@ -143,11 +143,10 @@ function DuelAvatar({ src, name, borderColorClass = "border-indigo-500", classNa
 
 interface DuelsScreenProps {
   userXp: number;
-  onAddXp: (amount: number) => void;
   onOpenNotifications: (text: string) => void;
 }
 
-export default function DuelsScreen({ userXp, onAddXp, onOpenNotifications }: DuelsScreenProps) {
+export default function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
   const [loading, setLoading] = useState<boolean>(true);
   const [activeDuels, setActiveDuels] = useState<FirestoreDuel[]>([]);
   const [myCompletedDuels, setMyCompletedDuels] = useState<FirestoreDuel[]>([]);
@@ -1244,7 +1243,6 @@ export default function DuelsScreen({ userXp, onAddXp, onOpenNotifications }: Du
         isOpen={showCreateDuelModal}
         onClose={() => setShowCreateDuelModal(false)}
         currentUserXp={userXp}
-        onAddXp={onAddXp}
         onOpenNotifications={onOpenNotifications}
       />
 

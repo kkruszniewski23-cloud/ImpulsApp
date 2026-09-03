@@ -4494,6 +4494,9 @@ export default function App() {
                           setProfileInitialSubTab(subtab);
                         }
                       }}
+                      onFocusMinutesUpdated={(newSpent) => {
+                        setCurrentChallenge(prev => prev ? { ...prev, focusMinutesSpent: newSpent } : prev);
+                      }}
                     />
                   )}
                   {activeTab === "community" && (
@@ -4582,7 +4585,6 @@ export default function App() {
                     <div className="flex flex-col flex-1 overflow-y-auto bg-slate-950 text-slate-100 p-2 scrollbar-none pb-24 h-full relative font-sans">
                       <DuelsScreen
                         userXp={(stats.level - 1) * 200 + stats.xp}
-                        onAddXp={handleAwardXp}
                         onOpenNotifications={triggerAlert}
                       />
                     </div>

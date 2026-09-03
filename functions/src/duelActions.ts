@@ -24,6 +24,115 @@ async function getUserOrThrow(tx: FirebaseFirestore.Transaction, userId: string)
   return { ref, data: snap.data()! };
 }
 
+const MAX_DUEL_STAKE = 1000000; // mirrors firestore.rules isValidDuel's xpPool bound
+
+interface CreateDuelRequest {
+  opponentId: string;
+  challengeTitle: string;
+  category?: string;
+  stakeXp: number;
+  physicalStake?: string;
+  durationDays?: number;
+  verificationType?: string;
+}
+
+/**
+ * Creates a duel and debits the challenger's stake in one transaction.
+ * CreateDuelModal.tsx used to call onAddXp(-stake) and addDoc() as two
+ * separate, unrelated client calls with no rollback if the second one
+ * failed (audit B11), and firestore.rules' isValidDuel only bounded xpPool
+ * -- it never checked either player's actual balance, so a stake beyond
+ * what the challenger (or opponent) could ever pay would still validate
+ * (audit B12). Both close here: the balance checks are server-side reads
+ * of the real documents, and the debit + duel creation either both commit
+ * or neither does.
+ */
+export const createDuel = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
+
+  const data = request.data as CreateDuelRequest;
+  const opponentId = data?.opponentId;
+  const challengeTitle = (data?.challengeTitle || "").trim();
+  const stakeXp = Math.floor(Number(data?.stakeXp));
+
+  if (!opponentId || typeof opponentId !== "string") {
+    throw new HttpsError("invalid-argument", "Brak przeciwnika.");
+  }
+  if (opponentId === uid) {
+    throw new HttpsError("invalid-argument", "Nie możesz wyzwać samego siebie.");
+  }
+  if (!challengeTitle || challengeTitle.length > 1000) {
+    throw new HttpsError("invalid-argument", "Nieprawidłowy tytuł wyzwania.");
+  }
+  if (!Number.isFinite(stakeXp) || stakeXp <= 0 || stakeXp > MAX_DUEL_STAKE) {
+    throw new HttpsError("invalid-argument", "Nieprawidłowa wysokość stawki.");
+  }
+
+  const duelRef = db.collection("duels").doc();
+
+  const result = await db.runTransaction(async (tx) => {
+    const { ref: p1Ref, data: p1 } = await getUserOrThrow(tx, uid);
+    const { data: p2 } = await getUserOrThrow(tx, opponentId);
+
+    if (toTotalXp(p1.level, p1.xp) < stakeXp) {
+      throw new HttpsError("failed-precondition", "Masz za mało XP, by założyć się o tyle punktów!");
+    }
+    if (toTotalXp(p2.level, p2.xp) < stakeXp) {
+      throw new HttpsError("failed-precondition", "Ten użytkownik ma za mało XP, aby podjąć to wyzwanie.");
+    }
+
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const resolvedDurationDays = Math.max(1, Math.floor(Number(data.durationDays) || 7));
+    const physicalStake = (data.physicalStake || "").trim() || "Duma i chwała";
+
+    tx.update(p1Ref, applyXpDelta(p1, -stakeXp, now));
+    tx.set(duelRef, {
+      player1Id: uid,
+      player1Name: p1.name || "Użytkownik",
+      player1Nickname: p1.nickname || "uzytkownik",
+      player1Avatar: p1.avatarUrl || "",
+      player1Level: p1.level || 1,
+      player1Streak: p1.streak || 0,
+      player1Progress: 0,
+
+      player2Id: opponentId,
+      player2Name: p2.name || "Rywal",
+      player2Nickname: p2.nickname || "rywal",
+      player2Avatar: p2.avatarUrl || "",
+      player2Level: p2.level || 1,
+      player2Streak: p2.streak || 0,
+      player2Progress: 0,
+
+      challengeTitle,
+      category: data.category || "Rozwój",
+      xpPool: stakeXp * 2,
+      player1XpBet: stakeXp,
+      player2XpBet: stakeXp,
+      physicalStakes: [physicalStake],
+      status: "pending",
+      minimumDurationHours: resolvedDurationDays * 24,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+
+      challengerId: uid,
+      opponentId,
+      title: challengeTitle,
+      durationDays: resolvedDurationDays,
+      verificationType: data.verificationType || "HONOR",
+      stakeXP: stakeXp,
+      totalPoolXP: stakeXp * 2,
+      physicalStake,
+    });
+
+    return { duelId: duelRef.id, opponentNickname: p2.nickname || "rywal" };
+  });
+
+  logger.info(`createDuel: ${uid} created duel ${result.duelId} vs ${opponentId} for ${stakeXp} XP.`);
+  return result;
+});
+
 interface DuelActionRequest {
   duelId: string;
   action: "accept_invite" | "decline_invite" | "cancel" | "raise_stake" | "accept_ultimatum" | "surrender";
