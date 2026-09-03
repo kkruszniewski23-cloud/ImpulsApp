@@ -2,5 +2,21 @@
 	"appId": "com.impuls",
 	"appName": "Impuls",
 	"webDir": "dist",
-	"packageClassList": []
+	"plugins": {
+		"FirebaseAuthentication": {
+			"skipNativeAuth": false,
+			"providers": [
+				"google.com"
+			]
+		}
+	},
+	"packageClassList": [
+		"KeepAwakePlugin",
+		"FirebaseAuthenticationPlugin",
+		"AppPlugin",
+		"HapticsPlugin",
+		"StatusBarPlugin",
+		"PurchasesPlugin",
+		"RevenueCatUIPlugin"
+	]
 }
