@@ -15,3 +15,14 @@ export const FIRESTORE_DATABASE_ID = "ai-studio-f680c667-a822-416e-bd4c-82eacf1f
 
 export const db = getFirestore(app, FIRESTORE_DATABASE_ID);
 export const messaging = getMessaging(app);
+
+// Mirrors isAdmin() in firestore.rules exactly -- kept in sync manually since
+// rules and Cloud Functions can't share code. If this allowlist ever changes,
+// update both places together.
+const ADMIN_EMAIL = "krzychuproplay@gmail.com";
+const ADMIN_UID = "GuPt0JwGrvVRntj5gVAVDcKQZgP2";
+
+export function isAdminUser(auth: { uid: string; token?: { email?: string } } | undefined): boolean {
+  if (!auth) return false;
+  return auth.token?.email === ADMIN_EMAIL || auth.uid === ADMIN_UID;
+}

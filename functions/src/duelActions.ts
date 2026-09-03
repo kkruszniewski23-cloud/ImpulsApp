@@ -1,6 +1,6 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
-import { db } from "./admin";
+import { db, isAdminUser } from "./admin";
 import { applyXpDelta, toTotalXp } from "./domain/xp";
 import { initLogs, evaluateDuel, DailyLog, DuelPhase, DailyStatus } from "./domain/duel";
 
@@ -344,5 +344,112 @@ export const submitDuelDay = onCall(async (request) => {
   });
 
   logger.info(`submitDuelDay: ${uid} performed ${action} (day ${dayNumber}) on duel ${duelId}.`);
+  return result;
+});
+
+interface AdminDuelActionRequest {
+  duelId: string;
+  action: "resolve_winner" | "cancel_with_refund" | "restore_to_active";
+  winnerId?: string;
+}
+
+/**
+ * Admin-only dispute resolution for duels. AdminPanel.tsx used to write
+ * status/winnerId straight to /duels for this, which firestore.rules has
+ * blocked outright since the player-facing B9/B10 fix (there's no isAdmin()
+ * bypass on that collection) -- leaving these three actions silently broken
+ * for actual admin use. Same transactional check-then-write pattern as
+ * resolveDuelAction/submitDuelDay above, just gated on isAdminUser() instead
+ * of duel participation.
+ */
+export const adminResolveDuel = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
+  if (!isAdminUser(request.auth)) {
+    throw new HttpsError("permission-denied", "Ta operacja wymaga uprawnień administratora.");
+  }
+
+  const data = request.data as AdminDuelActionRequest;
+  const duelId = data?.duelId;
+  const action = data?.action;
+  if (!duelId || !action) {
+    throw new HttpsError("invalid-argument", "Brak duelId lub action.");
+  }
+
+  const duelRef = db.collection("duels").doc(duelId);
+
+  const result = await db.runTransaction(async (tx) => {
+    const duelSnap = await tx.get(duelRef);
+    if (!duelSnap.exists) throw new HttpsError("not-found", "Nie znaleziono pojedynku.");
+    const duel = duelSnap.data()!;
+    const now = new Date();
+    const nowIso = now.toISOString();
+
+    switch (action) {
+      case "resolve_winner": {
+        if (duel.status === "completed") {
+          throw new HttpsError("failed-precondition", "Ten pojedynek jest już zakończony.");
+        }
+        const winnerId = data.winnerId;
+        if (!winnerId || (winnerId !== duel.player1Id && winnerId !== duel.player2Id)) {
+          throw new HttpsError("invalid-argument", "winnerId musi być jednym z uczestników pojedynku.");
+        }
+        const winnerName = winnerId === duel.player1Id ? duel.player1Name : duel.player2Name;
+        const pool = duel.xpPool || 0;
+
+        const { ref: winnerRef, data: winner } = await getUserOrThrow(tx, winnerId);
+        tx.update(winnerRef, applyXpDelta(winner, pool, now));
+        tx.update(duelRef, {
+          status: "completed",
+          winnerId,
+          winnerName,
+          disputeResolvedAt: nowIso,
+          updatedAt: nowIso,
+        });
+        return { message: `Spór rozstrzygnięty! Zwycięzcą ogłoszono ${winnerName}, przyznano +${pool} XP.` };
+      }
+
+      case "cancel_with_refund": {
+        if (duel.status === "completed") {
+          throw new HttpsError("failed-precondition", "Ten pojedynek jest już zakończony.");
+        }
+        const p1Bet = duel.player1XpBet || 0;
+        const p2Bet = duel.player2XpBet || 0;
+
+        if (p1Bet > 0) {
+          const { ref: p1Ref, data: p1 } = await getUserOrThrow(tx, duel.player1Id);
+          tx.update(p1Ref, applyXpDelta(p1, p1Bet, now));
+        }
+        if (p2Bet > 0) {
+          const { ref: p2Ref, data: p2 } = await getUserOrThrow(tx, duel.player2Id);
+          tx.update(p2Ref, applyXpDelta(p2, p2Bet, now));
+        }
+
+        tx.update(duelRef, {
+          status: "completed",
+          winnerId: "cancelled",
+          winnerName: "Anulowano przez administratora (zwrot stawek)",
+          disputeResolvedAt: nowIso,
+          updatedAt: nowIso,
+        });
+        return { message: "Pojedynek został anulowany. Zwrócono stawki XP graczom." };
+      }
+
+      case "restore_to_active": {
+        if (duel.status === "active") {
+          throw new HttpsError("failed-precondition", "Ten pojedynek jest już aktywny.");
+        }
+        // Matches the original client behavior: does not claw back XP that a
+        // prior resolution already paid out, only flips status back.
+        tx.update(duelRef, { status: "active", updatedAt: nowIso });
+        return { message: "Pojedynek został przywrócony do statusu aktywnego." };
+      }
+
+      default:
+        throw new HttpsError("invalid-argument", `Nieznana akcja: ${action}`);
+    }
+  });
+
+  logger.info(`adminResolveDuel: admin ${uid} performed ${action} on duel ${duelId}.`);
   return result;
 });

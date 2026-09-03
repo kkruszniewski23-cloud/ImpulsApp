@@ -1,16 +1,14 @@
 import React, { useEffect, useState } from "react";
-import { 
-  collection, 
-  onSnapshot, 
-  doc, 
-  deleteDoc, 
-  updateDoc, 
+import {
+  collection,
+  onSnapshot,
+  doc,
+  deleteDoc,
   writeBatch,
-  getDoc,
   getDocs
 } from "firebase/firestore";
-import { db, auth, handleFirestoreError, OperationType } from "../firebase";
-import { getWeekKey } from "../utils/dateUtils";
+import { db, auth, functions, handleFirestoreError, OperationType } from "../firebase";
+import { httpsCallable } from "firebase/functions";
 import { 
   Shield, 
   Trash2, 
@@ -452,75 +450,20 @@ function DuelsManager({ onOpenNotifications }: { onOpenNotifications: (msg: stri
     return () => unsubscribe();
   }, []);
 
-  // Helper to award XP to a specific user and recalculate levels
-  const awardXpToUser = async (targetUserId: string, amount: number) => {
-    try {
-      const userRef = doc(db, "users", targetUserId);
-      const userSnap = await getDoc(userRef);
-      if (userSnap.exists()) {
-        const uData = userSnap.data();
-        let totalXP = (uData.xp || 0) + amount;
-        let newLevel = uData.level || 1;
-        const XP_PER_LEVEL = 200;
-        
-        if (amount > 0) {
-          while (totalXP >= XP_PER_LEVEL) {
-            totalXP -= XP_PER_LEVEL;
-            newLevel += 1;
-          }
-        } else {
-          while (totalXP < 0 && newLevel > 1) {
-            newLevel -= 1;
-            totalXP += XP_PER_LEVEL;
-          }
-          if (totalXP < 0) totalXP = 0;
-        }
-
-        const currentMonthStr = new Date().toISOString().substring(0, 7);
-        const isSameMonth = uData.lastXpUpdateMonth === currentMonthStr;
-        const newMonthlyXp = isSameMonth 
-          ? Math.max(0, (uData.monthlyXp || 0) + amount) 
-          : Math.max(0, amount);
-
-        const currentWeekStr = getWeekKey();
-        const isSameWeek = uData.lastXpUpdateWeek === currentWeekStr;
-        const newWeeklyXp = isSameWeek 
-          ? Math.max(0, (uData.weeklyXp || 0) + amount) 
-          : Math.max(0, amount);
-
-        await updateDoc(userRef, {
-          xp: totalXP,
-          level: newLevel,
-          monthlyXp: newMonthlyXp,
-          lastXpUpdateMonth: currentMonthStr,
-          weeklyXp: newWeeklyXp,
-          lastXpUpdateWeek: currentWeekStr,
-          updatedAt: new Date().toISOString()
-        });
-      }
-    } catch (err) {
-      console.error("Failed to award XP to user:", targetUserId, err);
-    }
-  };
+  // All three actions below call the adminResolveDuel Cloud Function --
+  // firestore.rules has no isAdmin() bypass on /duels (unlike /users), so a
+  // direct client updateDoc() here always failed with permission-denied;
+  // this is the server-side counterpart that actually works.
+  const callAdminResolveDuel = httpsCallable(functions, "adminResolveDuel");
 
   const handleResolveDuelWinner = async (duel: FirestoreDuel, winnerId: string, winnerName: string) => {
     setActionInProgress(duel.id);
     try {
-      // Award total xpPool to the chosen winner
-      await awardXpToUser(winnerId, duel.xpPool);
-
-      await updateDoc(doc(db, "duels", duel.id), {
-        status: "completed",
-        winnerId: winnerId,
-        winnerName: winnerName,
-        disputeResolvedAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      });
-
+      await callAdminResolveDuel({ duelId: duel.id, action: "resolve_winner", winnerId });
       onOpenNotifications(`Spór rozstrzygnięty! Zwycięzcą ogłoszono ${winnerName}, przyznano +${duel.xpPool} XP.`);
-    } catch (err) {
+    } catch (err: any) {
       console.error("Failed to resolve duel winner:", err);
-      onOpenNotifications("Wystąpił błąd podczas rozstrzygania pojedynku.");
+      onOpenNotifications(err?.message || "Wystąpił błąd podczas rozstrzygania pojedynku.");
     } finally {
       setActionInProgress(null);
     }
@@ -529,14 +472,11 @@ function DuelsManager({ onOpenNotifications }: { onOpenNotifications: (msg: stri
   const handleRestoreToActive = async (duelId: string) => {
     setActionInProgress(duelId);
     try {
-      await updateDoc(doc(db, "duels", duelId), {
-        status: "active",
-        updatedAt: new Date().toISOString()
-      });
+      await callAdminResolveDuel({ duelId, action: "restore_to_active" });
       onOpenNotifications("Pojedynek został przywrócony do statusu aktywnego.");
-    } catch (err) {
+    } catch (err: any) {
       console.error("Failed to restore duel:", err);
-      onOpenNotifications("Wystąpił błąd podczas przywracania pojedynku.");
+      onOpenNotifications(err?.message || "Wystąpił błąd podczas przywracania pojedynku.");
     } finally {
       setActionInProgress(null);
     }
@@ -545,27 +485,11 @@ function DuelsManager({ onOpenNotifications }: { onOpenNotifications: (msg: stri
   const handleCancelDuelWithRefund = async (duel: FirestoreDuel) => {
     setActionInProgress(duel.id);
     try {
-      // Refund Player 1
-      if (duel.player1XpBet > 0) {
-        await awardXpToUser(duel.player1Id, duel.player1XpBet);
-      }
-      // Refund Player 2
-      if (duel.player2XpBet > 0) {
-        await awardXpToUser(duel.player2Id, duel.player2XpBet);
-      }
-
-      await updateDoc(doc(db, "duels", duel.id), {
-        status: "completed",
-        winnerId: "cancelled",
-        winnerName: "Anulowano przez administratora (zwrot stawek)",
-        disputeResolvedAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      });
-
+      await callAdminResolveDuel({ duelId: duel.id, action: "cancel_with_refund" });
       onOpenNotifications(`Pojedynek został anulowany. Zwrócono stawki XP graczom.`);
-    } catch (err) {
+    } catch (err: any) {
       console.error("Failed to cancel duel:", err);
-      onOpenNotifications("Wystąpił błąd podczas anulowania pojedynku.");
+      onOpenNotifications(err?.message || "Wystąpił błąd podczas anulowania pojedynku.");
     } finally {
       setActionInProgress(null);
     }
