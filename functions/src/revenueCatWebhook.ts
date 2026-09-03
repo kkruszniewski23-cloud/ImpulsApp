@@ -74,47 +74,79 @@ export const revenueCatWebhook = onRequest(
       return;
     }
 
+    // RevenueCat retries webhook deliveries that don't get a fast 2xx, and can
+    // redeliver the same event -- the dedup record and the actual state write
+    // must land in the same transaction, or a retry after a genuine failure
+    // (partial write, then a thrown error) would be mistaken for a duplicate
+    // and silently dropped instead of retried (audit B2).
+    const eventId: string | undefined = event.id;
+    const userRef = db.collection("users").doc(uid);
+    const eventRef = eventId ? db.collection("revenuecat_processed_events").doc(eventId) : null;
+
     try {
-      const userRef = db.collection("users").doc(uid);
-      const userDoc = await userRef.get();
-      if (!userDoc.exists) {
-        // Can legitimately happen: purchase completed before Firestore profile
-        // creation finished, or a stale/test app_user_id. Log, don't retry-loop.
+      const outcome = await db.runTransaction(async (tx) => {
+        if (eventRef) {
+          const eventSnap = await tx.get(eventRef);
+          if (eventSnap.exists) {
+            return "duplicate" as const;
+          }
+        }
+
+        const userSnap = await tx.get(userRef);
+        if (!userSnap.exists) {
+          // Can legitimately happen: purchase completed before Firestore
+          // profile creation finished, or a stale/test app_user_id.
+          return "unknown-user" as const;
+        }
+
+        const nowIso = new Date().toISOString();
+
+        if (GRANTING_EVENT_TYPES.has(eventType)) {
+          const expirationMs = event.expiration_at_ms;
+          tx.update(userRef, {
+            premiumPlan: "premium",
+            paymentPlan: event.product_id || "premium",
+            subscriptionStartDate: event.purchased_at_ms
+              ? new Date(event.purchased_at_ms).toISOString()
+              : nowIso,
+            subscriptionCancelled: false,
+            subscriptionEndDate: expirationMs ? new Date(expirationMs).toISOString() : null,
+            updatedAt: nowIso,
+          });
+        } else if (CANCELLING_EVENT_TYPES.has(eventType)) {
+          const expirationMs = event.expiration_at_ms;
+          tx.update(userRef, {
+            subscriptionCancelled: true,
+            subscriptionEndDate: expirationMs ? new Date(expirationMs).toISOString() : null,
+            updatedAt: nowIso,
+          });
+        } else if (REVOKING_EVENT_TYPES.has(eventType)) {
+          tx.update(userRef, {
+            premiumPlan: "free",
+            paymentPlan: "none",
+            subscriptionCancelled: false,
+            subscriptionEndDate: null,
+            updatedAt: nowIso,
+          });
+        }
+
+        if (eventRef) {
+          tx.set(eventRef, { processedAt: nowIso, uid, eventType });
+        }
+        return "ok" as const;
+      });
+
+      if (outcome === "duplicate") {
+        logger.info(`RevenueCat webhook: event ${eventId} already processed, skipping.`);
+        res.status(200).send("ok: duplicate ignored");
+        return;
+      }
+      if (outcome === "unknown-user") {
         logger.warn(`RevenueCat webhook: no users/${uid} document for event ${eventType}.`);
         res.status(200).send("ignored: unknown user");
         return;
       }
-
-      const nowIso = new Date().toISOString();
-
-      if (GRANTING_EVENT_TYPES.has(eventType)) {
-        const expirationMs = event.expiration_at_ms;
-        await userRef.update({
-          premiumPlan: "premium",
-          paymentPlan: event.product_id || "premium",
-          subscriptionStartDate: event.purchased_at_ms
-            ? new Date(event.purchased_at_ms).toISOString()
-            : nowIso,
-          subscriptionCancelled: false,
-          subscriptionEndDate: expirationMs ? new Date(expirationMs).toISOString() : null,
-          updatedAt: nowIso,
-        });
-      } else if (CANCELLING_EVENT_TYPES.has(eventType)) {
-        const expirationMs = event.expiration_at_ms;
-        await userRef.update({
-          subscriptionCancelled: true,
-          subscriptionEndDate: expirationMs ? new Date(expirationMs).toISOString() : null,
-          updatedAt: nowIso,
-        });
-      } else if (REVOKING_EVENT_TYPES.has(eventType)) {
-        await userRef.update({
-          premiumPlan: "free",
-          paymentPlan: "none",
-          subscriptionCancelled: false,
-          subscriptionEndDate: null,
-          updatedAt: nowIso,
-        });
-      } else {
+      if (!GRANTING_EVENT_TYPES.has(eventType) && !CANCELLING_EVENT_TYPES.has(eventType) && !REVOKING_EVENT_TYPES.has(eventType)) {
         logger.info(`RevenueCat webhook: unhandled event type ${eventType}, no Firestore write.`);
       }
 
