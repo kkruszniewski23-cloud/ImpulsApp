@@ -64,7 +64,7 @@ interface FirestoreDuel {
   player1XpBet: number;
   player2XpBet: number;
   physicalStakes: string[];
-  status: "pending" | "pending_ultimatum" | "active" | "completed";
+  status: "pending" | "pending_ultimatum" | "active" | "completed" | "disputed";
   lastActionBy?: string;
   proposedAddedXp?: number;
   proposedReward?: string;
@@ -78,6 +78,8 @@ interface FirestoreDuel {
   verificationType?: string;
   player1DailyLogs?: any[];
   player2DailyLogs?: any[];
+  disputeReason?: string;
+  disputeReportedBy?: string;
 }
 
 // Format milliseconds remaining to Polish description of time
@@ -171,6 +173,11 @@ export default function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreen
 
   const [showCreateDuelModal, setShowCreateDuelModal] = useState<boolean>(false);
   const [viewingActiveDuel, setViewingActiveDuel] = useState<FirestoreDuel | null>(null);
+
+  // F18: dispute report modal state
+  const [showDisputeModal, setShowDisputeModal] = useState<boolean>(false);
+  const [disputeDuelId, setDisputeDuelId] = useState<string | null>(null);
+  const [disputeReasonInput, setDisputeReasonInput] = useState<string>("");
 
   // One-time fetch of all users to map names/avatars to reduce Firestore billing reads
   const [usersMap, setUsersMap] = useState<Record<string, { name: string; nickname: string; avatarUrl: string }>>({});
@@ -314,6 +321,22 @@ export default function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreen
       onOpenNotifications(`🏳️ ${response.data?.message || "Poddałeś pojedynek."}`);
     } catch (error: any) {
       onOpenNotifications(`❌ ${error?.message || "Nie udało się poddać pojedynku."}`);
+    }
+  };
+
+  const handleReportDispute = async (duelId: string, reason: string) => {
+    if (!auth.currentUser) return;
+
+    try {
+      const response: any = await callDuelAction({ duelId, action: "report_dispute", reason });
+      feedback.warning();
+      feedback.playWarning();
+      onOpenNotifications(`⚖️ ${response.data?.message || "Zgłoszono spór."}`);
+      setShowDisputeModal(false);
+      setDisputeDuelId(null);
+      setDisputeReasonInput("");
+    } catch (error: any) {
+      onOpenNotifications(`❌ ${error?.message || "Nie udało się zgłosić sporu."}`);
     }
   };
 
@@ -690,6 +713,21 @@ export default function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreen
                       </p>
                     </div>
                   )
+                ) : duel.status === "disputed" ? (
+                  // Dispute reported: frozen until an admin resolves it via
+                  // adminResolveDuel -- resolveDuelAction/submitDuelDay both
+                  // require status "active"/"pending_ultimatum", so no
+                  // further gameplay/XP actions are possible from here.
+                  <div className="p-4 rounded-2xl bg-amber-950/20 border border-amber-500/30 text-center space-y-2">
+                    <AlertTriangle className="w-5 h-5 text-amber-400 mx-auto" />
+                    <h4 className="text-xs font-bold text-amber-300">Zgłoszono spór</h4>
+                    <p className="text-[10px] text-slate-400 leading-normal break-words whitespace-normal">
+                      Ten pojedynek czeka na rozstrzygnięcie przez administratora. Do tego czasu nie można wykonywać żadnych akcji.
+                    </p>
+                    {duel.disputeReason && (
+                      <p className="text-[10px] text-slate-500 italic break-words whitespace-normal">"{duel.disputeReason}"</p>
+                    )}
+                  </div>
                 ) : (
                   // 3. Active State
                   <>
@@ -789,6 +827,19 @@ export default function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreen
                         className="w-full bg-slate-950 hover:bg-rose-950/40 border border-slate-850 hover:border-rose-500/30 text-slate-400 hover:text-rose-200 font-bold text-xs py-2.5 px-3 rounded-xl cursor-pointer transition-all text-center min-h-[44px]"
                       >
                         Poddaj się (Tracę {isPlayer1 ? duel.player1XpBet : duel.player2XpBet} XP)
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDisputeDuelId(duel.id);
+                          setDisputeReasonInput("");
+                          setShowDisputeModal(true);
+                        }}
+                        className="w-full bg-transparent hover:bg-amber-950/20 border border-transparent hover:border-amber-500/20 text-slate-600 hover:text-amber-400 font-bold text-[10px] py-2 px-3 rounded-xl cursor-pointer transition-all text-center flex items-center justify-center gap-1.5"
+                      >
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        Zgłoś spór
                       </button>
                     </div>
                   </>
@@ -1019,6 +1070,10 @@ export default function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreen
                       <span className="text-[9px] font-bold text-red-500 bg-red-500/10 px-2 py-0.5 rounded-full border border-red-500/20 shrink-0">
                         Ultimatum
                       </span>
+                    ) : fd.status === "disputed" ? (
+                      <span className="text-[9px] font-bold text-amber-500 bg-amber-500/10 px-2 py-0.5 rounded-full border border-amber-500/20 shrink-0">
+                        Spór
+                      </span>
                     ) : (
                       <span className="text-[9px] font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20 shrink-0 flex items-center gap-1">
                         👑 Koniec (Wygrał: {fd.winnerName || "Rywal"})
@@ -1233,6 +1288,67 @@ export default function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreen
               </div>
 
             </form>
+
+          </div>
+        </div>
+      )}
+
+      {/* Report Dispute Modal */}
+      {showDisputeModal && disputeDuelId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-fadeIn">
+          <div className="w-full max-w-sm bg-slate-900 border border-slate-850 rounded-[28px] p-5 shadow-2xl relative space-y-5 text-left max-h-[90vh] overflow-y-auto scrollbar-none">
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowDisputeModal(false);
+                setDisputeDuelId(null);
+              }}
+              className="absolute top-4 right-4 text-slate-400 hover:text-white cursor-pointer p-1"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="space-y-1.5">
+              <h3 className="text-base font-black text-white flex items-center gap-2">
+                <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
+                Zgłoś spór
+              </h3>
+              <p className="text-xs text-slate-400 leading-normal break-words whitespace-normal">
+                Pojedynek zostanie zamrożony do czasu rozstrzygnięcia przez administratora. Opisz krótko, na czym polega problem.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <textarea
+                maxLength={500}
+                rows={4}
+                placeholder="Np. Rywal nie odpowiada, przesłany dowód budzi wątpliwości..."
+                value={disputeReasonInput}
+                onChange={(e) => setDisputeReasonInput(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-amber-500 resize-none"
+              />
+            </div>
+
+            <div className="flex gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowDisputeModal(false);
+                  setDisputeDuelId(null);
+                }}
+                className="flex-1 py-3 rounded-xl border border-slate-800 text-slate-400 hover:text-white text-xs font-bold transition-all cursor-pointer text-center min-h-[44px]"
+              >
+                Anuluj
+              </button>
+              <button
+                type="button"
+                onClick={() => handleReportDispute(disputeDuelId, disputeReasonInput)}
+                className="flex-1 bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs py-3 rounded-xl cursor-pointer shadow-md transition-all text-center min-h-[44px]"
+              >
+                Zgłoś spór
+              </button>
+            </div>
 
           </div>
         </div>

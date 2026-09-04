@@ -66,6 +66,8 @@ interface FirestoreDuel {
   winnerName?: string;
   createdAt?: string;
   updatedAt?: string;
+  disputeReason?: string;
+  disputeReportedBy?: string;
 }
 
 interface AdminPanelProps {
@@ -489,7 +491,9 @@ function DuelsManager({ onOpenNotifications }: { onOpenNotifications: (msg: stri
             winnerId: d.winnerId || "",
             winnerName: d.winnerName || "",
             createdAt: d.createdAt,
-            updatedAt: d.updatedAt
+            updatedAt: d.updatedAt,
+            disputeReason: d.disputeReason || "",
+            disputeReportedBy: d.disputeReportedBy || ""
           });
         }
       });
@@ -690,6 +694,16 @@ function DuelsManager({ onOpenNotifications }: { onOpenNotifications: (msg: stri
                   </div>
                 )}
               </div>
+
+              {/* Reported dispute reason */}
+              {duel.disputeReason && (
+                <div className="p-3 rounded-2xl bg-amber-500/5 border border-amber-500/20 flex flex-col gap-1">
+                  <span className="text-[9px] font-bold text-amber-400 uppercase tracking-wider font-mono">
+                    Powód zgłoszenia {duel.disputeReportedBy === duel.player1Id ? `(od ${p1Name})` : duel.disputeReportedBy === duel.player2Id ? `(od ${p2Name})` : ""}
+                  </span>
+                  <p className="text-xs text-slate-300 break-words whitespace-normal">{duel.disputeReason}</p>
+                </div>
+              )}
 
               {/* Moderate dispute actions */}
               <div className="flex flex-col gap-2.5 mt-1 border-t border-slate-850/40 pt-4">

@@ -135,9 +135,10 @@ export const createDuel = onCall(async (request) => {
 
 interface DuelActionRequest {
   duelId: string;
-  action: "accept_invite" | "decline_invite" | "cancel" | "raise_stake" | "accept_ultimatum" | "surrender";
+  action: "accept_invite" | "decline_invite" | "cancel" | "raise_stake" | "accept_ultimatum" | "surrender" | "report_dispute";
   addedXp?: number;
   customReward?: string;
+  reason?: string;
 }
 
 export const resolveDuelAction = onCall(async (request) => {
@@ -271,6 +272,29 @@ export const resolveDuelAction = onCall(async (request) => {
         tx.update(winnerRef, applyXpDelta(winner, pool, now));
         tx.update(duelRef, { status: "completed", winnerId, winnerName, updatedAt: nowIso });
         return { message: `Poddałeś pojedynek. Rywal zgarnia całą pulę: ${pool} XP.` };
+      }
+
+      case "report_dispute": {
+        // F18: previously there was no way for a player to actually flag a
+        // duel as disputed -- AdminPanel.tsx's "Aktywne spory" tab filtered
+        // on status === "disputed", a value nothing in the codebase ever
+        // wrote, so it always rendered empty. This is the missing write
+        // path: either participant can flag an in-progress duel, which
+        // freezes it (submitDuelDay/resolveDuelAction both require
+        // status === "active"/"pending_ultimatum", so no further XP moves
+        // until an admin resolves it via adminResolveDuel).
+        if (duel.status !== "active" && duel.status !== "pending_ultimatum") {
+          throw new HttpsError("failed-precondition", "Tylko aktywny pojedynek można zgłosić do sporu.");
+        }
+        const reason = (data.reason || "").trim().slice(0, 500);
+        tx.update(duelRef, {
+          status: "disputed",
+          disputeReportedBy: uid,
+          disputeReason: reason,
+          disputeReportedAt: nowIso,
+          updatedAt: nowIso,
+        });
+        return { message: "Zgłoszono spór. Administrator rozstrzygnie pojedynek." };
       }
 
       default:
