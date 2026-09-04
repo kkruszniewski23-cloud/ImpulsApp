@@ -15,8 +15,8 @@ import AdminPanel from "./components/AdminPanel";
 import ImpulsLogo from "./components/ImpulsLogo";
 import ForgotPasswordModal from "./components/ForgotPasswordModal";
 import DuelsScreen from "./components/DuelsScreen";
-import { markAppOpened, sendSystemNotification, checkAndSendStreakReminders } from "./utils/notificationsService";
-import { requestPushPermission } from "./utils/pushNotificationUtils";
+import { markAppOpened } from "./utils/notificationsService";
+import { requestPushPermission, persistPushDenial } from "./utils/pushNotificationUtils";
 import { getWeekKey, getWarsawMonthKey } from "./utils/dateUtils";
 import { UserPreferences, UserStats, Challenge, FeedPost, Badge, SmartGoal, GoalStep, DailyReflection, InAppNotification, Habit } from "./types";
 import { Flame, Users, Shield, Award, Gem, Sparkles, LogIn, ChevronRight, Bell, AlertCircle, X, Check, Laptop, Target, Trophy, Zap, Lock, LogOut, RefreshCw, HelpCircle, CheckCircle2 } from "lucide-react";
@@ -460,45 +460,61 @@ export default function App() {
   const [userIdForConsent, setUserIdForConsent] = useState<string | null>(null);
   const [pendingUserPrefs, setPendingUserPrefs] = useState<UserPreferences | null>(null);
 
-  const handleNotificationConsentDecision = async (enabled: boolean) => {
+  const handleNotificationConsentDecision = async (enabledRequested: boolean) => {
     const uid = userIdForConsent || auth.currentUser?.uid;
     if (!uid) return;
+
+    // audit F4/F5: this used to unconditionally write a hardcoded fake token
+    // ("mock-device-fcm-token-is-active") regardless of whether the OS
+    // actually granted permission or a real device token came back --
+    // requestPushPermission() now does the real registration (native
+    // Capacitor plugin / web VAPID) and only reports "granted" once a real
+    // token round-tripped through Firebase.
+    let enabled = false;
+    let grantedToken: string | undefined;
+    let alertMessage = "🔕 Powiadomienia wyłączone. Możesz je zmienić w każdej chwili w profilu.";
+
     try {
-      // 1. Update Firestore user with notifications_enabled status
+      if (enabledRequested) {
+        const result = await requestPushPermission();
+        if (result.status === "granted") {
+          enabled = true;
+          grantedToken = result.token;
+          alertMessage = "🔔 Zgoda udzielona! Będziemy Ci przypominać o Twoim streaku.";
+        } else if (result.status === "unsupported") {
+          alertMessage = "⚠️ To urządzenie nie obsługuje powiadomień push.";
+        } else if (result.status !== "denied") {
+          alertMessage = "⚠️ Nie udało się włączyć powiadomień. Spróbuj ponownie w profilu.";
+        }
+      } else {
+        await persistPushDenial(uid).catch(e => console.error("Failed to persist notification denial:", e));
+      }
+
+      // last_app_open_date isn't part of requestPushPermission/persistPushDenial's
+      // job -- update it separately regardless of the outcome above.
       await updateDoc(doc(db, "users", uid), {
-        notifications_enabled: enabled,
-        last_app_open_date: new Date().toISOString().split("T")[0] // Oznaczamy otwarcie dzisiaj
-      }).catch(e => console.error("Failed to update notification status in Firestore:", e));
+        last_app_open_date: new Date().toISOString().split("T")[0]
+      }).catch(e => console.error("Failed to update last_app_open_date:", e));
 
-      // notification_token is PII (audit C1) -- it lives in private/pii, not
-      // the public users doc, which any signed-in user can read.
-      await setDoc(doc(db, "users", uid, "private", "pii"), {
-        notification_token: enabled ? "mock-device-fcm-token-is-active" : "",
-        updatedAt: new Date().toISOString()
-      }, { merge: true }).catch(e => console.error("Failed to update notification token:", e));
-
-      // 2. Synchronizuj lokalnego użytkownika o status zgody
+      // Synchronizuj lokalnego użytkownika o status zgody
+      const todayDate = new Date().toISOString().split("T")[0];
       if (user) {
         setUser({
           ...user,
           notifications_enabled: enabled,
-          notification_token: enabled ? "mock-device-fcm-token-is-active" : "",
-          last_app_open_date: new Date().toISOString().split("T")[0]
+          notification_token: grantedToken ?? "",
+          last_app_open_date: todayDate
         });
       } else if (pendingUserPrefs) {
         setUser({
           ...pendingUserPrefs,
           notifications_enabled: enabled,
-          notification_token: enabled ? "mock-device-fcm-token-is-active" : "",
-          last_app_open_date: new Date().toISOString().split("T")[0]
+          notification_token: grantedToken ?? "",
+          last_app_open_date: todayDate
         });
       }
 
-      triggerAlert(
-        enabled 
-          ? "🔔 Zgoda udzielona! Będziemy Ci przypominać o Twoim streaku." 
-          : "🔕 Powiadomienia wyłączone. Możesz je zmienić w każdej chwili w profilu."
-      );
+      triggerAlert(alertMessage);
     } catch (err) {
       console.error("Błąd podczas zapisywania zgody na powiadomienia:", err);
     } finally {
@@ -1573,54 +1589,51 @@ export default function App() {
   // Handle toggling notification preferences during runtime
   const handleToggleNotifications = async (enabled: boolean) => {
     if (!auth.currentUser) {
+      // No signed-in user -- nothing to persist to Firestore either way, so
+      // there's no real push registration to attempt here.
       setUser(prev => prev ? {
         ...prev,
-        notifications_enabled: enabled,
-        notification_token: enabled ? "mock-device-fcm-token-is-active" : ""
+        notifications_enabled: false,
+        notification_token: ""
       } : prev);
-      triggerAlert(
-        enabled 
-          ? "🔔 Powiadomienia push zostały włączone! (Tryb symulacji)" 
-          : "🔕 Wyłączono powiadomienia push. Nie przegap swojego streaku!"
-      );
+      triggerAlert("🔕 Zaloguj się, aby włączyć powiadomienia push.");
       return;
     }
+
+    // audit F4/F5: this used to unconditionally write a hardcoded fake token
+    // regardless of real OS/browser permission -- requestPushPermission()
+    // now performs the real registration and only reports "granted" once a
+    // real device token round-tripped through Firebase.
+    let resultEnabled = false;
+    let grantedToken: string | undefined;
+    let alertMessage = "🔕 Wyłączono powiadomienia push. Nie przegap swojego streaku!";
+
     try {
-      const userId = auth.currentUser.uid;
-      const userRef = doc(db, "users", userId);
-
-      await updateDoc(userRef, {
-        notifications_enabled: enabled,
-        updatedAt: new Date().toISOString()
-      });
-
-      // notification_token is PII (audit C1) -- lives in private/pii, not
-      // the public users doc, which any signed-in user can read.
-      await setDoc(doc(db, "users", userId, "private", "pii"), {
-        notification_token: enabled ? "mock-device-fcm-token-is-active" : "",
-        updatedAt: new Date().toISOString()
-      }, { merge: true });
+      if (enabled) {
+        const result = await requestPushPermission();
+        if (result.status === "granted") {
+          resultEnabled = true;
+          grantedToken = result.token;
+          alertMessage = "🔔 Powiadomienia push zostały włączone!";
+        } else if (result.status === "unsupported") {
+          alertMessage = "⚠️ To urządzenie nie obsługuje powiadomień push.";
+        } else if (result.status !== "denied") {
+          alertMessage = "⚠️ Nie udało się włączyć powiadomień. Spróbuj ponownie.";
+        }
+      } else {
+        await persistPushDenial(auth.currentUser.uid);
+      }
 
       setUser(prev => prev ? {
         ...prev,
-        notifications_enabled: enabled,
-        notification_token: enabled ? "mock-device-fcm-token-is-active" : ""
+        notifications_enabled: resultEnabled,
+        notification_token: grantedToken ?? ""
       } : prev);
 
-      triggerAlert(
-        enabled 
-          ? "🔔 Powiadomienia push zostały włączone!" 
-          : "🔕 Wyłączono powiadomienia push. Nie przegap swojego streaku!"
-      );
+      triggerAlert(alertMessage);
     } catch (err) {
       console.error("Failed updating notifications preference:", err);
-      // Fallback local update
-      setUser(prev => prev ? {
-        ...prev,
-        notifications_enabled: enabled,
-        notification_token: enabled ? "mock-device-fcm-token-is-active" : ""
-      } : prev);
-      triggerAlert("🔔 Zmieniono preferencje powiadomień lokalnie!");
+      triggerAlert("⚠️ Nie udało się zaktualizować preferencji powiadomień.");
     }
   };
 

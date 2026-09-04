@@ -8,3 +8,4 @@ export { startFocusSession, endFocusSession } from "./focusSessions";
 export { migratePublicUserPii } from "./migratePii";
 export { deleteUserAccount } from "./deleteUserAccount";
 export { exportUserData } from "./exportUserData";
+export { sendStreakReminders } from "./streakReminders";

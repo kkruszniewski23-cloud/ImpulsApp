@@ -1,0 +1,98 @@
+import { onSchedule } from "firebase-functions/v2/scheduler";
+import { logger } from "firebase-functions";
+import { db, messaging } from "./admin";
+import { getWarsawDayKey } from "./domain/xp";
+
+/**
+ * Server-side replacement for src/utils/notificationsService.ts's
+ * sendSystemNotification/checkAndSendStreakReminders, which never actually
+ * sent anything -- "sending" a push was a console.log, and the function
+ * that would have called it was never invoked from anywhere in the app
+ * (audit F4). Real delivery requires the Admin SDK (client SDKs can't send
+ * to an arbitrary token), so this runs the same check hourly as a scheduled
+ * function, following the same messaging.send() pattern already used in
+ * duelNotifications.ts.
+ *
+ * Runs on the hour, Europe/Warsaw, matching the granularity of the
+ * HH:MM notification_time preference (minutes are ignored, same as the old
+ * client-side check).
+ */
+export const sendStreakReminders = onSchedule(
+  { schedule: "0 * * * *", timeZone: "Europe/Warsaw", memory: "512MiB", timeoutSeconds: 300 },
+  async () => {
+    const now = new Date();
+    const todayDate = getWarsawDayKey(now);
+    const currentHour = parseInt(
+      new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Warsaw", hour: "numeric", hour12: false }).format(now),
+      10
+    );
+
+    let processed = 0;
+    let sent = 0;
+    let skippedInvalidTime = 0;
+
+    const usersSnap = await db.collection("users").where("notifications_enabled", "==", true).get();
+
+    for (const userDoc of usersSnap.docs) {
+      const u = userDoc.data();
+
+      // audit G8: a malformed notification_time (bad input, legacy data) used
+      // to parseInt() to NaN, and NaN !== currentHour is always true -- the
+      // user silently never got a reminder, with nothing in the logs to
+      // explain why. Reject anything that isn't HH:MM instead of comparing
+      // against a NaN.
+      const prefTime: string = typeof u.notification_time === "string" ? u.notification_time : "16:00";
+      const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(prefTime);
+      if (!match) {
+        skippedInvalidTime++;
+        continue;
+      }
+      const prefHour = parseInt(match[1], 10);
+      if (prefHour !== currentHour) continue;
+
+      processed++;
+
+      const currentStreak = u.current_streak ?? u.streak ?? 0;
+      if (currentStreak <= 0) continue;
+
+      // Already opened the app today -- nothing to remind them about.
+      if (u.last_app_open_date === todayDate) continue;
+
+      // notification_token is PII (audit C1): it lives in private/pii, not
+      // the public users doc this loop is already iterating.
+      const piiSnap = await db.collection("users").doc(userDoc.id).collection("private").doc("pii").get();
+      const token = piiSnap.exists ? (piiSnap.data()?.notification_token as string | undefined) : undefined;
+      if (!token) continue;
+
+      const title = "🔥 Nie strać swojego streaku!";
+      const body = `Masz aktywny streak ${currentStreak} dni! Otwórz aplikację i zrealizuj dzisiejsze zadanie, aby nie przerwać serii.`;
+
+      try {
+        const response = await messaging.send({
+          token,
+          notification: { title, body },
+          data: { type: "streak_reminder", deep_link: "/tasks/today" },
+        });
+        sent++;
+
+        const logId = `log-streak-${userDoc.id}-${todayDate}`;
+        await db.collection("notification_logs").doc(logId).set({
+          id: logId,
+          user_id: userDoc.id,
+          notification_type: "streak_reminder",
+          title,
+          body,
+          sent_at: now.toISOString(),
+          opened: false,
+          fcm_message_id: response,
+        });
+      } catch (err) {
+        logger.warn(`sendStreakReminders: failed to send to ${userDoc.id}:`, err);
+      }
+    }
+
+    logger.info(
+      `sendStreakReminders: processed ${processed}, sent ${sent}, skipped (invalid notification_time) ${skippedInvalidTime}.`
+    );
+  }
+);
