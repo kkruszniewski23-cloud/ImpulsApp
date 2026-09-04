@@ -12,6 +12,7 @@
 	},
 	"packageClassList": [
 		"KeepAwakePlugin",
+		"FirebaseAppCheckPlugin",
 		"FirebaseAuthenticationPlugin",
 		"AppPlugin",
 		"HapticsPlugin",

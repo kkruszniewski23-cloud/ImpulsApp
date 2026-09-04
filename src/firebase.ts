@@ -1,5 +1,6 @@
 import { initializeApp } from "firebase/app";
-import { initializeAppCheck, ReCaptchaV3Provider } from "firebase/app-check";
+import { initializeAppCheck, CustomProvider, ReCaptchaV3Provider } from "firebase/app-check";
+import { FirebaseAppCheck } from "@capacitor-firebase/app-check";
 import { getAuth, GoogleAuthProvider, OAuthProvider } from "firebase/auth";
 import {
   initializeFirestore,
@@ -10,44 +11,77 @@ import {
 import { getStorage } from "firebase/storage";
 import { getFunctions } from "firebase/functions";
 import firebaseConfig from "../firebase-applet-config.json";
+import { isNativeApp } from "./utils/api";
 
 // Initialize Firebase App
 export const app = initializeApp(firebaseConfig);
 
 // audit C16: App Check attests that a Firestore/Storage/Functions request
-// actually comes from this app (a real browser running our JS, verified via
-// reCAPTCHA v3), not a script replaying a stolen/legit auth token directly
-// against the API. This only prepares the client -- Firestore/Storage/
-// Functions still accept requests with no App Check token at all until
-// "Enforce" is turned on for each product in Firebase Console
-// (https://console.firebase.google.com/project/<project>/appcheck).
-// Do NOT flip that switch until this code has actually reached most of the
-// live install base: on web that means this bundle has been deployed and
-// users have reloaded; on Android/iOS it means an app-store release has
-// gone out and most installs have updated. Turning enforcement on before
-// then 403s every request from every user still on the old bundle/build --
-// there is no plugin here to attest native app integrity (that would need
-// @capacitor-firebase/app-check wired to Play Integrity/App Attest, a
-// separate native rebuild), so this covers web and any Capacitor WebView
-// context reCAPTCHA can load in, not a true native attestation.
-const recaptchaSiteKey = import.meta.env.VITE_RECAPTCHA_V3_SITE_KEY as string | undefined;
-if (recaptchaSiteKey) {
-  if (import.meta.env.DEV) {
-    // Firebase's local-dev bypass: sends a registered debug token instead of
-    // solving a real reCAPTCHA challenge on localhost. Register the token
-    // Firebase prints to the console on first run via
-    // `firebase appcheck:debugtokens:create`, or hardcode a persistent one
-    // in VITE_APPCHECK_DEBUG_TOKEN so it doesn't rotate every session.
-    (self as unknown as { FIREBASE_APPCHECK_DEBUG_TOKEN?: string | boolean }).FIREBASE_APPCHECK_DEBUG_TOKEN =
-      (import.meta.env.VITE_APPCHECK_DEBUG_TOKEN as string | undefined) || true;
+// actually comes from this app -- a real device running the real app,
+// verified via Play Integrity (Android) / App Attest or DeviceCheck (iOS) /
+// reCAPTCHA v3 (web) -- not a script replaying a stolen/legit auth token
+// directly against the API. This only prepares the client -- Firestore/
+// Storage/Functions still accept requests with no App Check token at all
+// until "Enforce" is turned on per product in Firebase Console
+// (Project -> App Check -> Apps), which is a Console-only action with no
+// CLI/API path. Do NOT flip that switch until this code has actually
+// reached most of the live install base: on web that means this bundle has
+// been deployed and users have reloaded; on Android/iOS it means an
+// app-store release has gone out and most installs have updated.
+// Enforcing early 403s every request from every user still on the old
+// bundle/build.
+//
+// @capacitor-firebase/app-check bridges the *native* SDKs (Play Integrity/
+// App Attest) into a CustomProvider for the JS SDK below, so
+// initializeAppCheck() here is what actually makes every Firestore/
+// Storage/Functions call from this app attach a token, on every platform.
+// On Android this needs android/app/google-services.json (already present)
+// and no further native config; on iOS it additionally needs a
+// GoogleService-Info.plist added to the Xcode project (not present in this
+// repo yet) before App Attest/DeviceCheck can work there -- until then the
+// plugin's native call will fail silently into "no token", same as before
+// this change, so it's safe to ship regardless.
+async function initAppCheck() {
+  try {
+    const recaptchaSiteKey = import.meta.env.VITE_RECAPTCHA_V3_SITE_KEY as string | undefined;
+    if (!isNativeApp() && !recaptchaSiteKey) {
+      if (import.meta.env.DEV) {
+        console.warn("[AppCheck] VITE_RECAPTCHA_V3_SITE_KEY not set -- App Check disabled on web. See .env.example.");
+      }
+      return;
+    }
+
+    const debugToken = import.meta.env.DEV
+      ? ((import.meta.env.VITE_APPCHECK_DEBUG_TOKEN as string | undefined) || true)
+      : undefined;
+
+    await FirebaseAppCheck.initialize({
+      // Native (Android/iOS): omit provider entirely -- the plugin selects
+      // Play Integrity / App Attest-DeviceCheck automatically. Web: reCAPTCHA
+      // v3 needs the site key explicitly.
+      provider: isNativeApp() ? undefined : new ReCaptchaV3Provider(recaptchaSiteKey!),
+      debugToken
+    });
+
+    initializeAppCheck(app, {
+      provider: new CustomProvider({
+        getToken: async () => {
+          const result = await FirebaseAppCheck.getToken();
+          return {
+            token: result.token,
+            expireTimeMillis: result.expireTimeMillis ?? Date.now() + 60 * 60 * 1000
+          };
+        }
+      }),
+      isTokenAutoRefreshEnabled: true
+    });
+  } catch (err) {
+    // Never let App Check setup block the app from loading -- worst case is
+    // just no token attached, identical to before this change existed.
+    console.error("[AppCheck] Failed to initialize:", err);
   }
-  initializeAppCheck(app, {
-    provider: new ReCaptchaV3Provider(recaptchaSiteKey),
-    isTokenAutoRefreshEnabled: true
-  });
-} else if (import.meta.env.DEV) {
-  console.warn("[AppCheck] VITE_RECAPTCHA_V3_SITE_KEY not set -- App Check is disabled. See .env.example.");
 }
+void initAppCheck();
 
 // Initialize Services with robust multi-environment caching support.
 // In sandboxed frames (like shared AI Studio viewports) and private browsing tabs,
