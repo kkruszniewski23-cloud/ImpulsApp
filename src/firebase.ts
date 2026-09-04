@@ -1,10 +1,11 @@
 import { initializeApp } from "firebase/app";
+import { initializeAppCheck, ReCaptchaV3Provider } from "firebase/app-check";
 import { getAuth, GoogleAuthProvider, OAuthProvider } from "firebase/auth";
-import { 
-  initializeFirestore, 
-  persistentLocalCache, 
+import {
+  initializeFirestore,
+  persistentLocalCache,
   persistentMultipleTabManager,
-  memoryLocalCache 
+  memoryLocalCache
 } from "firebase/firestore";
 import { getStorage } from "firebase/storage";
 import { getFunctions } from "firebase/functions";
@@ -12,6 +13,41 @@ import firebaseConfig from "../firebase-applet-config.json";
 
 // Initialize Firebase App
 export const app = initializeApp(firebaseConfig);
+
+// audit C16: App Check attests that a Firestore/Storage/Functions request
+// actually comes from this app (a real browser running our JS, verified via
+// reCAPTCHA v3), not a script replaying a stolen/legit auth token directly
+// against the API. This only prepares the client -- Firestore/Storage/
+// Functions still accept requests with no App Check token at all until
+// "Enforce" is turned on for each product in Firebase Console
+// (https://console.firebase.google.com/project/<project>/appcheck).
+// Do NOT flip that switch until this code has actually reached most of the
+// live install base: on web that means this bundle has been deployed and
+// users have reloaded; on Android/iOS it means an app-store release has
+// gone out and most installs have updated. Turning enforcement on before
+// then 403s every request from every user still on the old bundle/build --
+// there is no plugin here to attest native app integrity (that would need
+// @capacitor-firebase/app-check wired to Play Integrity/App Attest, a
+// separate native rebuild), so this covers web and any Capacitor WebView
+// context reCAPTCHA can load in, not a true native attestation.
+const recaptchaSiteKey = import.meta.env.VITE_RECAPTCHA_V3_SITE_KEY as string | undefined;
+if (recaptchaSiteKey) {
+  if (import.meta.env.DEV) {
+    // Firebase's local-dev bypass: sends a registered debug token instead of
+    // solving a real reCAPTCHA challenge on localhost. Register the token
+    // Firebase prints to the console on first run via
+    // `firebase appcheck:debugtokens:create`, or hardcode a persistent one
+    // in VITE_APPCHECK_DEBUG_TOKEN so it doesn't rotate every session.
+    (self as unknown as { FIREBASE_APPCHECK_DEBUG_TOKEN?: string | boolean }).FIREBASE_APPCHECK_DEBUG_TOKEN =
+      (import.meta.env.VITE_APPCHECK_DEBUG_TOKEN as string | undefined) || true;
+  }
+  initializeAppCheck(app, {
+    provider: new ReCaptchaV3Provider(recaptchaSiteKey),
+    isTokenAutoRefreshEnabled: true
+  });
+} else if (import.meta.env.DEV) {
+  console.warn("[AppCheck] VITE_RECAPTCHA_V3_SITE_KEY not set -- App Check is disabled. See .env.example.");
+}
 
 // Initialize Services with robust multi-environment caching support.
 // In sandboxed frames (like shared AI Studio viewports) and private browsing tabs,
