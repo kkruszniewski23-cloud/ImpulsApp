@@ -1002,7 +1002,7 @@ export default function ProfileView({
 
       {/* Bento Grid Stats */}
       <div className="grid grid-cols-2 gap-4 mb-6">
-        <div className="p-4 rounded-[24px] bg-slate-905 bg-slate-900 border border-slate-800 flex flex-col justify-between">
+        <div className="p-4 rounded-[24px] bg-slate-900 border border-slate-800 flex flex-col justify-between">
           <div className="flex items-center gap-2 text-slate-400 text-xs font-medium mb-3">
             <Calendar className="w-4 h-4 text-indigo-400" />
             <span>Aktualna Seria</span>
@@ -1065,7 +1065,7 @@ export default function ProfileView({
                       : "text-slate-700"
                   }`} />
                 </div>
-                <span className={`text-[8px] font-mono font-bold ${isLit ? "text-orange-450 text-orange-400" : "text-slate-650 text-slate-500"}`}>
+                <span className={`text-[8px] font-mono font-bold ${isLit ? "text-orange-400" : "text-slate-650 text-slate-500"}`}>
                   Dzień {dayNum}
                 </span>
               </div>
@@ -1495,7 +1495,7 @@ export default function ProfileView({
             <div className="text-xs font-mono font-bold text-indigo-400 mb-4 bg-indigo-500/10 px-3.5 py-1 rounded-full border border-indigo-500/20">
               Nagroda: +{selectedBadge.xpBonus || 100} XP
             </div>
-            <p className="text-sm text-slate-405 text-slate-400 leading-relaxed mb-6">
+            <p className="text-sm text-slate-400 leading-relaxed mb-6">
               {selectedBadge.description}
             </p>
 

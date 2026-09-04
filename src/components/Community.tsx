@@ -343,15 +343,6 @@ export default function Community({
     }
   };
 
-  const [timeTick, setTimeTick] = useState(0);
-
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setTimeTick(prev => prev + 1);
-    }, 15000);
-    return () => clearInterval(interval);
-  }, []);
-
   const [showPostModal, setShowPostModal] = useState(false);
   const [newPostText, setNewPostText] = useState("");
   const [newPostCategory, setNewPostCategory] = useState("Ogólne");
@@ -438,50 +429,7 @@ export default function Community({
   const [reportReason, setReportReason] = useState("Niezgodne z tematyką rozwoju");
   const [reportExplanation, setReportExplanation] = useState("");
 
-  // Controls for interactive hover/hold single reaction button
-  const [activeReactionMenuPostId, setActiveReactionMenuPostId] = useState<string | null>(null);
-  const holdActiveRef = React.useRef<{ [postId: string]: boolean }>({});
-  const pointerTimerRef = React.useRef<{ [postId: string]: NodeJS.Timeout }>({});
-
-  const handlePointerDown = (postId: string, e: React.PointerEvent) => {
-    if (e.button !== 0) return; // Only deal with the primary click
-    holdActiveRef.current[postId] = false;
-    
-    if (pointerTimerRef.current[postId]) {
-      clearTimeout(pointerTimerRef.current[postId]);
-    }
-    
-    pointerTimerRef.current[postId] = setTimeout(() => {
-      holdActiveRef.current[postId] = true;
-      setActiveReactionMenuPostId(postId);
-      onOpenNotifications("Przytrzymano: Wybierz inną reakcję! 🔥");
-    }, 400); // 400ms threshold for holding to open the reactions tray
-  };
-
-  const handlePointerUp = (postId: string, e: React.PointerEvent) => {
-    if (pointerTimerRef.current[postId]) {
-      clearTimeout(pointerTimerRef.current[postId]);
-    }
-    
-    if (!holdActiveRef.current[postId]) {
-      // It was a swift touch/tap, not a long press. Trigger standard "like" reaction.
-      // Toggle reaction: if they click again, handeReactToPost will toggle it off.
-      feedback.light();
-      feedback.playTap();
-      onReactToPost?.(postId, "like", "");
-    }
-    
-    holdActiveRef.current[postId] = false;
-  };
-
-  const handlePointerLeave = (postId: string) => {
-    if (pointerTimerRef.current[postId]) {
-      clearTimeout(pointerTimerRef.current[postId]);
-    }
-    holdActiveRef.current[postId] = false;
-  };
-
-  const categories = ["Produktywność", "Fitness", "Uważność", "Biznes", "Finanse", "Przywództwo", "Relacje", "Ogólne"];
+  const categories =["Produktywność", "Fitness", "Uważność", "Biznes", "Finanse", "Przywództwo", "Relacje", "Ogólne"];
 
  // Filter posts based on activeSubTab and private ownership
   const filteredPosts = posts.filter(post => {

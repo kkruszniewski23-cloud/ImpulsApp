@@ -4,8 +4,6 @@ import { FirebaseAppCheck } from "@capacitor-firebase/app-check";
 import { getAuth, GoogleAuthProvider, OAuthProvider } from "firebase/auth";
 import {
   initializeFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
   memoryLocalCache
 } from "firebase/firestore";
 import { getStorage } from "firebase/storage";

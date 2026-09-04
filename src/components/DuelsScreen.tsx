@@ -1,33 +1,25 @@
 import React, { useState, useEffect } from "react";
-import { 
-  Shield, 
-  Users, 
-  Trophy, 
-  Zap, 
-  Flame, 
-  Plus, 
-  X, 
-  Check, 
-  AlertTriangle, 
-  TrendingUp, 
-  TrendingDown, 
-  Crown, 
-  Sparkles, 
+import {
+  Shield,
+  Users,
+  Trophy,
+  Zap,
+  Plus,
+  X,
+  Check,
+  AlertTriangle,
+  TrendingUp,
+  Crown,
   HelpCircle,
   Clock,
-  Dumbbell,
-  Coffee,
-  CheckCircle2,
-  Lock,
-  Play,
-  Search
+  Lock
 } from "lucide-react";
 import { db, auth, functions, OperationType, handleFirestoreError } from "../firebase";
 import { httpsCallable } from "firebase/functions";
-import { getWeekKey } from "../utils/dateUtils";
 import { feedback } from "../utils/feedbackUtils";
 import CreateDuelModal from "./CreateDuelModal";
 import ActiveDuelScreen from "./ActiveDuelScreen";
+import DuelAvatar from "./DuelAvatar";
 import {
   collection,
   query,
@@ -99,50 +91,6 @@ const getRemainingTimeText = (ms: number) => {
   return `${seconds} sek.`;
 };
 
-interface DuelAvatarProps {
-  src?: string;
-  name: string;
-  borderColorClass?: string;
-  className?: string;
-}
-
-function DuelAvatar({ src, name, borderColorClass = "border-indigo-500", className = "w-12 h-12" }: DuelAvatarProps) {
-  const [hasError, setHasError] = useState(false);
-
-  // Fallback to name's first character or "U"
-  const displayName = name ? name.trim() : "U";
-  const firstLetter = displayName.charAt(0).toUpperCase();
-
-  useEffect(() => {
-    setHasError(false);
-  }, [src]);
-
-  const isSmall = className.includes("w-7") || className.includes("w-6");
-  const textSize = isSmall ? "text-[10px]" : "text-sm";
-
-  if (!src || hasError) {
-    return (
-      <div 
-        className={`${className} rounded-full bg-indigo-600/20 border-2 ${borderColorClass} flex items-center justify-center text-white font-extrabold shadow-sm shrink-0 uppercase select-none ${textSize}`}
-        title={displayName}
-      >
-        <span>{firstLetter}</span>
-      </div>
-    );
-  }
-
-  return (
-    <div className={`${className} rounded-full border-2 ${borderColorClass} overflow-hidden shadow-sm shrink-0 bg-slate-800 flex items-center justify-center`}>
-      <img
-        src={src}
-        alt={displayName}
-        className="w-full h-full object-cover"
-        referrerPolicy="no-referrer"
-        onError={() => setHasError(true)}
-      />
-    </div>
-  );
-}
 
 interface DuelsScreenProps {
   userXp: number;

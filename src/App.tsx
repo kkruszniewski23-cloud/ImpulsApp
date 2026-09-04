@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Onboarding from "./components/Onboarding";
 import { useWalkthrough } from "./components/WalkthroughContext";
 import { WalkthroughOverlay } from "./components/WalkthroughOverlay";
@@ -19,12 +19,11 @@ import { markAppOpened } from "./utils/notificationsService";
 import { requestPushPermission, persistPushDenial } from "./utils/pushNotificationUtils";
 import { getWeekKey, getWarsawMonthKey, getWarsawDayKey, isGoldenDayForUser } from "./utils/dateUtils";
 import { UserPreferences, UserStats, Challenge, FeedPost, Badge, SmartGoal, GoalStep, DailyReflection, InAppNotification, Habit } from "./types";
-import { Flame, Users, Shield, Award, Gem, Sparkles, LogIn, ChevronRight, Bell, AlertCircle, X, Check, Laptop, Target, Trophy, Zap, Lock, LogOut, RefreshCw, HelpCircle, CheckCircle2 } from "lucide-react";
-import { getApiUrl, isNativeApp, DEFAULT_CLOUD_API_URL } from "./utils/api";
+import { Flame, Users, Shield, Award, ChevronRight, Bell, AlertCircle, X, Laptop, Target, Trophy, Zap, RefreshCw } from "lucide-react";
+import { getApiUrl, isNativeApp } from "./utils/api";
 import { revenueCatService } from "./utils/revenueCatService";
 import { RevenueCatUI, PAYWALL_RESULT } from "@revenuecat/purchases-capacitor-ui";
 import { feedback } from "./utils/feedbackUtils";
-import { calculateLevelData } from "./utils/levelUtils";
 
 // Firebase imports
 import { auth, db, googleProvider, appleProvider, handleFirestoreError, OperationType, functions } from "./firebase";
@@ -314,107 +313,12 @@ export default function App() {
 
   // Daily challenge and lists
   const [currentChallenge, setCurrentChallenge] = useState<Challenge | null>(null);
-  const [apiServerUrl, setApiServerUrlState] = useState<string>(() => {
-    return localStorage.getItem("API_SERVER_URL") || "";
-  });
 
-  const updateApiServerUrl = (newUrl: string) => {
-    const cleanUrl = newUrl.trim();
-    if (cleanUrl) {
-      localStorage.setItem("API_SERVER_URL", cleanUrl);
-      setApiServerUrlState(cleanUrl);
-    } else {
-      localStorage.removeItem("API_SERVER_URL");
-      setApiServerUrlState("");
-    }
-  };
-
-  const addXp = async (category: 'Ciało' | 'Umysł' | 'Praca', amount: number) => {
-    setStats(prev => {
-      let bodyXp = prev.bodyXp || 0;
-      let mindXp = prev.mindXp || 0;
-      let workXp = prev.workXp || 0;
-      let totalBodyXp = prev.totalBodyXp || prev.bodyXp || 0;
-      let totalMindXp = prev.totalMindXp || prev.mindXp || 0;
-      let totalWorkXp = prev.totalWorkXp || prev.workXp || 0;
-
-      if (category === 'Ciało') {
-        totalBodyXp += amount;
-        bodyXp = totalBodyXp; // keep legacy/display fields in sync
-      } else if (category === 'Umysł') {
-        totalMindXp += amount;
-        mindXp = totalMindXp; // keep legacy/display fields in sync
-      } else if (category === 'Praca') {
-        totalWorkXp += amount;
-        workXp = totalWorkXp; // keep legacy/display fields in sync
-      }
-
-      // calculate new level data using the universal 200 XP scaling rule
-      const bodyLevelData = calculateLevelData(totalBodyXp);
-      const mindLevelData = calculateLevelData(totalMindXp);
-      const workLevelData = calculateLevelData(totalWorkXp);
-
-      const oldBodyLevel = prev.bodyLevel || 1;
-      const oldMindLevel = prev.mindLevel || 1;
-      const oldWorkLevel = prev.workLevel || 1;
-
-      let triggerAwansMsg = "";
-      if (category === 'Ciało' && bodyLevelData.currentLevel > oldBodyLevel) {
-        triggerAwansMsg = `AWANS ATRYBUTU! Twój atrybut Ciało awansował na poziom ${bodyLevelData.currentLevel}! 🌟⚔️`;
-      } else if (category === 'Umysł' && mindLevelData.currentLevel > oldMindLevel) {
-        triggerAwansMsg = `AWANS ATRYBUTU! Twój atrybut Umysł awansował na poziom ${mindLevelData.currentLevel}! 🌟⚔️`;
-      } else if (category === 'Praca' && workLevelData.currentLevel > oldWorkLevel) {
-        triggerAwansMsg = `AWANS ATRYBUTU! Twój atrybut Praca awansował na poziom ${workLevelData.currentLevel}! 🌟⚔️`;
-      }
-
-      if (triggerAwansMsg) {
-        setTimeout(() => {
-          triggerAlert(triggerAwansMsg);
-        }, 1000);
-      }
-
-      const updated = {
-        ...prev,
-        bodyXp,
-        mindXp,
-        workXp,
-        totalBodyXp,
-        totalMindXp,
-        totalWorkXp,
-        bodyLevel: bodyLevelData.currentLevel,
-        mindLevel: mindLevelData.currentLevel,
-        workLevel: workLevelData.currentLevel,
-      };
-
-      // Persist locally
-      localStorage.setItem("dc_stats", JSON.stringify(updated));
-
-      // Persist in Firestore if authenticated
-      if (auth.currentUser) {
-        updateDoc(doc(db, "users", auth.currentUser.uid), {
-          bodyXp: updated.bodyXp,
-          mindXp: updated.mindXp,
-          workXp: updated.workXp,
-          totalBodyXp: updated.totalBodyXp,
-          totalMindXp: updated.totalMindXp,
-          totalWorkXp: updated.totalWorkXp,
-          bodyLevel: updated.bodyLevel,
-          mindLevel: updated.mindLevel,
-          workLevel: updated.workLevel,
-          updatedAt: new Date().toISOString()
-        }).catch(err => console.error("Error updating stats in Firestore", err));
-      }
-
-      return updated;
-    });
-  };
-  const [showServerConfigModal, setShowServerConfigModal] = useState(false);
   const [drawnChallengesThisDay, setDrawnChallengesThisDay] = useState<Challenge[]>([]);
   const [history, setHistory] = useState<Challenge[]>([]);
 
   // Community collections loaded from API
   const [feedPosts, setFeedPosts] = useState<FeedPost[]>([]);
-  const [feedMode, setFeedMode] = useState<"timeline" | "global">("timeline");
   const [feedCursors, setFeedCursors] = useState<{ public: any | null; own: any | null; audience: any | null }>({ public: null, own: null, audience: null });
   const [hasMoreFeed, setHasMoreFeed] = useState<boolean>(true);
   const [isLoadingFeedMore, setIsLoadingFeedMore] = useState<boolean>(false);
@@ -1188,7 +1092,12 @@ export default function App() {
         try {
           parsedChallenge = JSON.parse(savedChallenge);
           setCurrentChallenge(parsedChallenge);
-        } catch (e) {}
+        } catch (e) {
+          // audit H8: silently swallowed corrupted localStorage (common after
+          // an interrupted write on mobile) with zero trace -- at minimum
+          // this should be diagnosable from the console.
+          console.error("Failed to parse cached dc_challenge, ignoring:", e);
+        }
       }
       let parsedDrawn: Challenge[] = [];
       const savedDrawn = localStorage.getItem("dc_drawn_challenges");
@@ -1196,7 +1105,9 @@ export default function App() {
         try {
           parsedDrawn = JSON.parse(savedDrawn);
           setDrawnChallengesThisDay(parsedDrawn);
-        } catch (e) {}
+        } catch (e) {
+          console.error("Failed to parse cached dc_drawn_challenges, ignoring:", e);
+        }
       }
       if (savedHistory) {
         setHistory(JSON.parse(savedHistory));
@@ -1214,7 +1125,9 @@ export default function App() {
       if (savedHabits) {
         try {
           setHabits(JSON.parse(savedHabits));
-        } catch (e) {}
+        } catch (e) {
+          console.error("Failed to parse cached dc_habits, ignoring:", e);
+        }
       }
       if (savedReflections) {
         setReflections(JSON.parse(savedReflections));
@@ -1898,7 +1811,9 @@ export default function App() {
             drawnChallengesThisDay: initialDrawn,
             updatedAt: new Date().toISOString()
           });
-        } catch (e) {}
+        } catch (e) {
+          console.error("Failed to backfill missing createdAt on current challenge:", e);
+        }
       }
       return;
     }
@@ -3247,9 +3162,10 @@ export default function App() {
     };
 
     // Prepend locally for instantaneous responsive feedback
+    const localPostId = `local_post_${Date.now()}`;
     setFeedPosts(prev => [
       {
-        id: `local_post_${Date.now()}`,
+        id: localPostId,
         ...newPost
       } as unknown as FeedPost,
       ...prev
@@ -3262,9 +3178,13 @@ export default function App() {
       }
       triggerAlert("Wpis dodany pomyślnie! 🚀");
     } catch (err) {
+      // audit H9: this used to show the same success message on failure --
+      // "it already succeeded locally", except it hadn't, and the post
+      // vanished on the next refresh with the user none the wiser. Roll
+      // back the optimistic insert and say so.
       console.error("Failed storing custom post to DB:", err);
-      // It already succeeded locally!
-      triggerAlert("Wpis dodany pomyślnie! 🚀");
+      setFeedPosts(prev => prev.filter(p => p.id !== localPostId));
+      triggerAlert("❌ Nie udało się zapisać wpisu. Spróbuj ponownie.");
     }
   };
 

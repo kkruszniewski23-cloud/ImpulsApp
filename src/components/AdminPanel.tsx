@@ -718,7 +718,7 @@ function DuelsManager({ onOpenNotifications }: { onOpenNotifications: (msg: stri
                   <button
                     disabled={actionInProgress !== null}
                     onClick={() => handleResolveDuelWinner(duel, duel.player1Id, p1Name)}
-                    className="flex-1 py-3 px-4 rounded-full bg-emerald-650 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs tracking-wider uppercase flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 transition-all active:scale-95"
+                    className="flex-1 py-3 px-4 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs tracking-wider uppercase flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 transition-all active:scale-95"
                   >
                     {actionInProgress === duel.id ? (
                       <Loader className="w-3.5 h-3.5 animate-spin" />
@@ -731,7 +731,7 @@ function DuelsManager({ onOpenNotifications }: { onOpenNotifications: (msg: stri
                   <button
                     disabled={actionInProgress !== null}
                     onClick={() => handleResolveDuelWinner(duel, duel.player2Id, p2Name)}
-                    className="flex-1 py-3 px-4 rounded-full bg-emerald-650 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs tracking-wider uppercase flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 transition-all active:scale-95"
+                    className="flex-1 py-3 px-4 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs tracking-wider uppercase flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 transition-all active:scale-95"
                   >
                     {actionInProgress === duel.id ? (
                       <Loader className="w-3.5 h-3.5 animate-spin" />

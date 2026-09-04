@@ -18,6 +18,7 @@ import {
 import { db, auth, functions, OperationType, handleFirestoreError } from "../firebase";
 import { httpsCallable } from "firebase/functions";
 import { feedback } from "../utils/feedbackUtils";
+import DuelAvatar from "./DuelAvatar";
 import {
   collection,
   query,
@@ -33,44 +34,6 @@ interface CreateDuelModalProps {
   onClose: () => void;
   currentUserXp: number;
   onOpenNotifications: (text: string) => void;
-}
-
-function DuelAvatar({ src, name, borderColorClass = "border-indigo-500", className = "w-12 h-12" }: { src?: string; name: string; borderColorClass?: string; className?: string }) {
-  const [hasError, setHasError] = useState(false);
-
-  // Fallback to name's first character or "U"
-  const displayName = name ? name.trim() : "U";
-  const firstLetter = displayName.charAt(0).toUpperCase();
-
-  useEffect(() => {
-    setHasError(false);
-  }, [src]);
-
-  const isSmall = className.includes("w-7") || className.includes("w-6");
-  const textSize = isSmall ? "text-[10px]" : "text-sm";
-
-  if (!src || hasError) {
-    return (
-      <div 
-        className={`${className} rounded-full bg-indigo-600/20 border-2 ${borderColorClass} flex items-center justify-center text-white font-extrabold shadow-sm shrink-0 uppercase select-none ${textSize}`}
-        title={displayName}
-      >
-        <span>{firstLetter}</span>
-      </div>
-    );
-  }
-
-  return (
-    <div className={`${className} rounded-full border-2 ${borderColorClass} overflow-hidden shadow-sm shrink-0 bg-slate-800 flex items-center justify-center`}>
-      <img
-        src={src}
-        alt={displayName}
-        className="w-full h-full object-cover"
-        referrerPolicy="no-referrer"
-        onError={() => setHasError(true)}
-      />
-    </div>
-  );
 }
 
 export default function CreateDuelModal({ 

@@ -114,7 +114,10 @@ export default function AnalyticsDashboard({
   history = [],
   habits = [],
   onRefreshAI,
-  isPremium = true,
+  // audit H10: was `= true` -- fail-open. Every real call site passes this
+  // explicitly, so this only ever mattered as a landmine for a future caller
+  // that forgets to; fail-closed is the safe default for a paid feature gate.
+  isPremium = false,
   onUpgradeToPremium
 }: AnalyticsDashboardProps) {
   const [selectedHeatmapDay, setSelectedHeatmapDay] = useState<HeatmapDay | null>(null);
