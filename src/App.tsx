@@ -864,7 +864,15 @@ export default function App() {
       unsubscribeRequestsSent();
       unsubscribeRequestsReceived();
     };
-  }, [isRegistered, user]);
+    // audit F7: this used to depend on the whole `user` object, which gets a
+    // new reference on every single field update (xp, streak, badges...) --
+    // each one tore down and re-subscribed all four listeners here plus a
+    // full fetchFeedPage(true) refetch, well beyond the one thing this
+    // effect's closure actually reads off `user` (nickname, inside
+    // recomputeFriendState). Depending on that specifically instead lets the
+    // effect still react to the case it needs to (nickname becoming
+    // available/changing) without re-running on unrelated stat changes.
+  }, [isRegistered, user?.nickname]);
 
   // Listen to user goals & reflections
   useEffect(() => {
@@ -996,7 +1004,16 @@ export default function App() {
       unsubscribeNotifications();
       unsubscribeHabits();
     };
-  }, [isRegistered]);
+    // audit F8: this reads auth.currentUser (not React state, so changes to
+    // it don't re-run the effect) but only depended on [isRegistered]. If
+    // isRegistered was already true from a restored localStorage flag before
+    // onAuthStateChanged actually populated auth.currentUser, this effect
+    // ran once, hit the `if (!auth.currentUser) return;` guard, and then
+    // never ran again -- no goals/reflections/habits/notifications for the
+    // rest of the session, until a manual reload. user?.email becomes
+    // non-null once any sign-in path actually completes, giving this effect
+    // a second, reactive chance to run at that point.
+  }, [isRegistered, user?.email]);
 
   // Automatic "Last App Open" marking - WYMAGANIE 4
   useEffect(() => {
