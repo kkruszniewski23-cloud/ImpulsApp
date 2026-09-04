@@ -27,73 +27,18 @@ export default function Leaderboard({ allRegisteredUsers = [], onViewUserProfile
   const [activeTab, setActiveTab] = useState<"global" | "friends">("global");
   const [period, setPeriod] = useState<"all" | "monthly">("all");
 
-  // SSE/WS live simulation states
-  const [simulationActive, setSimulationActive] = useState<boolean>(false);
+  // The list actually rendered. Named simulatedUsers because it used to also
+  // be mutated by a fake "SSE/WebSocket" interval (audit F21) that invented
+  // random XP gains for real registered users and fired genuine, misleading
+  // level-up notifications about them -- dead code in practice, since
+  // nothing ever flipped the simulationActive flag that gated it, but
+  // removed rather than left as an inert trap for a future accidental
+  // setSimulationActive(true).
   const [simulatedUsers, setSimulatedUsers] = useState<LeaderboardUser[]>([]);
-  const [lastUpdatedUserId, setLastUpdatedUserId] = useState<string | null>(null);
 
-  // Sync simulatedUsers with allRegisteredUsers when live Firebase data completes
   useEffect(() => {
-    if (!simulationActive) {
-      setSimulatedUsers(allRegisteredUsers);
-    }
-  }, [allRegisteredUsers, simulationActive]);
-
-  // Mock SSE/WebSocket updates
-  useEffect(() => {
-    let intervalId: any;
-    if (simulationActive) {
-      intervalId = setInterval(() => {
-        setSimulatedUsers((prevList) => {
-          if (prevList.length === 0) return prevList;
-          
-          // Select a random user (prefer non-current-user for realism)
-          const currentUid = auth.currentUser?.uid;
-          const candidates = prevList.filter(u => u.id !== currentUid);
-          if (candidates.length === 0) return prevList;
-          
-          const targetIndex = prevList.findIndex(
-            u => u.id === candidates[Math.floor(Math.random() * candidates.length)].id
-          );
-          if (targetIndex === -1) return prevList;
-
-          const updatedList = [...prevList];
-          const testUser = { ...updatedList[targetIndex] };
-          
-          // Add 30-75 XP
-          const xpGained = Math.floor(Math.random() * 45) + 30;
-          const currentXp = testUser.xp ?? 0;
-          let newXp = currentXp + xpGained;
-          let newLvl = testUser.level;
-          
-          if (newXp >= 200) {
-            newXp -= 200;
-            newLvl += 1;
-            if (onOpenNotifications) {
-              onOpenNotifications(`⚡ [SSE Link] Gracz @${testUser.nickname} awansował na LVL ${newLvl}! 🏆`);
-            }
-          }
-          
-          testUser.xp = newXp;
-          testUser.level = newLvl;
-
-          const currentMonthStr = new Date().toISOString().substring(0, 7);
-          const isSameMonth = testUser.lastXpUpdateMonth === currentMonthStr;
-          testUser.lastXpUpdateMonth = currentMonthStr;
-          testUser.monthlyXp = isSameMonth ? (testUser.monthlyXp || 0) + xpGained : xpGained;
-
-          updatedList[targetIndex] = testUser;
-          
-          setLastUpdatedUserId(testUser.id || testUser.nickname);
-          setTimeout(() => setLastUpdatedUserId(null), 1500);
-
-          return updatedList;
-        });
-      }, 4000);
-    }
-
-    return () => clearInterval(intervalId);
-  }, [simulationActive, onOpenNotifications]);
+    setSimulatedUsers(allRegisteredUsers);
+  }, [allRegisteredUsers]);
 
   const currentUserId = auth.currentUser?.uid;
 
@@ -315,9 +260,6 @@ export default function Leaderboard({ allRegisteredUsers = [], onViewUserProfile
             // Find absolute rank in the fully sorted list
             const absoluteRank = filteredList.findIndex(u => u.id === leaderUser.id) + 1;
             const isMe = leaderUser.id === currentUserId;
-            
-            // Highlight row on simulation updates
-            const isFlashUpdate = lastUpdatedUserId === (leaderUser.id || leaderUser.nickname);
 
             // Compute XP progress percentage
             const rawXP = leaderUser.xp ?? 0;
@@ -338,7 +280,7 @@ export default function Leaderboard({ allRegisteredUsers = [], onViewUserProfile
                   isMe
                     ? "bg-indigo-600/10 border-indigo-500/30 shadow shadow-indigo-500/5"
                     : "bg-slate-950/60 border-slate-850/60 hover:bg-slate-950"
-                } ${isFlashUpdate ? "border-indigo-400 bg-indigo-500/10 scale-[1.01]" : ""}`}
+                }`}
               >
                 {/* Ranking rank badge */}
                 <div className="shrink-0">

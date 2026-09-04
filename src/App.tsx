@@ -286,6 +286,7 @@ export default function App() {
   // User custom preferences and stats
   const [user, setUser] = useState<UserPreferences | null>(null);
   const isInitialFriendsLoaded = useRef(false);
+  const habitsSeedAttemptedRef = useRef(false);
   const [goals, setGoals] = useState<SmartGoal[]>([]);
   const [habits, setHabits] = useState<Habit[]>([]);
   const [reflections, setReflections] = useState<DailyReflection[]>([]);
@@ -983,6 +984,17 @@ export default function App() {
         loadedHabits.push({ id: doc.id, ...doc.data() } as Habit);
       });
       if (loadedHabits.length === 0) {
+        // Guards against re-seeding: this listener callback can fire again
+        // (React 19 StrictMode double-mounts effects in dev, and a fresh
+        // empty snapshot could in principle arrive more than once) before
+        // the batch below has round-tripped back through this same
+        // onSnapshot -- without this, `loadedHabits.length === 0` would
+        // still read true on a second call and re-run the seed (audit F20).
+        if (habitsSeedAttemptedRef.current) {
+          return;
+        }
+        habitsSeedAttemptedRef.current = true;
+
         const defaultHabits: Habit[] = [
           {
             id: `habit-${userId}-1`,
@@ -1017,20 +1029,20 @@ export default function App() {
           {
             id: `habit-${userId}-4`,
             userId,
-            title: "Czytanie książki (⚡ Testowy start z serii 13d)",
-            currentStreak: 13,
+            title: "Czytanie książki",
+            currentStreak: 0,
             targetValue: 20,
             unit: "stron",
             level: 1,
             lastCompletedAt: null
           }
         ];
-        defaultHabits.forEach(async (h) => {
-          try {
-            await setDoc(doc(db, "habits", h.id), h);
-          } catch (err) {
-            console.error("Error seeding habit:", err);
-          }
+        const seedBatch = writeBatch(db);
+        defaultHabits.forEach((h) => {
+          seedBatch.set(doc(db, "habits", h.id), h);
+        });
+        seedBatch.commit().catch((err) => {
+          console.error("Error seeding default habits:", err);
         });
         setHabits(defaultHabits);
       } else {
@@ -2695,18 +2707,11 @@ export default function App() {
         handleFirestoreError(error, OperationType.WRITE, `friend_requests/${reqId}`);
       }
     } else {
-      // Manage mock/offline user simulation
-      if (!sentRequests.includes(cleanNick)) {
-        setSentRequests(prev => [...prev, cleanNick]);
-        triggerAlert(`Wysłano zaproszenie do znajomych do @${cleanNick}! ✨`);
-        
-        // Auto-accept mock user after 2.5s for demonstration
-        setTimeout(() => {
-          setSentRequests(prev => prev.filter(r => r !== cleanNick));
-          setFriendsList(prev => prev.includes(cleanName) ? prev : [...prev, cleanName]);
-          triggerAlert(`Twój znajomy @${cleanNick} zaakceptował Twoje zaproszenie! 🎉`);
-        }, 2500);
-      }
+      // No real user was found under that nickname -- this used to silently
+      // "accept" a friendship with them anyway after 2.5s, adding a name to
+      // the local friends list with no Firestore record behind it at all
+      // (audit F19). Report it honestly instead.
+      triggerAlert(`❌ Nie znaleziono użytkownika o pseudonimie @${cleanNick}.`);
     }
   };
 
@@ -3361,7 +3366,7 @@ export default function App() {
             return s;
           });
           const completedCount = updatedSteps.filter(s => s.completed).length;
-          const progress = updatedSteps.length > 0 ? (completedCount / updatedSteps.length) * 105 : 100;
+          const progress = updatedSteps.length > 0 ? (completedCount / updatedSteps.length) * 100 : 100;
           const cappedProgress = Math.min(Math.round(progress), 100);
           return { ...g, steps: updatedSteps, progress: cappedProgress };
         }
