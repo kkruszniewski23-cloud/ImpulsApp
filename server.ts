@@ -1,4 +1,5 @@
 import express from "express";
+import helmet from "helmet";
 import path from "path";
 import fs from "fs";
 import crypto from "crypto";
@@ -42,14 +43,66 @@ const app = express();
 // (via X-Forwarded-For) instead of everyone landing in one IP bucket.
 app.set("trust proxy", true);
 
-// Custom CORS & OPTIONS Preflight middleware for native Capacitor/Android/iOS wrappers and local emulation
+// Cloud Run always injects K_SERVICE into every container it runs (both the
+// production service and the AI Studio share/preview one), so requiring its
+// absence too -- not just NODE_ENV -- means "development" can only ever be
+// true on someone's own machine, never on a real deploy that forgot to set
+// NODE_ENV=production (audit D6, same reasoning as the OTP sandbox guard
+// below).
+function isProductionEnv() {
+  return process.env.NODE_ENV === "production" || !!process.env.K_SERVICE;
+}
+
+// Baseline security headers (audit D8). contentSecurityPolicy and
+// frameguard are explicitly disabled here rather than left at helmet's
+// defaults: this app is legitimately embedded in an iframe by AI Studio's
+// shared preview viewports (see src/firebase.ts), and a default CSP/
+// X-Frame-Options would need to be tuned against every asset origin this
+// app actually loads (fonts, the Gemini/Firebase SDKs, etc.) to avoid
+// breaking it -- not something safe to guess at without being able to load
+// the app and check. The headers kept below carry no such compatibility
+// risk and are worth having regardless: nosniff/hidePoweredBy/
+// referrerPolicy affect nothing a legitimate client depends on, and HSTS is
+// a browser-side, HTTPS-only instruction Cloud Run's TLS termination
+// already satisfies.
+app.use(helmet({
+  contentSecurityPolicy: false,
+  frameguard: false,
+}));
+
+// Custom CORS & OPTIONS Preflight middleware for native Capacitor/Android/iOS
+// wrappers and local emulation. Origins are allowlisted rather than
+// reflected: reflecting whatever Origin header a request sends while also
+// setting Access-Control-Allow-Credentials:true lets ANY site the victim's
+// browser visits make credentialed requests (cookies/auth) against this API
+// on the victim's behalf (audit D4). Native Capacitor WebViews send a fixed
+// scheme-based origin (not a real domain), so allowlisting them is exact --
+// nothing legitimate is lost.
+const allowedOrigins = new Set([
+  "https://localhost",
+  "http://localhost",
+  "capacitor://localhost",
+  "ionic://localhost",
+]);
+if (process.env.APP_URL) {
+  allowedOrigins.add(process.env.APP_URL);
+}
+function isAllowedOrigin(origin: string): boolean {
+  if (allowedOrigins.has(origin)) return true;
+  // Only outside production: Vite dev server / local browser testing runs on
+  // an arbitrary localhost port that can't be enumerated in advance.
+  return !isProductionEnv() && /^https?:\/\/localhost(:\d+)?$/.test(origin);
+}
 app.use((req, res, next) => {
-  const origin = req.headers.origin || "*";
-  res.header("Access-Control-Allow-Origin", origin);
+  const origin = req.headers.origin;
+  res.header("Vary", "Origin");
+  if (origin && isAllowedOrigin(origin)) {
+    res.header("Access-Control-Allow-Origin", origin);
+    res.header("Access-Control-Allow-Credentials", "true");
+  }
   res.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
   res.header("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept, Authorization");
-  res.header("Access-Control-Allow-Credentials", "true");
-  
+
   if (req.method === "OPTIONS") {
     return res.sendStatus(200);
   }
@@ -59,7 +112,10 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
 
-const PORT = 3000;
+// Cloud Run injects PORT and expects the container to listen on it -- a
+// hardcoded port ignores that and only works to have matched it by
+// coincidence (audit D7).
+const PORT = Number(process.env.PORT) || 3000;
 
 // Requires a valid Firebase ID token on the Authorization header. Used on
 // endpoints that don't touch per-user Firestore data (so they can't rely on
@@ -912,8 +968,12 @@ app.post("/api/password-reset", async (req, res) => {
 
 // Serve frontend in production and development (Vite Middleware)
 async function startServer() {
-  // Vite middleware for development
-  if (process.env.NODE_ENV !== "production") {
+  // Vite middleware for development. Uses isProductionEnv() (NODE_ENV OR
+  // K_SERVICE), not NODE_ENV alone -- otherwise a deploy that forgot to set
+  // NODE_ENV=production would serve source through Vite's dev middleware
+  // (with its dev-only behavior and error verbosity) on a real, public
+  // Cloud Run URL instead of the built, static production bundle (audit D6).
+  if (!isProductionEnv()) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",
@@ -927,9 +987,43 @@ async function startServer() {
     });
   }
 
+  // Global error handler (audit D9). Express only recognizes this as
+  // error-handling middleware because it takes 4 arguments -- without one,
+  // an error thrown or passed to next(err) anywhere in a route (a rejected
+  // promise not caught locally, a thrown exception) falls through to
+  // Express's own default handler, which sends the raw error message/stack
+  // back to the client instead of a generic response. Registered last so it
+  // sits after every route and the SPA catch-all above.
+  app.use((err: unknown, req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    console.error("[UNHANDLED-ERROR]", req.method, req.path, err);
+    if (res.headersSent) {
+      return;
+    }
+    res.status(500).json({ error: "Wystąpił nieoczekiwany błąd serwera." });
+  });
+
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Server running on port ${PORT}`);
   });
 }
 
-startServer();
+// A rejected promise or thrown exception with nothing to catch it would
+// otherwise crash the process silently (uncaughtException) or leave Node to
+// print a deprecation warning and keep running in an unknown state
+// (unhandledRejection) -- neither gives an operator a chance to see it
+// happened or restart cleanly. Logging and exiting lets Cloud Run's own
+// process supervisor restart the container, which is safer than continuing
+// to serve traffic from a process in an undefined state (audit D9).
+process.on("unhandledRejection", (reason) => {
+  console.error("[UNHANDLED-REJECTION]", reason);
+  process.exit(1);
+});
+process.on("uncaughtException", (err) => {
+  console.error("[UNCAUGHT-EXCEPTION]", err);
+  process.exit(1);
+});
+
+startServer().catch((err) => {
+  console.error("[STARTUP-FAILED] Server failed to start:", err);
+  process.exit(1);
+});
