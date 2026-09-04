@@ -1,0 +1,36 @@
+/* Source for public/legal-pages.css -- compiled, static replacement for the
+   Tailwind Play CDN script (cdn.tailwindcss.com) previously loaded by the
+   four static legal/marketing pages in public/ (audit E8: a third-party
+   runtime script has no business being loaded on pages that exist to make
+   privacy/consent promises, and the Play CDN is explicitly documented by
+   Tailwind as unsuitable for production use).
+
+   Regenerate after editing class names in any of the four @source files
+   below:
+     npx @tailwindcss/cli -i tailwind-legal-src.css -o public/legal-pages.css --minify
+*/
+/* source(none): only scan the explicit @source files below for class names,
+   not this whole monorepo (the default auto-detection scanned everything
+   under the repo root, including src/, and produced a ~170KB stylesheet
+   with classes these 4 static pages never use). */
+@import "tailwindcss" source(none);
+
+@source "./public/impulsapp.html";
+@source "./public/polityka-prywatnosci.html";
+@source "./public/regulamin.html";
+@source "./public/cookies.html";
+
+@theme {
+  --color-warm-cream: #FAF6F0;
+  --color-crisp-white: #FFFFFF;
+  --color-rich-espresso: #2D2926;
+  --color-forest-green: #1E3932;
+  --color-caramel-gold: #C19A6B;
+  --color-caramel-hover: #B0895A;
+  --color-starbucks-green: #00704A;
+  --color-warm-latte: #EFEAE2;
+  --color-mint: #D4E9E2;
+  --color-terracotta: #C75B39;
+  --font-jakarta: "Plus Jakarta Sans", sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
+}

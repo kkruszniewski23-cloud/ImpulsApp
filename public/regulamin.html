@@ -12,33 +12,13 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
 
-  <!-- Tailwind CSS CDN -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          colors: {
-            'warm-cream': '#FAF6F0',
-            'crisp-white': '#FFFFFF',
-            'rich-espresso': '#2D2926',
-            'forest-green': '#1E3932',
-            'caramel-gold': '#C19A6B',
-            'caramel-hover': '#B0895A',
-            'starbucks-green': '#00704A',
-            'warm-latte': '#EFEAE2',
-            'mint': '#D4E9E2',
-            'terracotta': '#C75B39',
-          },
-          fontFamily: {
-            'jakarta': ['"Plus Jakarta Sans"', 'sans-serif'],
-            'mono': ['"JetBrains Mono"', 'monospace'],
-          },
-        }
-      }
-    }
-  </script>
+  <!-- Compiled, static Tailwind CSS (audit E8) -- replaces the Play CDN
+       script, which is a third-party runtime script with no business
+       loading on a page that exists to make privacy/consent promises, and
+       which Tailwind's own docs say isn't meant for production. Source at
+       tailwind-legal-src.css (repo root); regenerate with:
+       npx @tailwindcss/cli -i tailwind-legal-src.css -o public/legal-pages.css --minify -->
+  <link rel="stylesheet" href="legal-pages.css" />
 
   <style>
     body {
@@ -125,7 +105,7 @@
             <h2 class="text-xl font-bold text-forest-green">1. Postanowienia ogólne</h2>
           </div>
           <p class="text-rich-espresso/70 leading-relaxed">
-            Niniejszy Regulamin określa zasady i warunki korzystania z platformy asystenckiej <strong>Impuls</strong> (zarówno witryny impulsapp.html, jak i aplikacji internetowej), zarządzanej przez firmę Impuls Sp. z o.o. w Warszawie. Rejestracja konta lub rozpoczęcie korzystania z serwisu oznacza akceptację całości postanowień niniejszego Regulaminu.
+            Niniejszy Regulamin określa zasady i warunki korzystania z platformy asystenckiej <strong>Impuls</strong> (zarówno witryny impulsapp.pl, jak i aplikacji internetowej), zarządzanej przez firmę Impuls Sp. z o.o. w Warszawie. Rejestracja konta lub rozpoczęcie korzystania z serwisu oznacza akceptację całości postanowień niniejszego Regulaminu.
           </p>
         </section>
 
@@ -229,7 +209,7 @@
   <footer class="bg-forest-green text-crisp-white py-12 mt-auto">
     <div class="max-w-5xl mx-auto px-6 text-center">
       <p class="text-sm text-crisp-white/60 mb-4">
-        © 2026 Impuls. Wszystkie prawa zastrzeżone. impulsapp.html
+        © 2026 Impuls. Wszystkie prawa zastrzeżone.
       </p>
       <div class="flex justify-center gap-6 text-xs text-crisp-white/50">
         <a href="polityka-prywatnosci.html" class="hover:text-caramel-gold transition-colors">Polityka Prywatności</a>
