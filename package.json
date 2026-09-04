@@ -8,8 +8,10 @@
     "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=server-dist/server.cjs",
     "start": "NODE_ENV=production node server-dist/server.cjs",
     "clean": "rm -rf dist server-dist server.js",
-    "lint": "tsc --noEmit",
-    "test:rules": "firebase emulators:exec --only firestore,storage \"vitest run tests/\""
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test:rules": "firebase emulators:exec --only firestore,storage \"vitest run tests/\"",
+    "cap:sync": "vite build && node scripts/strip-mobile-only-assets.js && npx cap sync"
   },
   "dependencies": {
     "@capacitor-community/keep-awake": "^8.0.1",
@@ -43,6 +45,7 @@
   },
   "devDependencies": {
     "@capacitor/cli": "^8.4.0",
+    "@eslint/js": "^9.39.5",
     "@firebase/rules-unit-testing": "^5.0.2",
     "@types/canvas-confetti": "^1.9.0",
     "@types/express": "^4.17.21",
@@ -50,9 +53,14 @@
     "@types/nodemailer": "^8.0.0",
     "autoprefixer": "^10.4.21",
     "esbuild": "^0.25.0",
+    "eslint": "^9.39.5",
+    "eslint-plugin-jsx-a11y": "^6.10.2",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "globals": "^15.15.0",
     "tailwindcss": "^4.1.14",
     "tsx": "^4.21.0",
     "typescript": "~5.8.2",
+    "typescript-eslint": "^8.69.0",
     "vite": "^6.2.3",
     "vitest": "^3.2.4"
   }
