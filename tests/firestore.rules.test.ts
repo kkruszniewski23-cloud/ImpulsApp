@@ -416,20 +416,32 @@ describe("audit C10 -- post visibility (private/friends) was never enforced serv
 
   it("allows the public-scoped list query", async () => {
     await seedPost("post-1", { authorId: USER_A, visibility: "public", audience: [] });
-    const { query, collection: coll, where, getDocs } = await import("firebase/firestore");
-    await assertSucceeds(getDocs(query(coll(asUser(USER_B), "posts"), where("visibility", "==", "public"))));
+    const { query, collection: coll, where, limit, getDocs } = await import("firebase/firestore");
+    await assertSucceeds(getDocs(query(coll(asUser(USER_B), "posts"), where("visibility", "==", "public"), limit(50))));
   });
 
   it("allows the own-posts-scoped list query", async () => {
     await seedPost("post-1", { authorId: USER_A, visibility: "private", audience: [USER_A] });
-    const { query, collection: coll, where, getDocs } = await import("firebase/firestore");
-    await assertSucceeds(getDocs(query(coll(asUser(USER_A), "posts"), where("authorId", "==", USER_A))));
+    const { query, collection: coll, where, limit, getDocs } = await import("firebase/firestore");
+    await assertSucceeds(getDocs(query(coll(asUser(USER_A), "posts"), where("authorId", "==", USER_A), limit(50))));
   });
 
   it("allows the audience-array-contains-scoped list query", async () => {
     await seedPost("post-1", { authorId: USER_A, visibility: "friends", audience: [USER_A, USER_B] });
+    const { query, collection: coll, where, limit, getDocs } = await import("firebase/firestore");
+    await assertSucceeds(getDocs(query(coll(asUser(USER_B), "posts"), where("audience", "array-contains", USER_B), limit(50))));
+  });
+
+  it("blocks a well-scoped list query with no limit() at all (audit C16)", async () => {
+    await seedPost("post-1", { authorId: USER_A, visibility: "public", audience: [] });
     const { query, collection: coll, where, getDocs } = await import("firebase/firestore");
-    await assertSucceeds(getDocs(query(coll(asUser(USER_B), "posts"), where("audience", "array-contains", USER_B))));
+    await assertFails(getDocs(query(coll(asUser(USER_B), "posts"), where("visibility", "==", "public"))));
+  });
+
+  it("blocks a well-scoped list query asking for more than 100", async () => {
+    await seedPost("post-1", { authorId: USER_A, visibility: "public", audience: [] });
+    const { query, collection: coll, where, limit, getDocs } = await import("firebase/firestore");
+    await assertFails(getDocs(query(coll(asUser(USER_B), "posts"), where("visibility", "==", "public"), limit(101))));
   });
 });
 
@@ -537,8 +549,8 @@ describe("audit C12 -- friend_requests get/list/update had no filter or allowlis
 
   it("allows a receiver-scoped list query", async () => {
     await seedFriendRequest("req-1");
-    const { query, collection: coll, where, getDocs } = await import("firebase/firestore");
-    await assertSucceeds(getDocs(query(coll(asUser(USER_B), "friend_requests"), where("receiverId", "==", USER_B))));
+    const { query, collection: coll, where, limit, getDocs } = await import("firebase/firestore");
+    await assertSucceeds(getDocs(query(coll(asUser(USER_B), "friend_requests"), where("receiverId", "==", USER_B), limit(500))));
   });
 
   it("blocks changing senderId/receiverId on update", async () => {

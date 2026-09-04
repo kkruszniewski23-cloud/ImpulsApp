@@ -41,9 +41,17 @@ service cloud.firestore {
         && (!data.keys().hasAny(['level']) || (data.level is int || data.level is float || data.level == null))
         && (!data.keys().hasAny(['xp']) || (data.xp is int || data.xp is float || data.xp == null))
         && (!data.keys().hasAny(['streak']) || (data.streak is int || data.streak is float || data.streak == null))
-        && (!data.keys().hasAny(['avatarUrl']) || (data.avatarUrl is string && data.avatarUrl.size() <= 2000000))
-        && (!data.keys().hasAny(['photoURL']) || (data.photoURL is string && data.photoURL.size() <= 2000000))
-        && (!data.keys().hasAny(['photoUrl']) || (data.photoUrl is string && data.photoUrl.size() <= 2000000))
+        // Was 2,000,000 -- more than double Firestore's whole 1 MiB document
+        // limit, so it constrained nothing; it read as an invitation to
+        // store avatars as base64 directly in the document. Avatars are
+        // Firebase Storage download URLs since audit C4 (ProfileView.tsx
+        // uploads to Storage and stores the resulting getDownloadURL()
+        // string), so a URL-length cap is what these fields should have
+        // always had -- audit C15: every signed-in user reading this widely
+        // shared doc (get/list) pays the transfer cost of whatever's here.
+        && (!data.keys().hasAny(['avatarUrl']) || (data.avatarUrl is string && data.avatarUrl.size() <= 2000))
+        && (!data.keys().hasAny(['photoURL']) || (data.photoURL is string && data.photoURL.size() <= 2000))
+        && (!data.keys().hasAny(['photoUrl']) || (data.photoUrl is string && data.photoUrl.size() <= 2000))
         && (!data.keys().hasAny(['notification_time']) || (data.notification_time is string && data.notification_time.size() <= 100))
         && (!data.keys().hasAny(['monthlyXp']) || (data.monthlyXp is int || data.monthlyXp is float || data.monthlyXp == null))
         && (!data.keys().hasAny(['lastXpUpdateMonth']) || (data.lastXpUpdateMonth is string || data.lastXpUpdateMonth == null))
@@ -67,7 +75,18 @@ service cloud.firestore {
         && (!data.keys().hasAny(['workLevel']) || (data.workLevel is int || data.workLevel is float || data.workLevel == null))
         && (!data.keys().hasAny(['totalBodyXp']) || (data.totalBodyXp is int || data.totalBodyXp is float || data.totalBodyXp == null))
         && (!data.keys().hasAny(['totalMindXp']) || (data.totalMindXp is int || data.totalMindXp is float || data.totalMindXp == null))
-        && (!data.keys().hasAny(['totalWorkXp']) || (data.totalWorkXp is int || data.totalWorkXp is float || data.totalWorkXp == null));
+        && (!data.keys().hasAny(['totalWorkXp']) || (data.totalWorkXp is int || data.totalWorkXp is float || data.totalWorkXp == null))
+        // audit C15: these had no limit at all, unlike every other field
+        // above -- an unbounded array/map here is the same "pay for it on
+        // every read" problem as the old avatarUrl limit, just with no cap
+        // whatsoever instead of a meaninglessly large one.
+        && (!data.keys().hasAny(['friends']) || (data.friends is list && data.friends.size() <= 1000))
+        && (!data.keys().hasAny(['savedQuotes']) || (data.savedQuotes is list && data.savedQuotes.size() <= 500))
+        && (!data.keys().hasAny(['badges']) || (data.badges is list && data.badges.size() <= 200))
+        && (!data.keys().hasAny(['interests']) || (data.interests is list && data.interests.size() <= 50))
+        && (!data.keys().hasAny(['goals']) || (data.goals is list && data.goals.size() <= 50))
+        && (!data.keys().hasAny(['drawnChallengesThisDay']) || (data.drawnChallengesThisDay is list && data.drawnChallengesThisDay.size() <= 50))
+        && (!data.keys().hasAny(['currentChallenge']) || (data.currentChallenge == null || (data.currentChallenge is map && data.currentChallenge.keys().size() <= 30)));
     }
 
     // audit C1: email/emailLowercase/phone/notification_token/fcmToken/aiInsight must
@@ -373,7 +392,7 @@ service cloud.firestore {
         || resource.data.authorId == request.auth.uid
         || resource.data.get('audience', []).hasAny([request.auth.uid])
       ));
-      allow list: if isSignedIn() && (
+      allow list: if isSignedIn() && request.query.limit <= 100 && (
         resource.data.visibility == 'public'
         || resource.data.authorId == request.auth.uid
         || resource.data.get('audience', []).hasAny([request.auth.uid])
@@ -441,7 +460,7 @@ service cloud.firestore {
     match /goals/{goalId} {
       allow get: if isSignedIn() && isValidId(goalId) && resource.data.userId == request.auth.uid;
       allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
-      allow create: if isSignedIn() && isValidId(goalId) 
+      allow create: if isSignedIn() && isValidId(goalId)
                     && request.resource.data.userId == request.auth.uid 
                     && isValidSmartGoal(request.resource.data);
       allow update: if isSignedIn() && isValidId(goalId) 
@@ -477,7 +496,7 @@ service cloud.firestore {
     // E. Notifications
     match /notifications/{notificationId} {
       allow get: if isSignedIn() && isValidId(notificationId) && resource.data.recipientId == request.auth.uid;
-      allow list: if isSignedIn() && resource.data.recipientId == request.auth.uid;
+      allow list: if isSignedIn() && request.query.limit <= 500 && resource.data.recipientId == request.auth.uid;
       // Was missing any check binding a notification to its actual creator --
       // senderName was free text up to 100 chars and recipientId was
       // unrestricted, so any signed-in user could loop over every uid from
@@ -513,7 +532,7 @@ service cloud.firestore {
     // senderId/receiverId are immutable once created.
     match /friend_requests/{requestId} {
       allow get: if isSignedIn() && (resource.data.senderId == request.auth.uid || resource.data.receiverId == request.auth.uid);
-      allow list: if isSignedIn() && (resource.data.senderId == request.auth.uid || resource.data.receiverId == request.auth.uid);
+      allow list: if isSignedIn() && request.query.limit <= 500 && (resource.data.senderId == request.auth.uid || resource.data.receiverId == request.auth.uid);
       allow create: if isSignedIn() && isValidId(requestId) && request.resource.data.senderId == request.auth.uid
                     && request.resource.data.receiverId is string && request.resource.data.receiverId.size() <= 128
                     && request.resource.data.status == 'pending';

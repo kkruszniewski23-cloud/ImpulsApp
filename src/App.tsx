@@ -926,7 +926,7 @@ export default function App() {
     };
 
     const unsubscribeRequestsSent = onSnapshot(
-      query(collection(db, "friend_requests"), where("senderId", "==", auth.currentUser.uid)),
+      query(collection(db, "friend_requests"), where("senderId", "==", auth.currentUser.uid), limit(500)),
       (snapshot) => {
         sentDocsById = new Map(snapshot.docs.map(d => [d.id, d.data()]));
         recomputeFriendState();
@@ -934,7 +934,7 @@ export default function App() {
       (error) => console.error("Failed to sync sent friend requests:", error)
     );
     const unsubscribeRequestsReceived = onSnapshot(
-      query(collection(db, "friend_requests"), where("receiverId", "==", auth.currentUser.uid)),
+      query(collection(db, "friend_requests"), where("receiverId", "==", auth.currentUser.uid), limit(500)),
       (snapshot) => {
         receivedDocsById = new Map(snapshot.docs.map(d => [d.id, d.data()]));
         recomputeFriendState();
@@ -1041,7 +1041,7 @@ export default function App() {
       console.warn("Habits sync warning:", error);
     });
 
-    const notificationsQuery = query(collection(db, "notifications"), where("recipientId", "==", userId), orderBy("createdAt", "desc"));
+    const notificationsQuery = query(collection(db, "notifications"), where("recipientId", "==", userId), orderBy("createdAt", "desc"), limit(200));
     const unsubscribeNotifications = onSnapshot(notificationsQuery, (snapshot) => {
       const loaded: InAppNotification[] = [];
       snapshot.forEach((doc) => {
@@ -2717,7 +2717,8 @@ export default function App() {
         const snap = await getDocs(query(
           collection(db, "friend_requests"),
           where("receiverId", "==", auth.currentUser.uid),
-          where("status", "==", "pending")
+          where("status", "==", "pending"),
+          limit(500)
         ));
         
         let foundRealReq = false;
@@ -2781,8 +2782,8 @@ export default function App() {
     if (auth.currentUser) {
       try {
         const [sentSnap, receivedSnap] = await Promise.all([
-          getDocs(query(collection(db, "friend_requests"), where("senderId", "==", auth.currentUser.uid))),
-          getDocs(query(collection(db, "friend_requests"), where("receiverId", "==", auth.currentUser.uid)))
+          getDocs(query(collection(db, "friend_requests"), where("senderId", "==", auth.currentUser.uid), limit(500))),
+          getDocs(query(collection(db, "friend_requests"), where("receiverId", "==", auth.currentUser.uid), limit(500)))
         ]);
         for (const docSnap of [...sentSnap.docs, ...receivedSnap.docs]) {
           const d = docSnap.data();
@@ -3930,22 +3931,28 @@ export default function App() {
       }
 
       // 4. Usuwanie powiadomień powiązanych (notifications - jako odbiorca i jako nadawca)
+      // audit C16: list now requires request.query.limit -- paginate in
+      // batches instead of one unbounded fetch.
       try {
-        const notifSnap = await getDocs(query(collection(db, "notifications"), where("recipientId", "==", userId)));
-        for (const docSnap of notifSnap.docs) {
-          await deleteDoc(doc(db, "notifications", docSnap.id));
-        }
+        let notifBatchSize = 0;
+        do {
+          const notifSnap = await getDocs(query(collection(db, "notifications"), where("recipientId", "==", userId), limit(500)));
+          notifBatchSize = notifSnap.docs.length;
+          for (const docSnap of notifSnap.docs) {
+            await deleteDoc(doc(db, "notifications", docSnap.id));
+          }
+        } while (notifBatchSize === 500);
       } catch (err) {
         console.error("Błąd podczas usuwania powiadomień:", err);
       }
 
       // 5. Usuwanie zaproszeń do znajomych (friend_requests - wysłane i odebrane)
       try {
-        const friendReqsSent = await getDocs(query(collection(db, "friend_requests"), where("senderId", "==", userId)));
+        const friendReqsSent = await getDocs(query(collection(db, "friend_requests"), where("senderId", "==", userId), limit(500)));
         for (const docSnap of friendReqsSent.docs) {
           await deleteDoc(doc(db, "friend_requests", docSnap.id));
         }
-        const friendReqsRecv = await getDocs(query(collection(db, "friend_requests"), where("receiverId", "==", userId)));
+        const friendReqsRecv = await getDocs(query(collection(db, "friend_requests"), where("receiverId", "==", userId), limit(500)));
         for (const docSnap of friendReqsRecv.docs) {
           await deleteDoc(doc(db, "friend_requests", docSnap.id));
         }
