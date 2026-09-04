@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from "react";
 import {
   collection,
+  query,
+  where,
+  limit,
   onSnapshot,
   doc,
   deleteDoc,
@@ -461,41 +464,44 @@ function DuelsManager({ onOpenNotifications }: { onOpenNotifications: (msg: stri
 
   // Sync disputed duels
   useEffect(() => {
-    const q = collection(db, "duels");
+    // audit I3: this used to listen to the entire duels collection (a
+    // variable literally named `q` that was just collection(db, "duels")
+    // with no query applied) and filter to disputed ones in memory --
+    // every admin session downloaded every duel in the app, active or
+    // completed, just to find the handful actually in dispute.
+    const q = query(collection(db, "duels"), where("status", "==", "disputed"), limit(100));
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const loadedDuels: FirestoreDuel[] = [];
       snapshot.forEach((doc) => {
         const d = doc.data();
-        if (d.status === "disputed") {
-          loadedDuels.push({
-            id: doc.id,
-            player1Id: d.player1Id || "",
-            player1Name: d.player1Name || "Gracz 1",
-            player1Nickname: d.player1Nickname || "gracz1",
-            player1Avatar: d.player1Avatar || "",
-            player1Level: d.player1Level || 1,
-            player1Progress: d.player1Progress || 0,
-            player2Id: d.player2Id || "",
-            player2Name: d.player2Name || "Gracz 2",
-            player2Nickname: d.player2Nickname || "gracz2",
-            player2Avatar: d.player2Avatar || "",
-            player2Level: d.player2Level || 1,
-            player2Progress: d.player2Progress || 0,
-            challengeTitle: d.challengeTitle || "Wyzwanie",
-            category: d.category || "Ogólne",
-            xpPool: d.xpPool || 0,
-            player1XpBet: d.player1XpBet || 0,
-            player2XpBet: d.player2XpBet || 0,
-            physicalStakes: d.physicalStakes || [],
-            status: d.status || "disputed",
-            winnerId: d.winnerId || "",
-            winnerName: d.winnerName || "",
-            createdAt: d.createdAt,
-            updatedAt: d.updatedAt,
-            disputeReason: d.disputeReason || "",
-            disputeReportedBy: d.disputeReportedBy || ""
-          });
-        }
+        loadedDuels.push({
+          id: doc.id,
+          player1Id: d.player1Id || "",
+          player1Name: d.player1Name || "Gracz 1",
+          player1Nickname: d.player1Nickname || "gracz1",
+          player1Avatar: d.player1Avatar || "",
+          player1Level: d.player1Level || 1,
+          player1Progress: d.player1Progress || 0,
+          player2Id: d.player2Id || "",
+          player2Name: d.player2Name || "Gracz 2",
+          player2Nickname: d.player2Nickname || "gracz2",
+          player2Avatar: d.player2Avatar || "",
+          player2Level: d.player2Level || 1,
+          player2Progress: d.player2Progress || 0,
+          challengeTitle: d.challengeTitle || "Wyzwanie",
+          category: d.category || "Ogólne",
+          xpPool: d.xpPool || 0,
+          player1XpBet: d.player1XpBet || 0,
+          player2XpBet: d.player2XpBet || 0,
+          physicalStakes: d.physicalStakes || [],
+          status: d.status || "disputed",
+          winnerId: d.winnerId || "",
+          winnerName: d.winnerName || "",
+          createdAt: d.createdAt,
+          updatedAt: d.updatedAt,
+          disputeReason: d.disputeReason || "",
+          disputeReportedBy: d.disputeReportedBy || ""
+        });
       });
       setDisputedDuels(loadedDuels);
       setLoading(false);

@@ -640,7 +640,12 @@ service cloud.firestore {
 
     // M. Duels (1v1 PvP)
     match /duels/{duelId} {
-      allow read, list: if isSignedIn();
+      allow get: if isSignedIn();
+      // audit I3: was `allow read, list` (read = get+list combined) with no
+      // cap on list -- a client query with no where clause and no limit
+      // could pull the entire collection in one shot. Matches the cap
+      // already used on /users, /posts, /notifications.
+      allow list: if isSignedIn() && request.query.limit <= 100;
       // Client creation is gone (audit B11/B12): the old direct addDoc()
       // deducted the challenger's stake and created the duel as two separate,
       // uncoordinated writes (no rollback if the second failed), and the old

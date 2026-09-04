@@ -33,6 +33,7 @@ import {
   query,
   where,
   or,
+  orderBy,
   onSnapshot,
   doc,
   updateDoc,
@@ -209,49 +210,58 @@ export default function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreen
     const uid = auth.currentUser.uid;
 
     const duelsRef = collection(db, "duels");
+
+    // audit I3: this used to listen to the entire duels collection with no
+    // filter just to derive "my duels" by filtering client-side -- every
+    // signed-in user downloaded every duel in the app (including strangers'
+    // stakes and nicknames) on every load, and every write to any duel
+    // re-sent the whole snapshot to every connected client. `q` was already
+    // built correctly (server-side filtered to just this user) and simply
+    // never used.
     const q = query(
       duelsRef,
       or(where("player1Id", "==", uid), where("player2Id", "==", uid))
     );
-
-    // Set up a listener for ALL duels to construct the friends feed
-    const unsubscribeAll = onSnapshot(duelsRef, (snapshot) => {
+    const unsubscribeMine = onSnapshot(q, (snapshot) => {
       const list: FirestoreDuel[] = [];
       snapshot.forEach((docSnap) => {
         list.push({ id: docSnap.id, ...docSnap.data() } as FirestoreDuel);
       });
-      
       list.sort((a, b) => {
         const dateA = a.updatedAt || a.createdAt || "";
         const dateB = b.updatedAt || b.createdAt || "";
         return dateB.localeCompare(dateA);
       });
-
-      const active = list.filter(d => 
-        (d.player1Id === uid || d.player2Id === uid) && 
-        d.status !== "completed"
-      );
-      
-      const completed = list.filter(d => 
-        (d.player1Id === uid || d.player2Id === uid) && 
-        d.status === "completed"
-      );
-
-      const friends = list.filter(d => 
-        d.player1Id !== uid && 
-        d.player2Id !== uid
-      );
-
-      setActiveDuels(active);
-      setMyCompletedDuels(completed);
-      setFriendsDuels(friends);
+      setActiveDuels(list.filter(d => d.status !== "completed"));
+      setMyCompletedDuels(list.filter(d => d.status === "completed"));
       setLoading(false);
     }, (error) => {
       handleFirestoreError(error, OperationType.GET, "duels");
       setLoading(false);
     });
 
-    return () => unsubscribeAll();
+    // "Friends' duels" feed: properly scoping this to actual friends would
+    // need a nickname -> uid resolution layer (friendsList here is
+    // nicknames, not uids -- see audit I4), which is a separate piece of
+    // work. In the meantime this is capped to the 50 most recently updated
+    // duels among everyone else's, instead of the entire collection
+    // unbounded, so cost/exposure no longer scales with the whole user base.
+    const friendsQuery = query(duelsRef, orderBy("updatedAt", "desc"), limit(50));
+    const unsubscribeFriends = onSnapshot(friendsQuery, (snapshot) => {
+      const friends: FirestoreDuel[] = [];
+      snapshot.forEach((docSnap) => {
+        const d = { id: docSnap.id, ...docSnap.data() } as FirestoreDuel;
+        if (d.player1Id !== uid && d.player2Id !== uid) friends.push(d);
+      });
+      setFriendsDuels(friends);
+    }, (error) => {
+      handleFirestoreError(error, OperationType.GET, "duels");
+    });
+
+    return () => {
+      unsubscribeMine();
+      unsubscribeFriends();
+    };
   }, []);
 
   const getCategoryForChallenge = (challenge: string): string => {
