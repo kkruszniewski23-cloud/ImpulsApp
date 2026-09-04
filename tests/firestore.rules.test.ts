@@ -372,6 +372,82 @@ describe("audit C9 -- notifications create had no sender binding", () => {
   });
 });
 
+function notificationPayload(overrides: Record<string, unknown> = {}) {
+  return {
+    recipientId: USER_B,
+    senderId: USER_A,
+    senderName: "User A",
+    type: "comment",
+    postId: "post-1",
+    postContentSnippet: "hi",
+    read: false,
+    createdAt: new Date().toISOString(),
+    ...overrides,
+  };
+}
+
+describe("audit C16 -- write-rate-limiting for notifications/posts/deletions_feedback", () => {
+  it("rejects a rate_limits write with a backdated (not request.time) timestamp", async () => {
+    const { Timestamp } = await import("firebase/firestore");
+    await assertFails(
+      asUser(USER_A)
+        .collection("rate_limits")
+        .doc(USER_A)
+        .set({ lastNotificationAt: Timestamp.fromDate(new Date(0)) })
+    );
+  });
+
+  it("rejects a rate_limits write to an unknown field", async () => {
+    const { serverTimestamp } = await import("firebase/firestore");
+    await assertFails(
+      asUser(USER_A).collection("rate_limits").doc(USER_A).set({ somethingElse: serverTimestamp() })
+    );
+  });
+
+  it("allows the first notification create with no rate_limits doc yet", async () => {
+    const { writeBatch, doc: docRef, collection: coll, serverTimestamp } = await import("firebase/firestore");
+    const db = asUser(USER_A);
+    const batch = writeBatch(db);
+    batch.set(docRef(coll(db, "notifications"), "n1"), notificationPayload());
+    batch.set(docRef(db, "rate_limits", USER_A), { lastNotificationAt: serverTimestamp() }, { merge: true });
+    await assertSucceeds(batch.commit());
+  });
+
+  it("blocks a second notification create within the 3s cooldown", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("rate_limits").doc(USER_A).set({ lastNotificationAt: new Date() });
+    });
+    await assertFails(asUser(USER_A).collection("notifications").add(notificationPayload()));
+  });
+
+  it("allows a notification create once the cooldown has passed", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("rate_limits").doc(USER_A).set({ lastNotificationAt: new Date(Date.now() - 10000) });
+    });
+    await assertSucceeds(asUser(USER_A).collection("notifications").add(notificationPayload()));
+  });
+
+  it("blocks a second post create within the 10s cooldown", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("rate_limits").doc(USER_A).set({ lastPostAt: new Date() });
+    });
+    await assertFails(
+      asUser(USER_A)
+        .collection("posts")
+        .add({ authorId: USER_A, authorName: "User A", content: "hi", visibility: "public", audience: [], createdAt: new Date().toISOString() })
+    );
+  });
+
+  it("blocks a second deletions_feedback create within the 30s cooldown", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("rate_limits").doc(USER_A).set({ lastDeletionFeedbackAt: new Date() });
+    });
+    await assertFails(
+      asUser(USER_A).collection("deletions_feedback").add({ reason: "too hard", createdAt: new Date().toISOString() })
+    );
+  });
+});
+
 describe("audit C10 -- post visibility (private/friends) was never enforced server-side", () => {
   it("blocks a non-friend from reading another user's private post", async () => {
     await seedPost("post-1", { authorId: USER_A, visibility: "private", audience: [USER_A] });

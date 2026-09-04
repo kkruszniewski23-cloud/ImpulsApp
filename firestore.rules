@@ -35,6 +35,21 @@ service cloud.firestore {
       return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    // audit C16: per-user write-rate-limiting for the collections any
+    // signed-in user can create documents in that reach OTHER people
+    // (notifications, posts) or cost real analytics/moderation attention
+    // (deletions_feedback) -- nothing capped how often one account could
+    // create these. rate_limits/{uid} holds one timestamp per limited
+    // collection; passesRateLimit reads it via get() (a fresh doc means no
+    // prior write, so it passes) and the matching create rule below also
+    // requires the client write that same field as serverTimestamp() (rules
+    // resolve that sentinel to request.time), so the client can't lie about
+    // when it last wrote to reset its own cooldown.
+    function passesRateLimit(field, cooldown) {
+      return !exists(/databases/$(database)/documents/rate_limits/$(request.auth.uid))
+        || request.time > get(/databases/$(database)/documents/rate_limits/$(request.auth.uid)).data.get(field, timestamp.date(1970, 1, 1)) + cooldown;
+    }
+
     // Validation Helpers
     function isValidUserPublic(data) {
       return (!data.keys().hasAny(['name']) || (data.name is string && data.name.size() <= 500))
@@ -398,9 +413,13 @@ service cloud.firestore {
         || resource.data.get('audience', []).hasAny([request.auth.uid])
       );
 
+      // 10s cooldown (audit C16): the client batches this create with a
+      // rate_limits/{uid}.lastPostAt write (see App.tsx handleAddPost /
+      // handlePublishAutomaticReflectionPost).
       allow create: if isSignedIn() && isValidId(postId)
                     && request.resource.data.authorId == request.auth.uid
-                    && isValidFeedPost(request.resource.data);
+                    && isValidFeedPost(request.resource.data)
+                    && passesRateLimit('lastPostAt', duration.value(10, 's'));
 
       allow update: if isSignedIn() && isValidId(postId) && (
         // Tier 1: Author updating original post. audience must be able to
@@ -506,8 +525,15 @@ service cloud.firestore {
       // itself is still just a display string -- fully closing the
       // impersonation gap needs these generated server-side only (a Cloud
       // Function trigger), which is a larger migration tracked as follow-up.
+      //
+      // 3s cooldown (audit C16): the client batches this create with a
+      // rate_limits/{uid}.lastNotificationAt write (see App.tsx) -- loose
+      // enough that a normal user commenting on several different friends'
+      // posts in quick succession still goes through, tight enough to kill
+      // a scripted blast loop.
       allow create: if isSignedIn() && isValidId(notificationId) && isValidInAppNotification(request.resource.data)
-                    && request.resource.data.senderId == request.auth.uid;
+                    && request.resource.data.senderId == request.auth.uid
+                    && passesRateLimit('lastNotificationAt', duration.value(3, 's'));
       allow update: if isSignedIn() && isValidId(notificationId) && resource.data.recipientId == request.auth.uid
                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
       allow delete: if isSignedIn() && isValidId(notificationId) && resource.data.recipientId == request.auth.uid;
@@ -552,8 +578,15 @@ service cloud.firestore {
     }
 
     // J. Deletion Feedback Logs
+    // 30s cooldown (audit C16): the legitimate flow writes this exactly
+    // once, right before deleting the account, but nothing tied it to an
+    // actual deletion -- without a limit, one signed-in account could spam
+    // free-text feedback into this admin-facing analytics collection
+    // indefinitely. Client batches this create with a
+    // rate_limits/{uid}.lastDeletionFeedbackAt write.
     match /deletions_feedback/{feedbackId} {
-      allow create: if isSignedIn() && isValidId(feedbackId) && isValidDeletionFeedback(request.resource.data);
+      allow create: if isSignedIn() && isValidId(feedbackId) && isValidDeletionFeedback(request.resource.data)
+                    && passesRateLimit('lastDeletionFeedbackAt', duration.value(30, 's'));
     }
 
     // K. Daily Tasks collection
@@ -625,6 +658,19 @@ service cloud.firestore {
       allow update: if isSignedIn() && resource.data.userId == request.auth.uid && isValidDailyReview(request.resource.data)
                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['energyLevel', 'submittedAt', 'date']);
       allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    // O. Rate limit markers (audit C16). One doc per user; each field is a
+    // timestamp checked by passesRateLimit() above and written as
+    // serverTimestamp() by the client alongside the create it's gating
+    // (see notifications/posts/deletions_feedback below).
+    match /rate_limits/{uid} {
+      allow get: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+                    && request.resource.data.keys().hasOnly(['lastNotificationAt', 'lastPostAt', 'lastDeletionFeedbackAt'])
+                    && (!request.resource.data.keys().hasAny(['lastNotificationAt']) || request.resource.data.lastNotificationAt == request.time)
+                    && (!request.resource.data.keys().hasAny(['lastPostAt']) || request.resource.data.lastPostAt == request.time)
+                    && (!request.resource.data.keys().hasAny(['lastDeletionFeedbackAt']) || request.resource.data.lastDeletionFeedbackAt == request.time);
     }
   }
 }

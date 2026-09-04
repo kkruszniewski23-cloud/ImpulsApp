@@ -2670,7 +2670,7 @@ export default function App() {
         });
 
         // Add real-time in-app notification for the recipient
-        await addDoc(collection(db, "notifications"), {
+        await createNotification({
           recipientId: foundUser.id,
           senderId: auth.currentUser.uid,
           senderName: user?.nickname || user?.name || auth.currentUser?.email?.split("@")[0] || "Użytkownik",
@@ -2735,7 +2735,7 @@ export default function App() {
 
             // Notify the sender that we accepted their request
             if (d.senderId) {
-              await addDoc(collection(db, "notifications"), {
+              await createNotification({
                 recipientId: d.senderId,
                 senderId: auth.currentUser.uid,
                 senderName: user?.nickname || user?.name || auth.currentUser?.email?.split("@")[0] || "Użytkownik",
@@ -2975,7 +2975,7 @@ export default function App() {
         const currentUserUid = auth.currentUser?.uid;
         if (currentUserUid && postAuthorId && postAuthorId !== currentUserUid) {
           const contentSnippet = postContent.length > 40 ? postContent.substring(0, 40) + "..." : postContent;
-          await addDoc(collection(db, "notifications"), {
+          await createNotification({
             recipientId: postAuthorId,
             senderId: currentUserUid,
             senderName: user?.name || "Ktoś",
@@ -2992,6 +2992,33 @@ export default function App() {
       console.error("Failed persisting comment to Firestore:", err);
       handleFirestoreError(err, OperationType.CREATE, `posts/${postId}/comments`);
     }
+  };
+
+  // Creates a post doc while also stamping rate_limits/{uid}.lastPostAt in
+  // the same batch (audit C16, same pattern as createNotification below).
+  const createPost = async (newPost: Record<string, unknown>): Promise<string> => {
+    if (!auth.currentUser) throw new Error("Not authenticated");
+    const postRef = doc(collection(db, "posts"));
+    const batch = writeBatch(db);
+    batch.set(postRef, newPost);
+    batch.set(doc(db, "rate_limits", auth.currentUser.uid), { lastPostAt: serverTimestamp() }, { merge: true });
+    await batch.commit();
+    return postRef.id;
+  };
+
+  // Creates a notification doc while also stamping rate_limits/{uid}.
+  // lastNotificationAt == serverTimestamp() in the same batch -- firestore.
+  // rules (audit C16) requires that timestamp to move forward by the
+  // cooldown window before allowing another notifications/create, and
+  // resolves the serverTimestamp() sentinel to request.time when checking
+  // it, so this single batched write both creates the notification and
+  // proves (to the next call) that this account isn't spamming.
+  const createNotification = async (data: Record<string, unknown>) => {
+    if (!auth.currentUser) return;
+    const batch = writeBatch(db);
+    batch.set(doc(collection(db, "notifications")), data);
+    batch.set(doc(db, "rate_limits", auth.currentUser.uid), { lastNotificationAt: serverTimestamp() }, { merge: true });
+    await batch.commit();
   };
 
   // Resolves the current friendsList (names/nicknames) to actual uids from
@@ -3187,8 +3214,8 @@ export default function App() {
 
     try {
       if (auth.currentUser) {
-        const docRef = await addDoc(collection(db, "posts"), newPost);
-        await fanOutPostToTimelines(docRef.id, newPost);
+        const postId = await createPost(newPost);
+        await fanOutPostToTimelines(postId, newPost);
       }
       triggerAlert("Wpis dodany pomyślnie! 🚀");
     } catch (err) {
@@ -3690,8 +3717,8 @@ export default function App() {
         ...prev
       ]);
 
-      const docRef = await addDoc(collection(db, "posts"), newPost);
-      await fanOutPostToTimelines(docRef.id, newPost);
+      const postId = await createPost(newPost);
+      await fanOutPostToTimelines(postId, newPost);
     } catch (err) {
       console.error(err);
     }
@@ -3897,15 +3924,21 @@ export default function App() {
 
       // Krok 2: Czyszczenie Bazy Danych (Firestore / Cascading database purge)
       
-      // 1. Zapis opinii o usunięciu w deletions_feedback (dla analityki rezygnacji)
+      // 1. Zapis opinii o usunięciu w deletions_feedback (dla analityki
+      // rezygnacji). Batched with a rate_limits/{uid}.lastDeletionFeedbackAt
+      // write (audit C16) -- firestore.rules requires it move forward by
+      // the cooldown before allowing another create here.
       try {
-        const feedbackId = doc(collection(db, "deletions_feedback")).id;
-        await setDoc(doc(db, "deletions_feedback", feedbackId), {
+        const feedbackRef = doc(collection(db, "deletions_feedback"));
+        const feedbackBatch = writeBatch(db);
+        feedbackBatch.set(feedbackRef, {
           reason: reason,
           comments: details || "",
           userId: userId,
           createdAt: new Date().toISOString()
         });
+        feedbackBatch.set(doc(db, "rate_limits", userId), { lastDeletionFeedbackAt: serverTimestamp() }, { merge: true });
+        await feedbackBatch.commit();
       } catch (err) {
         console.warn("Nie udało się zapisać opinii końcowej, kontynuowanie operacji głównej:", err);
       }
