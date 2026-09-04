@@ -60,7 +60,11 @@ export default function CreateDuelModal({
   useEffect(() => {
     if (!isOpen || !auth.currentUser) return;
     
-    const usersRef = collection(db, "users");
+    // audit I4: firestore.rules caps any /users list query at limit <= 50 --
+    // this had no limit() at all, so it was actively rejected
+    // (permission-denied) on every open of this modal, silently caught by
+    // the .catch() below.
+    const usersRef = query(collection(db, "users"), limit(50));
     getDocs(usersRef).then((snapshot) => {
       const map: Record<string, { name: string; nickname: string; avatarUrl: string; totalXP: number }> = {};
       snapshot.forEach((docSnap) => {

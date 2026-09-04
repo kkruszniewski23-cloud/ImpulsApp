@@ -445,7 +445,11 @@ function DuelsManager({ onOpenNotifications }: { onOpenNotifications: (msg: stri
 
   // Fetch usersMap one-time to reduce Firestore billing reads
   useEffect(() => {
-    const usersRef = collection(db, "users");
+    // audit I4: firestore.rules caps any /users list query at limit <= 50 --
+    // this had no limit() at all, so it was actively rejected
+    // (permission-denied) every time the admin panel loaded, silently
+    // caught by the .catch() below.
+    const usersRef = query(collection(db, "users"), limit(50));
     getDocs(usersRef).then((snapshot) => {
       const map: Record<string, { name: string; nickname: string; avatarUrl: string }> = {};
       snapshot.forEach((docSnap) => {

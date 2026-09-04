@@ -132,7 +132,12 @@ export default function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreen
   const [usersMap, setUsersMap] = useState<Record<string, { name: string; nickname: string; avatarUrl: string }>>({});
 
   useEffect(() => {
-    const usersRef = collection(db, "users");
+    // audit I4: firestore.rules caps any /users list query at limit <= 50 --
+    // this had no limit() at all, so it wasn't just expensive, it was
+    // actively rejected (permission-denied) on every load, silently caught
+    // by the .catch() below. Opponent names/avatars in duels have been
+    // falling back to raw uids this whole time.
+    const usersRef = query(collection(db, "users"), limit(50));
     getDocs(usersRef).then((snapshot) => {
       const map: Record<string, { name: string; nickname: string; avatarUrl: string }> = {};
       snapshot.forEach((docSnap) => {
