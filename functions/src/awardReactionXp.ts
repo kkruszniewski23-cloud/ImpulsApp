@@ -99,6 +99,7 @@ export const awardReactionXp = onCall(async (request) => {
         const content = String(post.content || "");
         tx.set(notifRef, {
           recipientId: authorId,
+          senderId: uid,
           senderName: activeNick,
           type: "like",
           postId,

@@ -514,6 +514,36 @@
       },
       "required": ["id", "user_id", "notification_type", "title", "body", "sent_at"]
     },
+    "Habit": {
+      "title": "Habit",
+      "description": "A user's tracked recurring habit with a progressive-overload level/streak.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "currentStreak": {
+          "type": "integer"
+        },
+        "targetValue": {
+          "type": "number"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "level": {
+          "type": "integer"
+        },
+        "lastCompletedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "title", "currentStreak", "targetValue", "unit", "level"]
+    },
     "TimelineItem": {
       "title": "TimelineItem",
       "description": "An entry in a user's chronological feed timeline.",
@@ -655,6 +685,10 @@
     "/notification_logs/{logId}": {
       "schema": "NotificationLog",
       "description": "Sent push notification log history"
+    },
+    "/habits/{habitId}": {
+      "schema": "Habit",
+      "description": "User's tracked recurring habits"
     },
     "/duels/{duelId}": {
       "schema": "Duel",

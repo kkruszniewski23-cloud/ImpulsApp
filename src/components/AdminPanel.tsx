@@ -5,7 +5,8 @@ import {
   doc,
   deleteDoc,
   writeBatch,
-  getDocs
+  getDocs,
+  getDoc
 } from "firebase/firestore";
 import { db, auth, functions, handleFirestoreError, OperationType } from "../firebase";
 import { httpsCallable } from "firebase/functions";
@@ -265,23 +266,34 @@ function PostsManager({ onOpenNotifications }: { onOpenNotifications: (msg: stri
   const handleBanAndDelete = async (report: Report) => {
     setActionInProgress(report.id);
     try {
+      // audit C13: report.authorOfPostId is a field the REPORTER supplied
+      // when filing the report -- isValidReport never checked it, so a
+      // malicious reporter could report their own post but name an
+      // innocent victim's uid as authorOfPostId, getting that victim
+      // banned the moment an admin clicked this button. The only
+      // trustworthy source for "who actually wrote this post" is the post
+      // document itself.
+      if (!report.reportedPostId) {
+        onOpenNotifications("Zgłoszenie nie wskazuje wpisu do usunięcia.");
+        setActionInProgress(null);
+        return;
+      }
+      const postSnap = await getDoc(doc(db, "posts", report.reportedPostId));
+      const realAuthorId = postSnap.exists() ? (postSnap.data().authorId as string | undefined) : undefined;
+
       const batch = writeBatch(db);
-
-      // 1. Delete post
-      if (report.reportedPostId) {
-        batch.delete(doc(db, "posts", report.reportedPostId));
+      batch.delete(doc(db, "posts", report.reportedPostId));
+      if (realAuthorId) {
+        batch.update(doc(db, "users", realAuthorId), { isBanned: true });
       }
-
-      // 2. Ban offending user
-      if (report.authorOfPostId) {
-        batch.update(doc(db, "users", report.authorOfPostId), { isBanned: true });
-      }
-
-      // 3. Delete report
       batch.delete(doc(db, "reports", report.id));
 
       await batch.commit();
-      onOpenNotifications(`Wpis został usunięty, a autor (${report.postAuthor}) został pomyślnie zbanowany.`);
+      onOpenNotifications(
+        realAuthorId
+          ? `Wpis został usunięty, a jego faktyczny autor został pomyślnie zbanowany.`
+          : `Wpis został usunięty. Nie udało się ustalić autentycznego autora (wpis mógł już zostać usunięty), więc nikogo nie zbanowano.`
+      );
     } catch (err) {
       console.error("Failed to execute ban and delete:", err);
       onOpenNotifications("Wystąpił błąd podczas usuwania wpisu i banowania użytkownika.");

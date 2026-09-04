@@ -2,7 +2,18 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // 1. Global Safety Net (Default Deny Catch-all)
+    // 1. Default deny for any path not matched by a rule further down (e.g.
+    // a collection nobody has written a match block for yet -- see audit
+    // C11, where /habits had no block and silently 403'd on everything).
+    //
+    // audit C14: this is NOT a safety net layered "underneath" the specific
+    // rules below -- Firestore allow rules across the whole file OR
+    // together, and a match here can never veto a more specific match
+    // elsewhere. In practice that means: if a collection's own rules below
+    // are too permissive (the exact shape of audit findings C2, C3, C9-C12),
+    // this block does nothing to contain the damage. Every collection's
+    // access control has to be correct on its own; nothing here backstops
+    // a mistake made below.
     match /{document=**} {
       allow read, write: if false;
     }
@@ -92,11 +103,18 @@ service cloud.firestore {
     }
 
     function isValidFeedPost(data) {
+      // audience is intentionally NOT in hasAll() -- posts created before
+      // audit C10 don't have it, and requiring it here would brick every
+      // edit (even to just `content`) on every pre-existing post the
+      // instant this deployed, the same footgun as C1's hasNoPublicPii on
+      // update (see the comment on posts' `get`/`list` below for how reads
+      // stay safe for these older docs via .get('audience', [])).
       return data.keys().hasAll(['authorId', 'authorName', 'content', 'visibility', 'createdAt'])
         && data.authorId is string && data.authorId.size() <= 128
         && data.authorName is string && data.authorName.size() <= 100
         && data.content is string && data.content.size() <= 5000
-        && data.visibility is string && data.visibility.size() <= 20;
+        && data.visibility is string && data.visibility.size() <= 20
+        && (!data.keys().hasAny(['audience']) || (data.audience is list && data.audience.size() <= 2000));
     }
 
     // audit C8: validates one entry appended to a post's embedded `comments`
@@ -126,8 +144,9 @@ service cloud.firestore {
     }
 
     function isValidInAppNotification(data) {
-      return data.keys().hasAll(['recipientId', 'senderName', 'type', 'postId', 'postContentSnippet', 'read', 'createdAt'])
+      return data.keys().hasAll(['recipientId', 'senderId', 'senderName', 'type', 'postId', 'postContentSnippet', 'read', 'createdAt'])
         && data.recipientId is string && data.recipientId.size() <= 128
+        && data.senderId is string && data.senderId.size() <= 128
         && data.senderName is string && data.senderName.size() <= 100
         && data.type is string && data.type.size() <= 30
         && data.postId is string && data.postId.size() <= 128
@@ -176,6 +195,22 @@ service cloud.firestore {
         && data.createdAt is string && data.createdAt.size() <= 100
         && data.authorId is string && data.authorId.size() <= 128
         && data.authorName is string && data.authorName.size() <= 100;
+    }
+
+    // audit C11: the habits collection had no rules match block at all, so
+    // the global deny-all silently rejected every read/write -- App.tsx
+    // already has full Firestore sync code for it (onSnapshot/setDoc/
+    // updateDoc), it just never actually worked, so habit data only ever
+    // survived in localStorage (dc_habits) and reset on every new device.
+    function isValidHabit(data) {
+      return data.keys().hasAll(['userId', 'title', 'currentStreak', 'targetValue', 'unit', 'level'])
+        && data.userId is string && data.userId.size() <= 128
+        && data.title is string && data.title.size() <= 200
+        && data.currentStreak is int
+        && (data.targetValue is int || data.targetValue is float)
+        && data.unit is string && data.unit.size() <= 50
+        && data.level is int
+        && (!data.keys().hasAny(['lastCompletedAt']) || data.lastCompletedAt == null || data.lastCompletedAt is string);
     }
 
     function isValidDailyReview(data) {
@@ -317,16 +352,43 @@ service cloud.firestore {
 
     // B. Posts (Community Feed)
     match /posts/{postId} {
-      allow read, list: if isSignedIn();
+      // Was `if isSignedIn()` regardless of visibility -- the private/
+      // friends split was only ever enforced in Community.tsx's client-side
+      // filtering, so any signed-in user's own direct Firestore query (not
+      // just the app's UI) could read every "private" post from every
+      // account (audit C10). `get` can check the real resource.data
+      // directly; `list` can't (Firestore only allows a list query through
+      // when it can prove every possible result satisfies the rule from the
+      // query's own filters, not by inspecting each returned doc), so each
+      // OR branch here must match a query the client actually issues:
+      // where('visibility','==','public'), where('authorId','==',uid), or
+      // where('audience','array-contains',uid) -- see fetchFeedPage in
+      // App.tsx, which now issues exactly those three instead of one
+      // unfiltered query. .get('audience', []) rather than .audience: posts
+      // created before this fix have no audience field at all, and this
+      // must not throw for those -- they just fail closed (visible only to
+      // their author) until re-saved, rather than erroring.
+      allow get: if isAdmin() || (isSignedIn() && (
+        resource.data.visibility == 'public'
+        || resource.data.authorId == request.auth.uid
+        || resource.data.get('audience', []).hasAny([request.auth.uid])
+      ));
+      allow list: if isSignedIn() && (
+        resource.data.visibility == 'public'
+        || resource.data.authorId == request.auth.uid
+        || resource.data.get('audience', []).hasAny([request.auth.uid])
+      );
 
-      allow create: if isSignedIn() && isValidId(postId) 
-                    && request.resource.data.authorId == request.auth.uid 
+      allow create: if isSignedIn() && isValidId(postId)
+                    && request.resource.data.authorId == request.auth.uid
                     && isValidFeedPost(request.resource.data);
 
       allow update: if isSignedIn() && isValidId(postId) && (
-        // Tier 1: Author updating original post
+        // Tier 1: Author updating original post. audience must be able to
+        // change alongside visibility (handleTogglePostVisibility in
+        // App.tsx recomputes both together) -- see C10 above.
         (resource.data.authorId == request.auth.uid && isValidFeedPost(request.resource.data)
-         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['content', 'category', 'visibility', 'targetGroup'])) ||
+         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['content', 'category', 'visibility', 'audience', 'targetGroup'])) ||
         // Tier 2: Non-authors commenting. Was
         // `hasOnly(['likes', 'commentsCount', 'reactions', 'comments'])` with
         // NO further validation -- any signed-in user could set likes/
@@ -416,7 +478,17 @@ service cloud.firestore {
     match /notifications/{notificationId} {
       allow get: if isSignedIn() && isValidId(notificationId) && resource.data.recipientId == request.auth.uid;
       allow list: if isSignedIn() && resource.data.recipientId == request.auth.uid;
-      allow create: if isSignedIn() && isValidId(notificationId) && isValidInAppNotification(request.resource.data);
+      // Was missing any check binding a notification to its actual creator --
+      // senderName was free text up to 100 chars and recipientId was
+      // unrestricted, so any signed-in user could loop over every uid from
+      // the public users list and blast a notification to each one claiming
+      // to be from "Zespół Impuls" (audit C9). senderId == request.auth.uid
+      // makes the real sender traceable/bannable even though senderName
+      // itself is still just a display string -- fully closing the
+      // impersonation gap needs these generated server-side only (a Cloud
+      // Function trigger), which is a larger migration tracked as follow-up.
+      allow create: if isSignedIn() && isValidId(notificationId) && isValidInAppNotification(request.resource.data)
+                    && request.resource.data.senderId == request.auth.uid;
       allow update: if isSignedIn() && isValidId(notificationId) && resource.data.recipientId == request.auth.uid
                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
       allow delete: if isSignedIn() && isValidId(notificationId) && resource.data.recipientId == request.auth.uid;
@@ -429,10 +501,26 @@ service cloud.firestore {
     }
 
     // H. Friend Requests collection
+    // Was `allow get, list: if isSignedIn()` with no filter at all -- any
+    // signed-in user's own query could list the entire friend graph of
+    // every account (every pending/accepted/rejected request, with real
+    // names and nicknames), and `update` had no hasOnly so a party to a
+    // request could rewrite senderId/receiverId/status to whatever they
+    // wanted (audit C12). get/list are now scoped to sender-or-receiver
+    // (App.tsx's onSnapshot/getDocs calls were split into
+    // where('senderId','==',uid) / where('receiverId','==',uid) queries to
+    // match); update only lets a party move status to accepted/rejected --
+    // senderId/receiverId are immutable once created.
     match /friend_requests/{requestId} {
-      allow get, list: if isSignedIn();
-      allow create: if isSignedIn() && isValidId(requestId) && request.resource.data.senderId == request.auth.uid;
-      allow update, delete: if isSignedIn() && isValidId(requestId) && (resource.data.senderId == request.auth.uid || resource.data.receiverId == request.auth.uid);
+      allow get: if isSignedIn() && (resource.data.senderId == request.auth.uid || resource.data.receiverId == request.auth.uid);
+      allow list: if isSignedIn() && (resource.data.senderId == request.auth.uid || resource.data.receiverId == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(requestId) && request.resource.data.senderId == request.auth.uid
+                    && request.resource.data.receiverId is string && request.resource.data.receiverId.size() <= 128
+                    && request.resource.data.status == 'pending';
+      allow update: if isSignedIn() && isValidId(requestId) && (resource.data.senderId == request.auth.uid || resource.data.receiverId == request.auth.uid)
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+                    && request.resource.data.status in ['accepted', 'rejected'];
+      allow delete: if isSignedIn() && isValidId(requestId) && (resource.data.senderId == request.auth.uid || resource.data.receiverId == request.auth.uid);
     }
 
     // I. Hashed Phones lookup directory - REMOVED (audit C5): the app no longer
@@ -457,6 +545,20 @@ service cloud.firestore {
       allow update: if isSignedIn() && resource.data.user_id == request.auth.uid && isValidDailyTask(request.resource.data)
                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['id', 'user_id', 'task_description', 'date', 'is_completed']);
       allow delete: if isSignedIn() && resource.data.user_id == request.auth.uid;
+    }
+
+    // K2. Habits collection (audit C11)
+    match /habits/{habitId} {
+      allow get: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(habitId) && request.resource.data.userId == request.auth.uid && isValidHabit(request.resource.data);
+      // Only currentStreak/lastCompletedAt/level/targetValue are ever
+      // touched after creation (handleCompleteHabit/handleLevelUpHabit/
+      // handleKeepCurrentHabit/handleResetHabitStreak in App.tsx) --
+      // title/unit/userId are set once at creation and never revised.
+      allow update: if isSignedIn() && isValidId(habitId) && resource.data.userId == request.auth.uid && isValidHabit(request.resource.data)
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['currentStreak', 'lastCompletedAt', 'level', 'targetValue']);
+      allow delete: if isSignedIn() && isValidId(habitId) && resource.data.userId == request.auth.uid;
     }
 
     // L. Notification Logs collection

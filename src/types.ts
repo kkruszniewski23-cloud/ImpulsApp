@@ -161,6 +161,7 @@ export interface LeaderboardEntry {
 export interface InAppNotification {
   id: string;
   recipientId: string;
+  senderId?: string;
   senderName: string;
   type: "like" | "comment" | "report";
   postId: string;

@@ -300,6 +300,265 @@ describe("audit C8 -- Tier 2 post update (likes/comments/reactions) had no valid
   });
 });
 
+async function seedNotification(id: string, data: Record<string, unknown> = {}) {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx
+      .firestore()
+      .collection("notifications")
+      .doc(id)
+      .set({
+        recipientId: USER_B,
+        senderId: USER_A,
+        senderName: "User A",
+        type: "comment",
+        postId: "post-1",
+        postContentSnippet: "hi",
+        read: false,
+        createdAt: new Date().toISOString(),
+        ...data,
+      });
+  });
+}
+
+describe("audit C9 -- notifications create had no sender binding", () => {
+  it("blocks creating a notification with a forged senderId", async () => {
+    await assertFails(
+      asUser(USER_A)
+        .collection("notifications")
+        .add({
+          recipientId: USER_B,
+          senderId: USER_B,
+          senderName: "Zespol Impuls",
+          type: "comment",
+          postId: "post-1",
+          postContentSnippet: "hi",
+          read: false,
+          createdAt: new Date().toISOString(),
+        })
+    );
+  });
+
+  it("blocks creating a notification with no senderId at all", async () => {
+    await assertFails(
+      asUser(USER_A)
+        .collection("notifications")
+        .add({
+          recipientId: USER_B,
+          senderName: "Zespol Impuls",
+          type: "comment",
+          postId: "post-1",
+          postContentSnippet: "hi",
+          read: false,
+          createdAt: new Date().toISOString(),
+        })
+    );
+  });
+
+  it("allows creating a notification whose senderId matches the caller", async () => {
+    await assertSucceeds(
+      asUser(USER_A)
+        .collection("notifications")
+        .add({
+          recipientId: USER_B,
+          senderId: USER_A,
+          senderName: "User A",
+          type: "comment",
+          postId: "post-1",
+          postContentSnippet: "hi",
+          read: false,
+          createdAt: new Date().toISOString(),
+        })
+    );
+  });
+});
+
+describe("audit C10 -- post visibility (private/friends) was never enforced server-side", () => {
+  it("blocks a non-friend from reading another user's private post", async () => {
+    await seedPost("post-1", { authorId: USER_A, visibility: "private", audience: [USER_A] });
+    await assertFails(asUser(USER_B).collection("posts").doc("post-1").get());
+  });
+
+  it("allows the author to read their own private post", async () => {
+    await seedPost("post-1", { authorId: USER_A, visibility: "private", audience: [USER_A] });
+    await assertSucceeds(asUser(USER_A).collection("posts").doc("post-1").get());
+  });
+
+  it("allows anyone signed in to read a public post", async () => {
+    await seedPost("post-1", { authorId: USER_A, visibility: "public", audience: [] });
+    await assertSucceeds(asUser(USER_B).collection("posts").doc("post-1").get());
+  });
+
+  it("blocks a non-friend from reading a friends-only post not in its audience", async () => {
+    await seedPost("post-1", { authorId: USER_A, visibility: "friends", audience: [USER_A] });
+    await assertFails(asUser(USER_B).collection("posts").doc("post-1").get());
+  });
+
+  it("allows a listed friend to read a friends-only post", async () => {
+    await seedPost("post-1", { authorId: USER_A, visibility: "friends", audience: [USER_A, USER_B] });
+    await assertSucceeds(asUser(USER_B).collection("posts").doc("post-1").get());
+  });
+
+  it("still allows reading an old post with no audience field at all (backward compat)", async () => {
+    await seedPost("post-1", { authorId: USER_A, visibility: "public" });
+    await assertSucceeds(asUser(USER_B).collection("posts").doc("post-1").get());
+  });
+
+  it("allows admin to read a private post for moderation", async () => {
+    await seedPost("post-1", { authorId: USER_A, visibility: "private", audience: [USER_A] });
+    await assertSucceeds(asUser("GuPt0JwGrvVRntj5gVAVDcKQZgP2").collection("posts").doc("post-1").get());
+  });
+
+  it("blocks an unconstrained list query (the old loophole)", async () => {
+    await seedPost("post-1", { authorId: USER_A, visibility: "private", audience: [USER_A] });
+    const { query, collection: coll, getDocs } = await import("firebase/firestore");
+    await assertFails(getDocs(query(coll(asUser(USER_B), "posts"))));
+  });
+
+  it("allows the public-scoped list query", async () => {
+    await seedPost("post-1", { authorId: USER_A, visibility: "public", audience: [] });
+    const { query, collection: coll, where, getDocs } = await import("firebase/firestore");
+    await assertSucceeds(getDocs(query(coll(asUser(USER_B), "posts"), where("visibility", "==", "public"))));
+  });
+
+  it("allows the own-posts-scoped list query", async () => {
+    await seedPost("post-1", { authorId: USER_A, visibility: "private", audience: [USER_A] });
+    const { query, collection: coll, where, getDocs } = await import("firebase/firestore");
+    await assertSucceeds(getDocs(query(coll(asUser(USER_A), "posts"), where("authorId", "==", USER_A))));
+  });
+
+  it("allows the audience-array-contains-scoped list query", async () => {
+    await seedPost("post-1", { authorId: USER_A, visibility: "friends", audience: [USER_A, USER_B] });
+    const { query, collection: coll, where, getDocs } = await import("firebase/firestore");
+    await assertSucceeds(getDocs(query(coll(asUser(USER_B), "posts"), where("audience", "array-contains", USER_B))));
+  });
+});
+
+async function seedHabit(id: string, data: Record<string, unknown> = {}) {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx
+      .firestore()
+      .collection("habits")
+      .doc(id)
+      .set({
+        userId: USER_A,
+        title: "Test habit",
+        currentStreak: 0,
+        targetValue: 10,
+        unit: "minut",
+        level: 1,
+        lastCompletedAt: null,
+        ...data,
+      });
+  });
+}
+
+describe("audit C11 -- habits collection had no rules match block at all (always permission-denied)", () => {
+  it("blocks a non-owner from reading another user's habit", async () => {
+    await seedHabit("habit-1");
+    await assertFails(asUser(USER_B).collection("habits").doc("habit-1").get());
+  });
+
+  it("allows the owner to create their own habit", async () => {
+    await assertSucceeds(
+      asUser(USER_A)
+        .collection("habits")
+        .doc("habit-1")
+        .set({ userId: USER_A, title: "Poranna medytacja", currentStreak: 0, targetValue: 15, unit: "minut", level: 1, lastCompletedAt: null })
+    );
+  });
+
+  it("blocks creating a habit for someone else", async () => {
+    await assertFails(
+      asUser(USER_A)
+        .collection("habits")
+        .doc("habit-1")
+        .set({ userId: USER_B, title: "x", currentStreak: 0, targetValue: 15, unit: "minut", level: 1 })
+    );
+  });
+
+  it("allows the owner to update currentStreak/lastCompletedAt", async () => {
+    await seedHabit("habit-1");
+    await assertSucceeds(
+      asUser(USER_A).collection("habits").doc("habit-1").update({ currentStreak: 1, lastCompletedAt: new Date().toISOString() })
+    );
+  });
+
+  it("blocks the owner from renaming the habit's title via update", async () => {
+    await seedHabit("habit-1");
+    await assertFails(asUser(USER_A).collection("habits").doc("habit-1").update({ title: "Renamed" }));
+  });
+
+  it("blocks a non-owner from updating another user's habit", async () => {
+    await seedHabit("habit-1");
+    await assertFails(asUser(USER_B).collection("habits").doc("habit-1").update({ currentStreak: 999 }));
+  });
+});
+
+async function seedFriendRequest(id: string, data: Record<string, unknown> = {}) {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx
+      .firestore()
+      .collection("friend_requests")
+      .doc(id)
+      .set({
+        senderId: USER_A,
+        senderNickname: "usera",
+        receiverId: USER_B,
+        receiverNickname: "userb",
+        status: "pending",
+        createdAt: new Date().toISOString(),
+        ...data,
+      });
+  });
+}
+
+describe("audit C12 -- friend_requests get/list/update had no filter or allowlist", () => {
+  it("blocks an uninvolved user from reading someone else's friend request", async () => {
+    await seedFriendRequest("req-1");
+    const OUTSIDER = "user-c";
+    await assertFails(asUser(OUTSIDER).collection("friend_requests").doc("req-1").get());
+  });
+
+  it("allows the sender to read their own request", async () => {
+    await seedFriendRequest("req-1");
+    await assertSucceeds(asUser(USER_A).collection("friend_requests").doc("req-1").get());
+  });
+
+  it("allows the receiver to read their own request", async () => {
+    await seedFriendRequest("req-1");
+    await assertSucceeds(asUser(USER_B).collection("friend_requests").doc("req-1").get());
+  });
+
+  it("blocks an unconstrained list query (the old loophole -- full friend graph listable)", async () => {
+    await seedFriendRequest("req-1");
+    const { query, collection: coll, getDocs } = await import("firebase/firestore");
+    await assertFails(getDocs(query(coll(asUser("user-c"), "friend_requests"))));
+  });
+
+  it("allows a receiver-scoped list query", async () => {
+    await seedFriendRequest("req-1");
+    const { query, collection: coll, where, getDocs } = await import("firebase/firestore");
+    await assertSucceeds(getDocs(query(coll(asUser(USER_B), "friend_requests"), where("receiverId", "==", USER_B))));
+  });
+
+  it("blocks changing senderId/receiverId on update", async () => {
+    await seedFriendRequest("req-1");
+    await assertFails(
+      asUser(USER_B).collection("friend_requests").doc("req-1").update({ status: "accepted", receiverId: USER_B, senderId: "user-c" })
+    );
+  });
+
+  it("allows the receiver to accept (status only)", async () => {
+    await seedFriendRequest("req-1");
+    await assertSucceeds(asUser(USER_B).collection("friend_requests").doc("req-1").update({ status: "accepted" }));
+  });
+
+  it("blocks setting status to an arbitrary value", async () => {
+    await seedFriendRequest("req-1");
+    await assertFails(asUser(USER_B).collection("friend_requests").doc("req-1").update({ status: "hacked" }));
+  });
+});
+
 describe("audit C3 -- users/{userId}/timeline was `read, write: if isSignedIn()` for anyone", () => {
   it("blocks a non-owner from reading another user's timeline", async () => {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {

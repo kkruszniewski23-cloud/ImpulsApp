@@ -415,7 +415,7 @@ export default function App() {
   // Community collections loaded from API
   const [feedPosts, setFeedPosts] = useState<FeedPost[]>([]);
   const [feedMode, setFeedMode] = useState<"timeline" | "global">("timeline");
-  const [lastTimelineDoc, setLastTimelineDoc] = useState<any | null>(null);
+  const [feedCursors, setFeedCursors] = useState<{ public: any | null; own: any | null; audience: any | null }>({ public: null, own: null, audience: null });
   const [hasMoreFeed, setHasMoreFeed] = useState<boolean>(true);
   const [isLoadingFeedMore, setIsLoadingFeedMore] = useState<boolean>(false);
   const [registeredUsers, setRegisteredUsers] = useState<{ id?: string; name: string; nickname: string; level: number; xp?: number; streak?: number; category: string; friends?: string[]; avatarUrl?: string; isBanned?: boolean; premiumPlan?: string; isPremium?: boolean }[]>([]);
@@ -876,9 +876,16 @@ export default function App() {
       console.error("Failed to sync registered users:", error);
     });
 
-    // 4. Live sync of friend requests
-    const requestsQuery = collection(db, "friend_requests");
-    const unsubscribeRequests = onSnapshot(requestsQuery, (snapshot) => {
+    // 4. Live sync of friend requests. Was one onSnapshot over the whole
+    // unfiltered collection, filtered client-side to "mine" -- any
+    // signed-in user's own direct query could list the entire friend graph
+    // of every account (audit C12). firestore.rules now only allows list
+    // queries firestore can prove are scoped to the caller, so this is two
+    // listeners (as sender, as receiver) merged the same way the single
+    // unfiltered snapshot used to be filtered.
+    let sentDocsById = new Map<string, any>();
+    let receivedDocsById = new Map<string, any>();
+    const recomputeFriendState = () => {
       const sent: string[] = [];
       const received: string[] = [];
       const dbFriends: string[] = [];
@@ -890,12 +897,9 @@ export default function App() {
         return;
       }
 
-      snapshot.forEach((doc) => {
-        const d = doc.data();
+      for (const d of [...sentDocsById.values(), ...receivedDocsById.values()]) {
         const sNick = (d.senderNickname || "").trim().toLowerCase();
         const rNick = (d.receiverNickname || "").trim().toLowerCase();
-        const sName = d.senderName || sNick;
-        const rName = d.receiverName || rNick;
 
         if (d.status === "pending") {
           if (d.senderId === currentUid || (sNick && sNick === currentNick)) {
@@ -912,21 +916,37 @@ export default function App() {
             if (sNick) dbFriends.push(sNick);
           }
         }
-      });
+      }
       setSentRequests(sent);
       setReceivedRequests(received);
 
       if (currentUid) {
         setFriendsList([...new Set(dbFriends)]);
       }
-    }, (error) => {
-      console.error("Failed to sync friend requests:", error);
-    });
+    };
+
+    const unsubscribeRequestsSent = onSnapshot(
+      query(collection(db, "friend_requests"), where("senderId", "==", auth.currentUser.uid)),
+      (snapshot) => {
+        sentDocsById = new Map(snapshot.docs.map(d => [d.id, d.data()]));
+        recomputeFriendState();
+      },
+      (error) => console.error("Failed to sync sent friend requests:", error)
+    );
+    const unsubscribeRequestsReceived = onSnapshot(
+      query(collection(db, "friend_requests"), where("receiverId", "==", auth.currentUser.uid)),
+      (snapshot) => {
+        receivedDocsById = new Map(snapshot.docs.map(d => [d.id, d.data()]));
+        recomputeFriendState();
+      },
+      (error) => console.error("Failed to sync received friend requests:", error)
+    );
 
     return () => {
       unsubscribeOwnUser();
       unsubscribeUsers();
-      unsubscribeRequests();
+      unsubscribeRequestsSent();
+      unsubscribeRequestsReceived();
     };
   }, [isRegistered, user]);
 
@@ -2652,6 +2672,7 @@ export default function App() {
         // Add real-time in-app notification for the recipient
         await addDoc(collection(db, "notifications"), {
           recipientId: foundUser.id,
+          senderId: auth.currentUser.uid,
           senderName: user?.nickname || user?.name || auth.currentUser?.email?.split("@")[0] || "Użytkownik",
           type: "friend_request",
           postId: "",
@@ -2690,8 +2711,12 @@ export default function App() {
 
     if (auth.currentUser) {
       try {
+        // audit C12: scoped to receiverId==me so this query stays provable
+        // against firestore.rules -- it used to fetch every pending request
+        // in the whole collection and filter client-side.
         const snap = await getDocs(query(
-          collection(db, "friend_requests"), 
+          collection(db, "friend_requests"),
+          where("receiverId", "==", auth.currentUser.uid),
           where("status", "==", "pending")
         ));
         
@@ -2711,6 +2736,7 @@ export default function App() {
             if (d.senderId) {
               await addDoc(collection(db, "notifications"), {
                 recipientId: d.senderId,
+                senderId: auth.currentUser.uid,
                 senderName: user?.nickname || user?.name || auth.currentUser?.email?.split("@")[0] || "Użytkownik",
                 type: "friend_accept",
                 postId: "",
@@ -2749,11 +2775,16 @@ export default function App() {
     feedback.warning();
     feedback.playWarning();
 
-    // Clean any corresponding active friend requests on both sides (accepted or pending)
+    // Clean any corresponding active friend requests on both sides (accepted
+    // or pending). audit C12: two scoped queries (as sender, as receiver)
+    // instead of one unfiltered fetch of the whole collection.
     if (auth.currentUser) {
       try {
-        const snap = await getDocs(collection(db, "friend_requests"));
-        for (const docSnap of snap.docs) {
+        const [sentSnap, receivedSnap] = await Promise.all([
+          getDocs(query(collection(db, "friend_requests"), where("senderId", "==", auth.currentUser.uid))),
+          getDocs(query(collection(db, "friend_requests"), where("receiverId", "==", auth.currentUser.uid)))
+        ]);
+        for (const docSnap of [...sentSnap.docs, ...receivedSnap.docs]) {
           const d = docSnap.data();
           const sNick = (d.senderNickname || "").trim().toLowerCase();
           const rNick = (d.receiverNickname || "").trim().toLowerCase();
@@ -2945,6 +2976,7 @@ export default function App() {
           const contentSnippet = postContent.length > 40 ? postContent.substring(0, 40) + "..." : postContent;
           await addDoc(collection(db, "notifications"), {
             recipientId: postAuthorId,
+            senderId: currentUserUid,
             senderName: user?.name || "Ktoś",
             type: "comment",
             postId: postId,
@@ -2959,6 +2991,17 @@ export default function App() {
       console.error("Failed persisting comment to Firestore:", err);
       handleFirestoreError(err, OperationType.CREATE, `posts/${postId}/comments`);
     }
+  };
+
+  // Resolves the current friendsList (names/nicknames) to actual uids from
+  // registeredUsers. Shared by fanOutPostToTimelines and post creation (the
+  // latter needs it to compute the `audience` field -- audit C10).
+  const resolveFriendUserIds = (): string[] => {
+    return registeredUsers
+      .filter(u => u.id && u.id !== auth.currentUser?.uid && (
+        friendsList.some(f => f.toLowerCase().trim() === u.name?.toLowerCase().trim() || f.toLowerCase().trim() === u.nickname?.toLowerCase().trim())
+      ))
+      .map(u => u.id) as string[];
   };
 
   const fanOutPostToTimelines = async (postId: string, postData: any) => {
@@ -2976,11 +3019,7 @@ export default function App() {
       });
 
       // 2. Find all friends (mapped from friendsList to registeredUsers ids)
-      const friendsUserIds = registeredUsers
-        .filter(u => u.id && u.id !== auth.currentUser?.uid && (
-          friendsList.some(f => f.toLowerCase().trim() === u.name?.toLowerCase().trim() || f.toLowerCase().trim() === u.nickname?.toLowerCase().trim())
-        ))
-        .map(u => u.id) as string[];
+      const friendsUserIds = resolveFriendUserIds();
 
       // 3. Fan out to their timeline subcollections
       for (const friendUid of friendsUserIds) {
@@ -3005,41 +3044,50 @@ export default function App() {
     setIsLoadingFeedMore(true);
     try {
       const limitCount = 50;
-      let postsToResolve: any[] = [];
-      let lastDocToSet: any = null;
-      let hasMoreToSet = false;
+      const uid = auth.currentUser.uid;
 
-      let globalQuery;
-      if (isFirstPage) {
-        globalQuery = query(
-          collection(db, "posts"),
-          orderBy("createdAt", "desc"),
-          limit(limitCount)
-        );
-      } else {
-        if (!lastTimelineDoc) {
-          setIsLoadingFeedMore(false);
-          return;
-        }
-        globalQuery = query(
-          collection(db, "posts"),
-          orderBy("createdAt", "desc"),
-          startAfter(lastTimelineDoc),
-          limit(limitCount)
-        );
-      }
+      // audit C10: a single unfiltered query can no longer pass
+      // firestore.rules (visibility/audience are enforced server-side now),
+      // so the feed is the union of three provably-safe queries: posts
+      // that are public, posts authored by the current user, and posts
+      // whose `audience` array contains the current user (the "friends"
+      // tier). Cursors are tracked per-query so "load more" can resume each
+      // independently.
+      const cursors = isFirstPage ? { public: null, own: null, audience: null } : feedCursors;
 
-      const globalSnap = await getDocs(globalQuery);
-      if (!globalSnap.empty) {
-        lastDocToSet = globalSnap.docs[globalSnap.docs.length - 1];
-        hasMoreToSet = globalSnap.docs.length >= limitCount;
-        globalSnap.forEach(docSnap => {
+      const buildQuery = (constraint: ReturnType<typeof where>, cursor: any) => {
+        const postsRef = collection(db, "posts");
+        return cursor
+          ? query(postsRef, constraint, orderBy("createdAt", "desc"), startAfter(cursor), limit(limitCount))
+          : query(postsRef, constraint, orderBy("createdAt", "desc"), limit(limitCount));
+      };
+
+      const [publicSnap, ownSnap, audienceSnap] = await Promise.all([
+        getDocs(buildQuery(where("visibility", "==", "public"), cursors.public)),
+        getDocs(buildQuery(where("authorId", "==", uid), cursors.own)),
+        getDocs(buildQuery(where("audience", "array-contains", uid), cursors.audience))
+      ]);
+
+      const nextCursors = {
+        public: publicSnap.empty ? cursors.public : publicSnap.docs[publicSnap.docs.length - 1],
+        own: ownSnap.empty ? cursors.own : ownSnap.docs[ownSnap.docs.length - 1],
+        audience: audienceSnap.empty ? cursors.audience : audienceSnap.docs[audienceSnap.docs.length - 1]
+      };
+      setFeedCursors(nextCursors);
+      setHasMoreFeed(
+        publicSnap.docs.length >= limitCount || ownSnap.docs.length >= limitCount || audienceSnap.docs.length >= limitCount
+      );
+
+      const seenIds = new Set<string>();
+      const postsToResolve: any[] = [];
+      for (const snap of [publicSnap, ownSnap, audienceSnap]) {
+        snap.forEach(docSnap => {
+          if (seenIds.has(docSnap.id)) return;
+          seenIds.add(docSnap.id);
           postsToResolve.push({ id: docSnap.id, data: docSnap.data() });
         });
       }
-
-      setLastTimelineDoc(lastDocToSet);
-      setHasMoreFeed(hasMoreToSet);
+      postsToResolve.sort((a, b) => (b.data.createdAt || "").localeCompare(a.data.createdAt || ""));
 
       const resolvedPosts: FeedPost[] = postsToResolve.map((item) => {
         const d = item.data;
@@ -3094,6 +3142,17 @@ export default function App() {
       return;
     }
     const activePseudonim = user?.nickname || user?.name?.toLowerCase().replace(/\s+/g, "") || auth.currentUser?.email?.split("@")[0] || "uzytkownik";
+    // audit C10: visibility alone was never enforced server-side -- any
+    // signed-in user's direct Firestore query could read every "private"
+    // post from every account. `audience` gives firestore.rules something
+    // provable to check for the "friends" tier: the author plus their
+    // friends' uids at post time, matching the same friend-resolution
+    // fanOutPostToTimelines already uses.
+    const audience = visibility === "private"
+      ? [auth.currentUser.uid]
+      : visibility === "friends"
+        ? [auth.currentUser.uid, ...resolveFriendUserIds()]
+        : [];
     const newPost = {
       authorId: auth.currentUser.uid, // STRICT ENFORCEMENT: auth.currentUser.uid only, no fallbacks
       authorName: user?.name || "Krzysztof",
@@ -3106,6 +3165,7 @@ export default function App() {
       commentsCount: 0,
       comments: [],
       visibility,
+      audience,
       createdAt: new Date().toISOString(),
       reactions: {
         like: [],
@@ -3153,7 +3213,16 @@ export default function App() {
     // 2. Persist to Firestore
     try {
       const postRef = doc(db, "posts", postId);
-      await updateDoc(postRef, { visibility: nextVisibility });
+      // audience must move in lockstep with visibility (audit C10) --
+      // otherwise a post switched from "public" to "friends" would keep its
+      // empty audience array and become invisible to everyone including
+      // the author's actual friends.
+      const audience = nextVisibility === "private"
+        ? [auth.currentUser?.uid].filter((v): v is string => !!v)
+        : nextVisibility === "friends"
+          ? [auth.currentUser?.uid, ...resolveFriendUserIds()].filter((v): v is string => !!v)
+          : [];
+      await updateDoc(postRef, { visibility: nextVisibility, audience });
       triggerAlert("Pomyślnie zmieniono widoczność wpisu! 🔒");
     } catch (err) {
       console.error("Failed to update post visibility in Firestore:", err);
@@ -3602,6 +3671,7 @@ export default function App() {
         commentsCount: 0,
         comments: [],
         visibility: "friends" as const,
+        audience: [auth.currentUser.uid, ...resolveFriendUserIds()],
         createdAt: new Date().toISOString(),
         reactions: {
           like: [],
