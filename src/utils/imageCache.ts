@@ -1,9 +1,28 @@
-// Memory cache to keep track of blob URLs during the current session
+// Memory cache to keep track of blob URLs during the current session.
+// audit I8: this had no size cap and revokeObjectURL only ran inside
+// clearAvatarCache(), which nothing ever called -- scrolling a long user
+// list left every avatar's blob URL alive for the rest of the session.
+// MAX_MEMORY_CACHE_ENTRIES bounds it: the oldest (first-inserted, since Map
+// preserves insertion order) entry's object URL is revoked before a new one
+// is added past the cap.
 const memoryCache = new Map<string, string>();
+const MAX_MEMORY_CACHE_ENTRIES = 200;
 // Keep track of URLs that failed to fetch due to CORS or other network issues, so we don't retry them
 const failedUrls = new Set<string>();
 
 const CACHE_NAME = "user-avatars-v1";
+
+function rememberObjectUrl(url: string, objectUrl: string) {
+  if (memoryCache.size >= MAX_MEMORY_CACHE_ENTRIES) {
+    const oldestKey = memoryCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      const oldestUrl = memoryCache.get(oldestKey);
+      if (oldestUrl) URL.revokeObjectURL(oldestUrl);
+      memoryCache.delete(oldestKey);
+    }
+  }
+  memoryCache.set(url, objectUrl);
+}
 
 /**
  * Checks if Cache API is supported in the current environment
@@ -41,7 +60,7 @@ export async function getCachedAvatarUrl(url: string): Promise<string> {
       if (cachedResponse) {
         const blob = await cachedResponse.blob();
         const objectUrl = URL.createObjectURL(blob);
-        memoryCache.set(url, objectUrl);
+        rememberObjectUrl(url, objectUrl);
         return objectUrl;
       }
 
@@ -53,9 +72,17 @@ export async function getCachedAvatarUrl(url: string): Promise<string> {
 
         const blob = await response.blob();
         const objectUrl = URL.createObjectURL(blob);
-        memoryCache.set(url, objectUrl);
+        rememberObjectUrl(url, objectUrl);
         return objectUrl;
       }
+
+      // audit I9: a non-ok response (404/403 -- an expired or deleted
+      // avatar) isn't a thrown exception, so this used to fall through
+      // silently without ever landing in failedUrls. Every subsequent
+      // render calling this for the same broken URL re-fetched it from
+      // scratch -- a ranking list re-rendering 60 times a minute meant 60
+      // requests for one dead avatar.
+      failedUrls.add(url);
     }
   } catch (error) {
     console.warn(`[ImageCache] Failed to cache/fetch: ${url}. Falling back to direct load.`, error);

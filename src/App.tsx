@@ -1150,31 +1150,48 @@ export default function App() {
   }, []);
 
   // Save to local storage when state updates
+  // audit I7: this used to run all ~9 JSON.stringify+setItem calls
+  // synchronously on the main thread on every single change to any of these
+  // 12 dependencies -- typing in a reflection or racking up a long history
+  // could visibly jank the UI, with an uncaught QuotaExceededError as an
+  // unhandled edge case on top. Debounced so a burst of rapid state changes
+  // (e.g. completing a challenge, which touches several of these at once)
+  // coalesces into one write instead of one per change.
+  const localStorageSyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
-    if (user && isRegistered) {
-      localStorage.setItem("dc_user", JSON.stringify(user));
-      localStorage.setItem("dc_stats", JSON.stringify(stats));
-      localStorage.setItem("dc_premium", premiumPlan);
-      localStorage.setItem("dc_email_confirmed", isEmailConfirmed ? "true" : "false");
-      localStorage.setItem("dc_goals", JSON.stringify(goals));
-      localStorage.setItem("dc_habits", JSON.stringify(habits));
-      localStorage.setItem("dc_reflections", JSON.stringify(reflections));
-      localStorage.setItem("dc_payment_plan", paymentPlan);
-      
-      if (currentChallenge) {
-        localStorage.setItem("dc_challenge", JSON.stringify(currentChallenge));
-      } else {
-        localStorage.removeItem("dc_challenge");
+    if (!(user && isRegistered)) return;
+    if (localStorageSyncTimer.current) clearTimeout(localStorageSyncTimer.current);
+    localStorageSyncTimer.current = setTimeout(() => {
+      try {
+        localStorage.setItem("dc_user", JSON.stringify(user));
+        localStorage.setItem("dc_stats", JSON.stringify(stats));
+        localStorage.setItem("dc_premium", premiumPlan);
+        localStorage.setItem("dc_email_confirmed", isEmailConfirmed ? "true" : "false");
+        localStorage.setItem("dc_goals", JSON.stringify(goals));
+        localStorage.setItem("dc_habits", JSON.stringify(habits));
+        localStorage.setItem("dc_reflections", JSON.stringify(reflections));
+        localStorage.setItem("dc_payment_plan", paymentPlan);
+
+        if (currentChallenge) {
+          localStorage.setItem("dc_challenge", JSON.stringify(currentChallenge));
+        } else {
+          localStorage.removeItem("dc_challenge");
+        }
+        if (drawnChallengesThisDay.length > 0) {
+          localStorage.setItem("dc_drawn_challenges", JSON.stringify(drawnChallengesThisDay));
+        } else {
+          localStorage.removeItem("dc_drawn_challenges");
+        }
+        if (history.length > 0) {
+          localStorage.setItem("dc_history", JSON.stringify(history));
+        }
+      } catch (err) {
+        console.error("Failed to sync local backup to localStorage (quota exceeded?):", err);
       }
-      if (drawnChallengesThisDay.length > 0) {
-        localStorage.setItem("dc_drawn_challenges", JSON.stringify(drawnChallengesThisDay));
-      } else {
-        localStorage.removeItem("dc_drawn_challenges");
-      }
-      if (history.length > 0) {
-        localStorage.setItem("dc_history", JSON.stringify(history));
-      }
-    }
+    }, 400);
+    return () => {
+      if (localStorageSyncTimer.current) clearTimeout(localStorageSyncTimer.current);
+    };
   }, [user, stats, currentChallenge, drawnChallengesThisDay, history, isRegistered, premiumPlan, isEmailConfirmed, goals, habits, reflections, paymentPlan]);
 
   // Dynamic 3-day free trial calculation helper
@@ -3262,10 +3279,17 @@ export default function App() {
 
   const handleMarkAllNotificationsRead = async () => {
     try {
+      // audit I5: this used to await one updateDoc per unread notification
+      // sequentially -- 200 unread meant 200 round-trips, and the first
+      // failure aborted the loop, leaving everything after it still unread.
+      // One batch commits all-or-nothing in a single round-trip.
       const unread = notifications.filter(n => !n.read);
-      for (const notif of unread) {
-        await updateDoc(doc(db, "notifications", notif.id), { read: true });
-      }
+      if (unread.length === 0) return;
+      const batch = writeBatch(db);
+      unread.forEach(notif => {
+        batch.update(doc(db, "notifications", notif.id), { read: true });
+      });
+      await batch.commit();
     } catch (err) {
       console.error("Failed to mark all as read:", err);
     }

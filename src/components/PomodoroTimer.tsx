@@ -298,7 +298,16 @@ export default function PomodoroTimer({
   // Web Audio API Synthesis: Play satisfying chime on completion
   const playCompletionChime = () => {
     try {
-      const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
+      // audit I12: this used to open a brand new AudioContext every single
+      // completion and never close it. Chrome caps live AudioContext
+      // instances at roughly 6 -- after that many Pomodoro sessions the
+      // constructor itself starts throwing, silencing the chime. Reuse the
+      // same ref-held context startAmbientSound already maintains below
+      // instead of a throwaway one per call.
+      if (!audioContextRef.current) {
+        audioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)();
+      }
+      const ctx = audioContextRef.current;
       const now = ctx.currentTime;
       
       // Node chains

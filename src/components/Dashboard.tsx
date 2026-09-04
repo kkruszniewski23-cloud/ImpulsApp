@@ -511,14 +511,19 @@ export default function Dashboard({
     };
 
     fetchCompletions();
-    
+
     // Periodically refresh the data to stay live
     const interval = setInterval(fetchCompletions, 15000);
     return () => {
       isMounted = false;
       clearInterval(interval);
     };
-  }, [user?.friends, feedPosts]);
+    // audit I2: fetchCompletions doesn't read feedPosts at all -- it queries
+    // "posts" directly by date range. feedPosts was in this dependency list
+    // anyway, and a fresh array reference on nearly every parent render kept
+    // tearing down and restarting this effect (and its interval) far more
+    // often than every 15s, each restart firing its own immediate query.
+  }, [user?.friends]);
   
   // States for requiring photo/video task confirmation
   const [showProofModal, setShowProofModal] = useState(false);
