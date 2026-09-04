@@ -46,7 +46,11 @@ export const onDuelStakeRaised = onDocumentUpdated({ document: "duels/{duelId}",
     }
 
     const userData = userDoc.data() ?? {};
-    const fcmToken = userData.notification_token || userData.fcmToken;
+    // audit C1: notification_token/fcmToken live in private/pii now, not the
+    // public users doc.
+    const piiDoc = await db.collection("users").doc(targetUserId).collection("private").doc("pii").get();
+    const piiData = piiDoc.data() ?? {};
+    const fcmToken = piiData.notification_token || piiData.fcmToken;
     const notificationsEnabled = userData.notifications_enabled !== false;
 
     if (!fcmToken || !notificationsEnabled) {

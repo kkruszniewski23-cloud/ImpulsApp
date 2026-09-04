@@ -79,10 +79,6 @@
           "type": "string",
           "description": "ISO date string of last system app open"
         },
-        "notification_token": {
-          "type": "string",
-          "description": "FCM or push token register for device"
-        },
         "notification_time": {
           "type": "string",
           "description": "User's preferred hour for receiving reminders (HH:MM format, e.g. '16:00')"
@@ -95,18 +91,6 @@
         "avatarUrl": {
           "type": "string",
           "description": "URL of the user's uploaded avatar or profile picture"
-        },
-        "aiInsight": {
-          "type": "string",
-          "description": "The current smart AI insight generated for this user."
-        },
-        "email": {
-          "type": "string",
-          "description": "The user's email address"
-        },
-        "emailLowercase": {
-          "type": "string",
-          "description": "The user's email address in lowercase format for case-insensitive lookup"
         },
         "isGoldenDay": {
           "type": "boolean",
@@ -162,7 +146,7 @@
     },
     "UserPrivate": {
       "title": "UserPrivate",
-      "description": "Personally Identifiable Information isolated for privacy.",
+      "description": "Personally Identifiable Information isolated for privacy (audit C1: owner-read-only, never exposed via the public UserPublic doc).",
       "type": "object",
       "properties": {
         "email": {
@@ -174,6 +158,18 @@
         },
         "isEmailConfirmed": {
           "type": "boolean"
+        },
+        "notification_token": {
+          "type": "string",
+          "description": "FCM or push token registered for the device"
+        },
+        "fcmToken": {
+          "type": "string",
+          "description": "Alias of notification_token, kept for backward-compatible readers"
+        },
+        "aiInsight": {
+          "type": "string",
+          "description": "The current smart AI insight generated for this user"
         },
         "updatedAt": {
           "type": "string",

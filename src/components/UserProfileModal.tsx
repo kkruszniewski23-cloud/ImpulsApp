@@ -97,7 +97,9 @@ export function getUserProfileData(
     return {
       name: dbUser.name,
       nickname: dbUser.nickname || normalized,
-      email: dbUser.email || `${(dbUser.nickname || dbUser.name).toLowerCase().replace(/\s+/g, ".")}@example.com`,
+      // dbUser comes from the public users list (audit C1: email is no longer
+      // stored there), so this is always the placeholder -- never displayed.
+      email: `${(dbUser.nickname || dbUser.name).toLowerCase().replace(/\s+/g, ".")}@example.com`,
       interests: dbUser.interests || [],
       goals: dbUser.goals || [],
       level: level,

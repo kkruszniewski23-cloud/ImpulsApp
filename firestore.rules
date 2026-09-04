@@ -34,11 +34,8 @@ service cloud.firestore {
         && (!data.keys().hasAny(['photoURL']) || (data.photoURL is string && data.photoURL.size() <= 2000000))
         && (!data.keys().hasAny(['photoUrl']) || (data.photoUrl is string && data.photoUrl.size() <= 2000000))
         && (!data.keys().hasAny(['notification_time']) || (data.notification_time is string && data.notification_time.size() <= 100))
-        && (!data.keys().hasAny(['email']) || (data.email is string && data.email.size() <= 300))
-        && (!data.keys().hasAny(['emailLowercase']) || (data.emailLowercase is string && data.emailLowercase.size() <= 300))
         && (!data.keys().hasAny(['monthlyXp']) || (data.monthlyXp is int || data.monthlyXp is float || data.monthlyXp == null))
         && (!data.keys().hasAny(['lastXpUpdateMonth']) || (data.lastXpUpdateMonth is string || data.lastXpUpdateMonth == null))
-        && (!data.keys().hasAny(['aiInsight']) || (data.aiInsight is string && data.aiInsight.size() <= 10000))
         && (!data.keys().hasAny(['lastCompletedAt']) || (data.lastCompletedAt is timestamp || data.lastCompletedAt is string || data.lastCompletedAt == null))
         && (!data.keys().hasAny(['isGoldenDay']) || (data.isGoldenDay is bool || data.isGoldenDay == null))
         && (!data.keys().hasAny(['xpMultiplier']) || (data.xpMultiplier is int || data.xpMultiplier is float || data.xpMultiplier == null))
@@ -62,6 +59,15 @@ service cloud.firestore {
         && (!data.keys().hasAny(['totalWorkXp']) || (data.totalWorkXp is int || data.totalWorkXp is float || data.totalWorkXp == null));
     }
 
+    // audit C1: email/emailLowercase/phone/notification_token/fcmToken/aiInsight must
+    // never land on the public users/{userId} doc -- that doc is readable by
+    // any signed-in user (get/list), so PII belongs only in
+    // users/{userId}/private/pii, which is owner-read-only. This blocks the
+    // fields outright rather than merely type-checking them if present.
+    function hasNoPublicPii(data) {
+      return !data.keys().hasAny(['email', 'emailLowercase', 'phone', 'notification_token', 'fcmToken', 'aiInsight']);
+    }
+
     // currentChallenge as a whole stays client-writable (drawing a new daily
     // challenge, marking local-only UI fields, etc.), but focusMinutesSpent
     // inside it must not change on the same challenge -- only endFocusSession
@@ -78,7 +84,11 @@ service cloud.firestore {
     // Isolated PII split collection
     function isValidUserPrivate(data) {
       return (!data.keys().hasAny(['email']) || (data.email is string && data.email.size() <= 200))
-        && (!data.keys().hasAny(['isEmailConfirmed']) || data.isEmailConfirmed is bool);
+        && (!data.keys().hasAny(['isEmailConfirmed']) || data.isEmailConfirmed is bool)
+        && (!data.keys().hasAny(['phone']) || (data.phone is string && data.phone.size() <= 30))
+        && (!data.keys().hasAny(['notification_token']) || (data.notification_token is string && data.notification_token.size() <= 4096))
+        && (!data.keys().hasAny(['fcmToken']) || (data.fcmToken is string && data.fcmToken.size() <= 4096))
+        && (!data.keys().hasAny(['aiInsight']) || (data.aiInsight is string && data.aiInsight.size() <= 10000));
     }
 
     function isValidFeedPost(data) {
@@ -171,15 +181,18 @@ service cloud.firestore {
       // Was `allow read: if true` -- the entire user directory (emails, phone
       // numbers, friend graphs, AI-generated insights) was readable by anyone
       // on the internet without an account. Requiring sign-in and capping list
-      // size closes the anonymous bulk-export vector. Fully separating contact
-      // fields (email/phone/notification_token/aiInsight) out of this public
-      // document is a larger follow-up (touches friend-matching + notification
-      // code paths), tracked for the next stage.
+      // size closes the anonymous bulk-export vector. email/emailLowercase/
+      // phone/notification_token/fcmToken/aiInsight are additionally blocked
+      // from ever being written to this doc on create (hasNoPublicPii) and
+      // update (they're simply absent from the update allowlist below) --
+      // they now live only in users/{userId}/private/pii, which is
+      // owner-read-only.
       allow get: if isSignedIn();
       allow list: if isSignedIn() && request.query.limit <= 50;
       allow create: if isOwner(userId) && isValidId(userId)
                     && request.resource.data.keys().hasAll(['name', 'level', 'xp', 'streak'])
                     && isValidUserPublic(request.resource.data)
+                    && hasNoPublicPii(request.resource.data)
                     // New accounts must start unpaid -- premiumPlan/paymentPlan are
                     // otherwise only ever set by the RevenueCat webhook (Admin SDK,
                     // bypasses these rules entirely), never granted by the client.
@@ -201,10 +214,23 @@ service cloud.firestore {
                     // staking (handleAwardXp) and the manual rest-day toggle
                     // still write them directly and haven't been migrated yet
                     // (Milestone D). See Milestone C of the remediation plan.
+                    //
+                    // phone/notification_token/fcmToken/email/emailLowercase/
+                    // aiInsight are deliberately absent too (audit C1) -- they
+                    // moved to users/{userId}/private/pii. This hasOnly()
+                    // already rejects any update that explicitly touches one
+                    // of them; unlike create, this rule does NOT also call
+                    // hasNoPublicPii(request.resource.data) -- that checks the
+                    // whole post-update document, and any account created
+                    // before this migration still has these fields sitting on
+                    // its existing doc until the one-time migration
+                    // (migratePublicUserPii) runs, so that check would reject
+                    // every future update from such an account, not just ones
+                    // touching PII.
                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-                      'name', 'level', 'xp', 'interests', 'goals', 'difficulty', 'ageRange', 'updatedAt', 'badges', 'nickname', 'currentChallenge', 'drawnChallengesThisDay', 'contactsShared', 'phone', 'friends', 'savedQuotes',
-                      'notifications_enabled', 'last_app_open_date', 'notification_token', 'created_at', 'avatarUrl', 'notification_time', 'isBanned', 'email', 'emailLowercase',
-                      'monthlyXp', 'lastXpUpdateMonth', 'aiInsight',
+                      'name', 'level', 'xp', 'interests', 'goals', 'difficulty', 'ageRange', 'updatedAt', 'badges', 'nickname', 'currentChallenge', 'drawnChallengesThisDay', 'contactsShared', 'friends', 'savedQuotes',
+                      'notifications_enabled', 'last_app_open_date', 'created_at', 'avatarUrl', 'notification_time', 'isBanned',
+                      'monthlyXp', 'lastXpUpdateMonth',
                       'isGoldenDay', 'xpMultiplier', 'goldenDayDate', 'weeklyXp', 'lastXpUpdateWeek',
                       'walkthroughCompleted', 'isRestDayActive', 'restDayDate', 'availableRestDays', 'leagueTier', 'leagueGroupId',
                       'photoURL', 'photoUrl'
@@ -225,7 +251,7 @@ service cloud.firestore {
                       && isValidUserPrivate(request.resource.data);
         allow update: if isOwner(userId) && isValidUserPrivate(request.resource.data)
                       && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-                        'email', 'phone', 'isEmailConfirmed', 'updatedAt'
+                        'email', 'phone', 'isEmailConfirmed', 'updatedAt', 'notification_token', 'fcmToken', 'aiInsight'
                       ]);
         allow delete: if isOwner(userId);
       }

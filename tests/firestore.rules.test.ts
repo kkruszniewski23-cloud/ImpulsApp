@@ -118,6 +118,89 @@ describe("audit C1 -- /users was `allow read: if true`", () => {
   });
 });
 
+describe("audit C1 (PII split) -- email/phone/notification_token/fcmToken/aiInsight must never land on the public doc", () => {
+  it("blocks creating an account with email on the public doc", async () => {
+    await assertFails(
+      asUser(USER_A)
+        .collection("users")
+        .doc(USER_A)
+        .set({ name: "x", level: 1, xp: 0, streak: 0, email: "leak@example.com" })
+    );
+  });
+
+  it("blocks creating an account with notification_token on the public doc", async () => {
+    await assertFails(
+      asUser(USER_A)
+        .collection("users")
+        .doc(USER_A)
+        .set({ name: "x", level: 1, xp: 0, streak: 0, notification_token: "fcm-abc" })
+    );
+  });
+
+  it("blocks creating an account with aiInsight on the public doc", async () => {
+    await assertFails(
+      asUser(USER_A)
+        .collection("users")
+        .doc(USER_A)
+        .set({ name: "x", level: 1, xp: 0, streak: 0, aiInsight: "a psychological profile" })
+    );
+  });
+
+  it("blocks the owner from writing email onto their own public doc via update", async () => {
+    await seedUser(USER_A);
+    await assertFails(asUser(USER_A).collection("users").doc(USER_A).update({ email: "leak@example.com" }));
+  });
+
+  it("blocks the owner from writing phone onto their own public doc via update", async () => {
+    await seedUser(USER_A);
+    await assertFails(asUser(USER_A).collection("users").doc(USER_A).update({ phone: "+48123456789" }));
+  });
+
+  it("blocks the owner from writing notification_token onto their own public doc via update", async () => {
+    await seedUser(USER_A);
+    await assertFails(asUser(USER_A).collection("users").doc(USER_A).update({ notification_token: "fcm-abc" }));
+  });
+
+  it("blocks the owner from writing fcmToken onto their own public doc via update", async () => {
+    await seedUser(USER_A);
+    await assertFails(asUser(USER_A).collection("users").doc(USER_A).update({ fcmToken: "fcm-abc" }));
+  });
+
+  it("blocks the owner from writing aiInsight onto their own public doc via update", async () => {
+    await seedUser(USER_A);
+    await assertFails(asUser(USER_A).collection("users").doc(USER_A).update({ aiInsight: "a psychological profile" }));
+  });
+
+  it("allows the owner to store notification_token/aiInsight in private/pii", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("users").doc(USER_A).collection("private").doc("pii").set({
+        email: "a@example.com",
+        isEmailConfirmed: true,
+      });
+    });
+    await assertSucceeds(
+      asUser(USER_A)
+        .collection("users")
+        .doc(USER_A)
+        .collection("private")
+        .doc("pii")
+        .update({ notification_token: "fcm-abc", aiInsight: "a psychological profile" })
+    );
+  });
+
+  it("blocks a non-owner from reading another user's private/pii", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("users").doc(USER_A).collection("private").doc("pii").set({
+        email: "a@example.com",
+        isEmailConfirmed: true,
+        notification_token: "fcm-abc",
+        aiInsight: "a psychological profile",
+      });
+    });
+    await assertFails(asUser(USER_B).collection("users").doc(USER_A).collection("private").doc("pii").get());
+  });
+});
+
 describe("audit B4/B7/C7 -- client could self-grant premium", () => {
   it("blocks creating an account with premiumPlan already 'premium'", async () => {
     await assertFails(

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { UserPreferences, UserStats, Badge, Challenge, Habit } from "../types";
 import { auth, storage, db } from "../firebase";
-import { doc, updateDoc, collection, query, where, getDocs, or } from "firebase/firestore";
+import { doc, updateDoc, setDoc, collection, query, where, getDocs, or } from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { Shield, Award, Calendar, Zap, Sparkles, CheckCircle2, ChevronRight, HelpCircle, Star, Gem, LogOut, Check, Sun, Moon, FileText, ChevronDown, ChevronUp, Info, Heart, Trash2, Bell, Camera, Upload, X, Flame, Lock, MessageSquare, Users, Clock, Brain } from "lucide-react";
 import { CachedImage } from "./CachedImage";
@@ -543,9 +543,13 @@ export default function ProfileView({
       const freshInsight = resData.aiInsight;
 
       if (freshInsight) {
-        // Save to Firestore
-        const userDocRef = doc(db, "users", uid);
-        await updateDoc(userDocRef, { aiInsight: freshInsight });
+        // aiInsight is PII (audit C1: a psychological-profile description) --
+        // it lives in private/pii, not the public users doc, which any
+        // signed-in user can read.
+        await setDoc(doc(db, "users", uid, "private", "pii"), {
+          aiInsight: freshInsight,
+          updatedAt: new Date().toISOString()
+        }, { merge: true });
 
         // Update local analytics data state
         if (analyticsData) {

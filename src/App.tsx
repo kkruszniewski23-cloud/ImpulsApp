@@ -212,6 +212,20 @@ function PaywallScreen({ onSuccess, onDismiss, onLogout }: PaywallScreenProps) {
   );
 }
 
+// audit C1: email/phone/notification_token/aiInsight live only in
+// users/{userId}/private/pii (owner-read-only), never on the public users
+// doc that any signed-in user can get/list. Every login/hydration path pulls
+// them from here instead.
+async function fetchPrivatePii(userId: string): Promise<{ notification_token?: string; aiInsight?: string; phone?: string }> {
+  try {
+    const piiDoc = await getDoc(doc(db, "users", userId, "private", "pii"));
+    return piiDoc.exists() ? piiDoc.data() : {};
+  } catch (err) {
+    console.error("Failed to fetch private/pii doc:", err);
+    return {};
+  }
+}
+
 export default function App() {
   const { isActive: isWalkthroughActive, currentStep: walkthroughStep, steps: walkthroughSteps, nextStep: handleWalkthroughNextStep, startWalkthrough } = useWalkthrough();
 
@@ -453,9 +467,15 @@ export default function App() {
       // 1. Update Firestore user with notifications_enabled status
       await updateDoc(doc(db, "users", uid), {
         notifications_enabled: enabled,
-        notification_token: enabled ? "mock-device-fcm-token-is-active" : "",
         last_app_open_date: new Date().toISOString().split("T")[0] // Oznaczamy otwarcie dzisiaj
       }).catch(e => console.error("Failed to update notification status in Firestore:", e));
+
+      // notification_token is PII (audit C1) -- it lives in private/pii, not
+      // the public users doc, which any signed-in user can read.
+      await setDoc(doc(db, "users", uid, "private", "pii"), {
+        notification_token: enabled ? "mock-device-fcm-token-is-active" : "",
+        updatedAt: new Date().toISOString()
+      }, { merge: true }).catch(e => console.error("Failed to update notification token:", e));
 
       // 2. Synchronizuj lokalnego użytkownika o status zgody
       if (user) {
@@ -645,14 +665,7 @@ export default function App() {
               }).catch(err => console.error("Failed to reset weekly XP for new week on auth state change:", err));
             }
 
-            if (!userData.email || !userData.emailLowercase) {
-              updateDoc(doc(db, "users", userId), {
-                email: firebaseUser.email || "",
-                emailLowercase: (firebaseUser.email || "").trim().toLowerCase(),
-                updatedAt: new Date().toISOString()
-              }).catch(err => console.error("Failed to backfill email on auth state change:", err));
-            }
-
+            const piiData = await fetchPrivatePii(userId);
             const loggedUser: UserPreferences = {
               name: userData.name || firebaseUser.displayName || "Użytkownik",
               nickname: userData.nickname || "",
@@ -666,7 +679,8 @@ export default function App() {
               notifications_enabled: userData.notifications_enabled ?? false,
               last_app_open_date: userData.last_app_open_date || null,
               current_streak: userData.current_streak || 0,
-              notification_token: userData.notification_token || "",
+              notification_token: piiData.notification_token || "",
+              aiInsight: piiData.aiInsight || undefined,
               created_at: userData.created_at || "",
               monthlyXp: userMonthlyXp,
               lastXpUpdateMonth: userLastMonth,
@@ -1543,12 +1557,18 @@ export default function App() {
     try {
       const userId = auth.currentUser.uid;
       const userRef = doc(db, "users", userId);
-      
+
       await updateDoc(userRef, {
         notifications_enabled: enabled,
-        notification_token: enabled ? "mock-device-fcm-token-is-active" : "",
         updatedAt: new Date().toISOString()
       });
+
+      // notification_token is PII (audit C1) -- lives in private/pii, not
+      // the public users doc, which any signed-in user can read.
+      await setDoc(doc(db, "users", userId, "private", "pii"), {
+        notification_token: enabled ? "mock-device-fcm-token-is-active" : "",
+        updatedAt: new Date().toISOString()
+      }, { merge: true });
 
       setUser(prev => prev ? {
         ...prev,
@@ -2172,8 +2192,6 @@ export default function App() {
           avatarUrl: preferences.avatarUrl || "",
           paymentPlan: "none",
           premiumPlan: "free",
-          email: preferences.email,
-          emailLowercase: (preferences.email || "").trim().toLowerCase(),
           updatedAt: new Date().toISOString()
         };
 
@@ -2248,8 +2266,6 @@ export default function App() {
         avatarUrl: tempUser.avatarUrl || "",
         paymentPlan: "none",
         premiumPlan: "free",
-        email: tempUser.email,
-        emailLowercase: (tempUser.email || "").trim().toLowerCase(),
         updatedAt: new Date().toISOString()
       };
 
@@ -2332,6 +2348,7 @@ export default function App() {
       const userDoc = await getDoc(doc(db, "users", userId));
       if (userDoc.exists()) {
         const userData = userDoc.data();
+        const piiData = await fetchPrivatePii(userId);
         const loggedUser: UserPreferences = {
           name: userData.name || firebaseUser.displayName || "Użytkownik",
           nickname: userData.nickname || "",
@@ -2345,7 +2362,8 @@ export default function App() {
           notifications_enabled: userData.notifications_enabled ?? false,
           last_app_open_date: userData.last_app_open_date || null,
           current_streak: userData.current_streak || 0,
-          notification_token: userData.notification_token || "",
+          notification_token: piiData.notification_token || "",
+          aiInsight: piiData.aiInsight || undefined,
           created_at: userData.created_at || ""
         };
         setUser(loggedUser);
@@ -2447,6 +2465,7 @@ export default function App() {
       const userDoc = await getDoc(doc(db, "users", userId));
       if (userDoc.exists()) {
         const userData = userDoc.data();
+        const piiData = await fetchPrivatePii(userId);
         const loggedUser: UserPreferences = {
           name: userData.name || firebaseUser.displayName || "Użytkownik Apple",
           nickname: userData.nickname || "",
@@ -2460,7 +2479,8 @@ export default function App() {
           notifications_enabled: userData.notifications_enabled ?? false,
           last_app_open_date: userData.last_app_open_date || null,
           current_streak: userData.current_streak || 0,
-          notification_token: userData.notification_token || "",
+          notification_token: piiData.notification_token || "",
+          aiInsight: piiData.aiInsight || undefined,
           created_at: userData.created_at || ""
         };
         setUser(loggedUser);
@@ -2543,6 +2563,7 @@ export default function App() {
       
       if (userDoc.exists()) {
         const userData = userDoc.data();
+        const piiData = await fetchPrivatePii(mockUserId);
         const loggedUser: UserPreferences = {
           name: userData.name || name,
           nickname: userData.nickname || email.split("@")[0],
@@ -2556,7 +2577,8 @@ export default function App() {
           notifications_enabled: userData.notifications_enabled ?? false,
           last_app_open_date: userData.last_app_open_date || null,
           current_streak: userData.current_streak || 0,
-          notification_token: userData.notification_token || "",
+          notification_token: piiData.notification_token || "",
+          aiInsight: piiData.aiInsight || undefined,
           created_at: userData.created_at || new Date().toISOString()
         };
         setUser(loggedUser);
@@ -3986,6 +4008,7 @@ export default function App() {
       
       if (userDoc.exists()) {
         const userData = userDoc.data();
+        const piiData = await fetchPrivatePii(userId);
         const loggedUser: UserPreferences = {
           name: userData.name || credentials.user.displayName || "Krzysztof",
           nickname: userData.nickname || "",
@@ -3999,7 +4022,8 @@ export default function App() {
           notifications_enabled: userData.notifications_enabled ?? false,
           last_app_open_date: userData.last_app_open_date || null,
           current_streak: userData.current_streak || 0,
-          notification_token: userData.notification_token || "",
+          notification_token: piiData.notification_token || "",
+          aiInsight: piiData.aiInsight || undefined,
           created_at: userData.created_at || ""
         };
         setUser(loggedUser);

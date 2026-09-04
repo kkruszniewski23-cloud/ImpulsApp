@@ -1,5 +1,5 @@
 import { getMessaging, getToken } from "firebase/messaging";
-import { doc, updateDoc } from "firebase/firestore";
+import { doc, updateDoc, setDoc } from "firebase/firestore";
 import { app, db, auth } from "../firebase";
 
 /**
@@ -47,11 +47,17 @@ export async function requestPushPermission(): Promise<string | null> {
       if (fcmToken) {
         const userRef = doc(db, "users", currentUser.uid);
         await updateDoc(userRef, {
-          notification_token: fcmToken,
-          fcmToken: fcmToken, // supporting both key variants to be extremely resilient
           notifications_enabled: true,
           updatedAt: new Date().toISOString()
         });
+
+        // notification_token/fcmToken are PII (audit C1) -- they live in
+        // private/pii, not the public users doc.
+        await setDoc(doc(db, "users", currentUser.uid, "private", "pii"), {
+          notification_token: fcmToken,
+          fcmToken: fcmToken, // supporting both key variants to be extremely resilient
+          updatedAt: new Date().toISOString()
+        }, { merge: true });
 
         console.log(`[PushNotification] Token FCM pomyślnie zapisany w profilu użytkownika: ${fcmToken}`);
         
