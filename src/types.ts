@@ -142,6 +142,7 @@ export interface FeedPost {
 
 export interface FeedComment {
   id: string;
+  authorId?: string;
   authorName: string;
   content: string;
   timeString: string;

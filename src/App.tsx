@@ -2890,6 +2890,7 @@ export default function App() {
     const timestampStr = new Date().toISOString();
     const newCommentLocal = {
       id: `comment-${Date.now()}`,
+      authorId: auth.currentUser?.uid,
       authorName: user?.name || "Krzysztof",
       content: commentText,
       timeString: "przed chwilą",
@@ -2923,8 +2924,12 @@ export default function App() {
         
         await updateDoc(postRef, {
           commentsCount: currentCommentsCount + 1,
+          // authorId is required by firestore.rules (audit C8) so a comment
+          // can't be appended under someone else's name -- the rule checks
+          // the appended entry's authorId against request.auth.uid.
           comments: [...currentComments, {
             id: newCommentLocal.id,
+            authorId: auth.currentUser.uid,
             authorName: newCommentLocal.authorName,
             content: newCommentLocal.content,
             timeString: "przed chwilą",

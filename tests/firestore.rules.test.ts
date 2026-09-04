@@ -230,6 +230,76 @@ describe("audit C2 -- any signed-in user could delete any post", () => {
   });
 });
 
+describe("audit C8 -- Tier 2 post update (likes/comments/reactions) had no validation", () => {
+  it("blocks a non-author from writing likes directly (awardReactionXp Cloud Function-only now)", async () => {
+    await seedPost("post-1", { authorId: USER_A, likes: 0 });
+    await assertFails(asUser(USER_B).collection("posts").doc("post-1").update({ likes: 999999 }));
+  });
+
+  it("blocks a non-author from writing reactions directly", async () => {
+    await seedPost("post-1", { authorId: USER_A, reactions: {} });
+    await assertFails(
+      asUser(USER_B).collection("posts").doc("post-1").update({ reactions: { like: ["user-b"] } })
+    );
+  });
+
+  it("blocks appending a comment that forges someone else as the author", async () => {
+    await seedPost("post-1", { authorId: USER_A, comments: [], commentsCount: 0 });
+    await assertFails(
+      asUser(USER_B)
+        .collection("posts")
+        .doc("post-1")
+        .update({
+          commentsCount: 1,
+          comments: [{ id: "c1", authorId: USER_A, authorName: "Administrator Impuls", content: "phish" }],
+        })
+    );
+  });
+
+  it("blocks rewriting/deleting existing comments while appending a valid one", async () => {
+    await seedPost("post-1", {
+      authorId: USER_A,
+      comments: [{ id: "c0", authorId: USER_A, authorName: "User A", content: "original" }],
+      commentsCount: 1,
+    });
+    await assertFails(
+      asUser(USER_B)
+        .collection("posts")
+        .doc("post-1")
+        .update({
+          commentsCount: 1,
+          comments: [{ id: "c1", authorId: USER_B, authorName: "User B", content: "replaced everything" }],
+        })
+    );
+  });
+
+  it("blocks a commentsCount that doesn't match the appended comment", async () => {
+    await seedPost("post-1", { authorId: USER_A, comments: [], commentsCount: 0 });
+    await assertFails(
+      asUser(USER_B)
+        .collection("posts")
+        .doc("post-1")
+        .update({
+          commentsCount: 5,
+          comments: [{ id: "c1", authorId: USER_B, authorName: "User B", content: "hi" }],
+        })
+    );
+  });
+
+  it("allows appending exactly one comment with the caller's own authorId", async () => {
+    await seedPost("post-1", { authorId: USER_A, comments: [], commentsCount: 0 });
+    await assertSucceeds(
+      asUser(USER_B)
+        .collection("posts")
+        .doc("post-1")
+        .update({
+          commentsCount: 1,
+          comments: [{ id: "c1", authorId: USER_B, authorName: "User B", content: "hi" }],
+        })
+    );
+  });
+});
+
 describe("audit C3 -- users/{userId}/timeline was `read, write: if isSignedIn()` for anyone", () => {
   it("blocks a non-owner from reading another user's timeline", async () => {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
@@ -329,7 +399,7 @@ describe("audit B4/B7/C7 -- client could self-grant premium", () => {
       asUser(USER_A)
         .collection("users")
         .doc(USER_A)
-        .set({ name: "x", level: 1, xp: 0, streak: 0, premiumPlan: "free" })
+        .set({ name: "x", level: 1, xp: 0, streak: 0, completedCount: 0, premiumPlan: "free" })
     );
   });
 
@@ -341,6 +411,44 @@ describe("audit B4/B7/C7 -- client could self-grant premium", () => {
   it("blocks updating subscriptionCancelled directly", async () => {
     await seedUser(USER_A);
     await assertFails(asUser(USER_A).collection("users").doc(USER_A).update({ subscriptionCancelled: true }));
+  });
+});
+
+describe("audit C7 -- create had no key allowlist or enforced initial values", () => {
+  const base = { name: "x", level: 1, xp: 0, streak: 0, completedCount: 0 };
+
+  it("allows a well-formed create with only the known fields and correct initial values", async () => {
+    await assertSucceeds(asUser(USER_A).collection("users").doc(USER_A).set(base));
+  });
+
+  it("blocks creating with an unknown extra field (e.g. isAdmin)", async () => {
+    await assertFails(
+      asUser(USER_A).collection("users").doc(USER_A).set({ ...base, isAdmin: true })
+    );
+  });
+
+  it("blocks creating with an inflated level", async () => {
+    await assertFails(
+      asUser(USER_A).collection("users").doc(USER_A).set({ ...base, level: 9999 })
+    );
+  });
+
+  it("blocks creating with inflated xp", async () => {
+    await assertFails(
+      asUser(USER_A).collection("users").doc(USER_A).set({ ...base, xp: 1e12 })
+    );
+  });
+
+  it("blocks creating with a non-zero streak", async () => {
+    await assertFails(
+      asUser(USER_A).collection("users").doc(USER_A).set({ ...base, streak: 5 })
+    );
+  });
+
+  it("blocks creating with a non-zero completedCount", async () => {
+    await assertFails(
+      asUser(USER_A).collection("users").doc(USER_A).set({ ...base, completedCount: 10 })
+    );
   });
 });
 

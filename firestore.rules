@@ -99,6 +99,18 @@ service cloud.firestore {
         && data.visibility is string && data.visibility.size() <= 20;
     }
 
+    // audit C8: validates one entry appended to a post's embedded `comments`
+    // array (App.tsx's handleAddComment) -- authorId must match the caller
+    // so nobody can append a comment under someone else's name.
+    function isValidAppendedComment(comment) {
+      return comment is map
+        && comment.keys().hasAll(['id', 'authorId', 'authorName', 'content'])
+        && comment.id is string && comment.id.size() <= 128
+        && comment.authorId == request.auth.uid
+        && comment.authorName is string && comment.authorName.size() <= 100
+        && comment.content is string && comment.content.size() <= 2000;
+    }
+
     function isValidSmartGoal(data) {
       return data.keys().hasAll(['userId', 'title', 'createdAt'])
         && data.userId is string && data.userId.size() <= 128
@@ -189,10 +201,30 @@ service cloud.firestore {
       // owner-read-only.
       allow get: if isSignedIn();
       allow list: if isSignedIn() && request.query.limit <= 50;
+      // Was `hasAll(4 fields) && isValidUserPublic(...)` with no cap on the
+      // key set and no enforced initial values -- isValidUserPublic only
+      // type-checks a field IF present, so a new account could be created
+      // with level: 9999, xp: 1e12, premiumPlan: 'premium' (bypassing the
+      // premiumPlan=='free' check below by omitting it and never having it
+      // corrected), or entirely unknown fields (e.g. isAdmin: true) that no
+      // rule here even knows to look for (audit C7). hasOnly() below caps
+      // creation to exactly the fields the two client signup paths
+      // (handleOnboardingComplete/registerUserInFirebase in App.tsx) send,
+      // and level/xp/streak/completedCount/premiumPlan/paymentPlan must
+      // start at their fixed initial values -- not merely be well-typed.
       allow create: if isOwner(userId) && isValidId(userId)
-                    && request.resource.data.keys().hasAll(['name', 'level', 'xp', 'streak'])
+                    && request.resource.data.keys().hasAll(['name', 'level', 'xp', 'streak', 'completedCount'])
+                    && request.resource.data.keys().hasOnly([
+                      'name', 'nickname', 'nicknameLowercase', 'interests', 'goals', 'ageRange', 'difficulty',
+                      'level', 'xp', 'streak', 'completedCount', 'badges', 'avatarUrl',
+                      'paymentPlan', 'premiumPlan', 'updatedAt'
+                    ])
                     && isValidUserPublic(request.resource.data)
                     && hasNoPublicPii(request.resource.data)
+                    && request.resource.data.level == 1
+                    && request.resource.data.xp == 0
+                    && request.resource.data.streak == 0
+                    && request.resource.data.completedCount == 0
                     // New accounts must start unpaid -- premiumPlan/paymentPlan are
                     // otherwise only ever set by the RevenueCat webhook (Admin SDK,
                     // bypasses these rules entirely), never granted by the client.
@@ -295,8 +327,31 @@ service cloud.firestore {
         // Tier 1: Author updating original post
         (resource.data.authorId == request.auth.uid && isValidFeedPost(request.resource.data)
          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['content', 'category', 'visibility', 'targetGroup'])) ||
-        // Tier 2: Non-authors altering likes, reactions, comments, commentsCount
-        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes', 'commentsCount', 'reactions', 'comments']))
+        // Tier 2: Non-authors commenting. Was
+        // `hasOnly(['likes', 'commentsCount', 'reactions', 'comments'])` with
+        // NO further validation -- any signed-in user could set likes/
+        // reactions/comments to literally anything: forge a comment's
+        // authorName (e.g. impersonating "Administrator Impuls"), wipe or
+        // rewrite the whole discussion, or inflate reaction counts (audit
+        // C8). likes/reactions are gone from this branch entirely now --
+        // awardReactionXp (Admin SDK) is the only writer of those (same
+        // Cloud Function migration that closed audit B8/F3), so the client
+        // never needs to touch them here. comments/commentsCount stay
+        // client-writable (no server migration yet), but only to append
+        // exactly one comment whose authorId matches the caller. Firestore
+        // rules has no list-slicing or +concat, so "every existing comment
+        // survives unmodified" is proven differently: hasAll() requires
+        // each element of the OLD list to be present (by deep equality)
+        // somewhere in the NEW list, and size == old size + 1 means at most
+        // one element could be net-new -- together that rules out both
+        // rewriting an existing comment's content (its exact old value
+        // would no longer be present in the new list) and dropping one
+        // (hasAll would fail) while adding others to mask it.
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['commentsCount', 'comments'])
+         && request.resource.data.commentsCount == resource.data.get('commentsCount', 0) + 1
+         && request.resource.data.comments.size() == resource.data.get('comments', []).size() + 1
+         && request.resource.data.comments.hasAll(resource.data.get('comments', []))
+         && isValidAppendedComment(request.resource.data.comments[request.resource.data.comments.size() - 1]))
       );
 
       // Was `if isSignedIn() && isValidId(postId)` -- no authorId check at
