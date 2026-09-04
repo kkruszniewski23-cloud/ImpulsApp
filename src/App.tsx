@@ -17,7 +17,7 @@ import ForgotPasswordModal from "./components/ForgotPasswordModal";
 import DuelsScreen from "./components/DuelsScreen";
 import { markAppOpened } from "./utils/notificationsService";
 import { requestPushPermission, persistPushDenial } from "./utils/pushNotificationUtils";
-import { getWeekKey, getWarsawMonthKey } from "./utils/dateUtils";
+import { getWeekKey, getWarsawMonthKey, getWarsawDayKey, isGoldenDayForUser } from "./utils/dateUtils";
 import { UserPreferences, UserStats, Challenge, FeedPost, Badge, SmartGoal, GoalStep, DailyReflection, InAppNotification, Habit } from "./types";
 import { Flame, Users, Shield, Award, Gem, Sparkles, LogIn, ChevronRight, Bell, AlertCircle, X, Check, Laptop, Target, Trophy, Zap, Lock, LogOut, RefreshCw, HelpCircle, CheckCircle2 } from "lucide-react";
 import { getApiUrl, isNativeApp, DEFAULT_CLOUD_API_URL } from "./utils/api";
@@ -492,12 +492,16 @@ export default function App() {
 
       // last_app_open_date isn't part of requestPushPermission/persistPushDenial's
       // job -- update it separately regardless of the outcome above.
+      // Warsaw day key (audit G4): sendStreakReminders (Cloud Function) compares
+      // this against getWarsawDayKey(now) -- writing a UTC date here could
+      // disagree by a day right around Warsaw midnight, either suppressing a
+      // reminder that should have fired or sending one that shouldn't have.
+      const todayDate = getWarsawDayKey();
       await updateDoc(doc(db, "users", uid), {
-        last_app_open_date: new Date().toISOString().split("T")[0]
+        last_app_open_date: todayDate
       }).catch(e => console.error("Failed to update last_app_open_date:", e));
 
       // Synchronizuj lokalnego użytkownika o status zgody
-      const todayDate = new Date().toISOString().split("T")[0];
       if (user) {
         setUser({
           ...user,
@@ -630,30 +634,22 @@ export default function App() {
               localStorage.setItem("dc_premium", "free");
             }
 
-            const todayStr = new Date().toDateString();
-            let isGolden = userData.isGoldenDay || false;
-            let multiplier = userData.xpMultiplier || 1;
-            let gDate = userData.goldenDayDate || "";
-
-            if (!gDate || gDate !== todayStr) {
-              const randomChance = Math.random();
-              isGolden = randomChance <= 0.10; // 10% chance
-              multiplier = isGolden ? 3 : 1;
-              gDate = todayStr;
-
-              // Save to Firestore immediately to prevent re-rolling
-              updateDoc(doc(db, "users", userId), {
-                isGoldenDay: isGolden,
-                xpMultiplier: multiplier,
-                goldenDayDate: gDate,
-                updatedAt: new Date().toISOString()
-              }).catch(err => console.error("Failed to initialize golden day on auth load:", err));
-            }
+            // audit B14/G4: this used to roll Math.random() <= 0.10 here AND
+            // separately in checkAndAdvanceDay below, keyed off
+            // toDateString() (device-local day) -- two independent rolls for
+            // the same calendar day could disagree with each other and with
+            // what completeChallenge actually awards server-side (it
+            // recomputes this same hash independently and never trusts
+            // anything stored here). isGoldenDayForUser is a cheap pure
+            // function, so there's nothing to persist or re-roll -- just
+            // compute it fresh, keyed by the real Warsaw calendar day.
+            const isGolden = isGoldenDayForUser(userId, getWarsawDayKey());
+            const multiplier = isGolden ? 3 : 1;
 
             setIsGoldenDay(isGolden);
             setXpMultiplier(multiplier);
 
-            const currentMonthStr = new Date().toISOString().substring(0, 7);
+            const currentMonthStr = getWarsawMonthKey();
             let userMonthlyXp = userData.monthlyXp || 0;
             let userLastMonth = userData.lastXpUpdateMonth || "";
 
@@ -824,7 +820,7 @@ export default function App() {
         triggerAlert("Twoje konto zostało zablokowane za złamanie regulaminu aplikacji.");
         return;
       }
-      const todayStr = new Date().toDateString();
+      const todayStr = getWarsawDayKey();
       const dbIsActive = d.isRestDayActive !== undefined ? !!d.isRestDayActive : (stats.isRestDayActive ?? false);
       const dbRestDayDate = d.restDayDate || stats.restDayDate || "";
       let resolvedIsRestDayActive = dbIsActive;
@@ -1177,7 +1173,7 @@ export default function App() {
       if (parsedStats.totalBodyXp === undefined) parsedStats.totalBodyXp = parsedStats.bodyXp || 0;
       if (parsedStats.totalMindXp === undefined) parsedStats.totalMindXp = parsedStats.mindXp || 0;
       if (parsedStats.totalWorkXp === undefined) parsedStats.totalWorkXp = parsedStats.workXp || 0;
-      const todayStr = new Date().toDateString();
+      const todayStr = getWarsawDayKey();
       if (parsedStats.isRestDayActive && parsedStats.restDayDate && parsedStats.restDayDate !== todayStr) {
         parsedStats.isRestDayActive = false;
         localStorage.setItem("dc_stats", JSON.stringify(parsedStats));
@@ -1865,22 +1861,13 @@ export default function App() {
     existingDrawn: Challenge[] = []
   ) => {
     if (!auth.currentUser) {
-      const todayStr = new Date().toDateString();
+      // audit G4/B14: no localStorage caching needed -- isGoldenDayForUser is
+      // a cheap pure function of (identity, Warsaw calendar day), so it
+      // always gives the same answer for "today" without re-rolling or
+      // persisting anything.
       const mockEmail = customUser.email || "guest@example.com";
-      const savedMockGDate = localStorage.getItem(`mock_gdate_${mockEmail}`);
-      let isGolden = false;
-      let multiplier = 1;
-      if (savedMockGDate === todayStr) {
-        isGolden = localStorage.getItem(`mock_isgolden_${mockEmail}`) === "true";
-        multiplier = Number(localStorage.getItem(`mock_multiplier_${mockEmail}`) || "1");
-      } else {
-        const randomChance = Math.random();
-        isGolden = randomChance <= 0.10;
-        multiplier = isGolden ? 3 : 1;
-        localStorage.setItem(`mock_gdate_${mockEmail}`, todayStr);
-        localStorage.setItem(`mock_isgolden_${mockEmail}`, String(isGolden));
-        localStorage.setItem(`mock_multiplier_${mockEmail}`, String(multiplier));
-      }
+      const isGolden = isGoldenDayForUser(mockEmail, getWarsawDayKey());
+      const multiplier = isGolden ? 3 : 1;
       setIsGoldenDay(isGolden);
       setXpMultiplier(multiplier);
     }
@@ -1916,18 +1903,25 @@ export default function App() {
       return;
     }
 
-    const createdDate = new Date(challengeDateStr).toDateString();
-    const todayDate = new Date().toDateString();
+    // audit G4: was toDateString() (device-local day) on both sides -- a
+    // challenge created late at night could compare as "today" or
+    // "yesterday" depending on the device's timezone, disagreeing with the
+    // server's Warsaw-day-keyed rollover logic (applyXpDelta, completeChallenge).
+    const createdDate = getWarsawDayKey(new Date(challengeDateStr));
+    const todayDate = getWarsawDayKey();
 
     if (createdDate !== todayDate) {
       // It's a new day! Automatically draw/generate a fresh challenge on first login (Option B - Client-side On-demand)
       setCurrentChallenge(null);
       setDrawnChallengesThisDay([]);
-      
-      const randomChance = Math.random();
-      const isGolden = randomChance <= 0.10; // 10% chance
+
+      // audit B14/G4: deterministic hash, not Math.random() -- see the
+      // matching comment on the auth-load golden-day check above.
+      const isGolden = auth.currentUser
+        ? isGoldenDayForUser(auth.currentUser.uid, todayDate)
+        : isGoldenDayForUser(customUser.email || "guest@example.com", todayDate);
       const multiplier = isGolden ? 3 : 1;
-      
+
       setIsGoldenDay(isGolden);
       setXpMultiplier(multiplier);
 
@@ -1955,22 +1949,15 @@ export default function App() {
           await updateDoc(doc(db, "users", auth.currentUser.uid), {
             currentChallenge: null,
             drawnChallengesThisDay: [],
-            isGoldenDay: isGolden,
-            xpMultiplier: multiplier,
-            goldenDayDate: todayDate,
             isRestDayActive: false, // Expire the rest day on new day transition
             updatedAt: new Date().toISOString()
           });
         } catch (e) {
           console.error("Failed to clear old challenge on new day:", e);
         }
-      } else {
-        const mockEmail = customUser.email || "guest@example.com";
-        localStorage.setItem(`mock_gdate_${mockEmail}`, todayDate);
-        localStorage.setItem(`mock_isgolden_${mockEmail}`, String(isGolden));
-        localStorage.setItem(`mock_multiplier_${mockEmail}`, String(multiplier));
       }
-      
+
+
       // Trigger automatic generation based on user preferences in real-time
       await generateNewChallenge(customUser, streakVal, completedCountVal, [], isGolden, multiplier);
     } else {

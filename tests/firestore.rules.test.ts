@@ -857,6 +857,28 @@ describe("audit F1 -- completeChallenge-owned fields are no longer client-writab
   });
 });
 
+describe("audit B14/G4 -- Golden Day fields are no longer client-writable", () => {
+  // completeChallenge recomputes isGoldenDayForUser(uid, dayKey) itself and
+  // never trusted these fields; the client used to roll Math.random() and
+  // persist the result here, which also meant nothing stopped a console
+  // updateDoc({xpMultiplier: 100}). The fields are display-only now, computed
+  // on the fly, never written to Firestore at all.
+  it("blocks a direct client write to isGoldenDay", async () => {
+    await seedUser(USER_A);
+    await assertFails(asUser(USER_A).collection("users").doc(USER_A).update({ isGoldenDay: true }));
+  });
+
+  it("blocks a direct client write to xpMultiplier", async () => {
+    await seedUser(USER_A);
+    await assertFails(asUser(USER_A).collection("users").doc(USER_A).update({ xpMultiplier: 100 }));
+  });
+
+  it("blocks a direct client write to goldenDayDate", async () => {
+    await seedUser(USER_A);
+    await assertFails(asUser(USER_A).collection("users").doc(USER_A).update({ goldenDayDate: "2026-01-01" }));
+  });
+});
+
 describe("audit B8/F3 -- any signed-in user could grant themselves/others arbitrary xp/level", () => {
   it("blocks user A from setting user B's xp directly", async () => {
     await seedUser(USER_B);

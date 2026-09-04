@@ -148,13 +148,27 @@ export function applyXpDelta(
   };
 }
 
-/** Mirrors src/utils/dateUtils.ts getWeekKey -- Monday's date, ISO yyyy-mm-dd. */
+/**
+ * Mirrors src/utils/dateUtils.ts getWeekKey exactly. See that file for the
+ * full rationale (audit G1): the old version used date.getDay()/getDate()
+ * straight off the Date object -- this function runs inside a Cloud
+ * Function, so that's the server's own UTC clock, not Warsaw time. Right
+ * after Warsaw midnight on a Monday, UTC is still Sunday evening, so
+ * applyXpDelta below would keep crediting weeklyXp to the *previous* week
+ * for several hours every week -- a real, server-authoritative bug, not
+ * just a client-side display issue.
+ */
 export function getWeekKey(d: Date = new Date()): string {
-  const date = new Date(d);
-  const day = date.getDay();
-  const diff = date.getDate() - day + (day === 0 ? -6 : 1);
-  const monday = new Date(date.setDate(diff));
-  return monday.toISOString().substring(0, 10);
+  const warsawDayKey = getWarsawDayKey(d);
+  const noonUtc = new Date(`${warsawDayKey}T12:00:00Z`);
+  const dow = noonUtc.getUTCDay();
+  const diff = dow === 0 ? -6 : 1 - dow;
+  const monday = new Date(noonUtc);
+  monday.setUTCDate(monday.getUTCDate() + diff);
+  const y = monday.getUTCFullYear();
+  const m = String(monday.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(monday.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
 }
 
 /** yyyy-mm calendar month key in Europe/Warsaw, not UTC or server-local time. */

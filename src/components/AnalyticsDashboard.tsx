@@ -25,6 +25,7 @@ import { motion } from "motion/react";
 import ActivityHeatmap from "./ActivityHeatmap";
 import DailyBalanceWidget, { Task as BalanceTask, TaskCategory as BalanceTaskCategory } from "./DailyBalanceWidget";
 import { Challenge, UserStats, Habit } from "../types";
+import { getWarsawDayKey } from "../utils/dateUtils";
 
 // TypeScript Interfaces for Analytics Data
 export interface HeatmapDay {
@@ -156,10 +157,11 @@ export default function AnalyticsDashboard({
   };
 
   const balanceTasks: BalanceTask[] = (habits || []).map((h) => {
+    // Warsaw calendar day (audit G4), matching HabitCard.tsx's own check.
     const isCompletedToday = (() => {
       if (!h.lastCompletedAt) return false;
-      const lastDate = new Date(h.lastCompletedAt).toDateString();
-      const today = new Date().toDateString();
+      const lastDate = getWarsawDayKey(new Date(h.lastCompletedAt));
+      const today = getWarsawDayKey();
       return lastDate === today;
     })();
 

@@ -71,9 +71,6 @@ service cloud.firestore {
         && (!data.keys().hasAny(['monthlyXp']) || (data.monthlyXp is int || data.monthlyXp is float || data.monthlyXp == null))
         && (!data.keys().hasAny(['lastXpUpdateMonth']) || (data.lastXpUpdateMonth is string || data.lastXpUpdateMonth == null))
         && (!data.keys().hasAny(['lastCompletedAt']) || (data.lastCompletedAt is timestamp || data.lastCompletedAt is string || data.lastCompletedAt == null))
-        && (!data.keys().hasAny(['isGoldenDay']) || (data.isGoldenDay is bool || data.isGoldenDay == null))
-        && (!data.keys().hasAny(['xpMultiplier']) || (data.xpMultiplier is int || data.xpMultiplier is float || data.xpMultiplier == null))
-        && (!data.keys().hasAny(['goldenDayDate']) || (data.goldenDayDate is string || data.goldenDayDate == null))
         && (!data.keys().hasAny(['weeklyXp']) || (data.weeklyXp is int || data.weeklyXp is float || data.weeklyXp == null))
         && (!data.keys().hasAny(['lastXpUpdateWeek']) || (data.lastXpUpdateWeek is string || data.lastXpUpdateWeek == null))
         && (!data.keys().hasAny(['walkthroughCompleted']) || (data.walkthroughCompleted is bool || data.walkthroughCompleted == null))
@@ -318,6 +315,13 @@ service cloud.firestore {
                     // still write them directly and haven't been migrated yet
                     // (Milestone D). See Milestone C of the remediation plan.
                     //
+                    // isGoldenDay/xpMultiplier/goldenDayDate are ALSO absent now
+                    // (audit B14/G4): completeChallenge recomputes this
+                    // deterministically server-side and never trusted these
+                    // fields anyway, and the client no longer persists its own
+                    // (formerly Math.random()-based) copy -- it's a cheap pure
+                    // function of (uid, day), computed fresh whenever needed.
+                    //
                     // phone/notification_token/fcmToken/email/emailLowercase/
                     // aiInsight are deliberately absent too (audit C1) -- they
                     // moved to users/{userId}/private/pii. This hasOnly()
@@ -333,8 +337,7 @@ service cloud.firestore {
                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                       'name', 'level', 'xp', 'interests', 'goals', 'difficulty', 'ageRange', 'updatedAt', 'badges', 'nickname', 'currentChallenge', 'drawnChallengesThisDay', 'contactsShared', 'friends', 'savedQuotes',
                       'notifications_enabled', 'last_app_open_date', 'created_at', 'avatarUrl', 'notification_time', 'isBanned',
-                      'monthlyXp', 'lastXpUpdateMonth',
-                      'isGoldenDay', 'xpMultiplier', 'goldenDayDate', 'weeklyXp', 'lastXpUpdateWeek',
+                      'monthlyXp', 'lastXpUpdateMonth', 'weeklyXp', 'lastXpUpdateWeek',
                       'walkthroughCompleted', 'isRestDayActive', 'restDayDate', 'availableRestDays', 'leagueTier', 'leagueGroupId',
                       'photoURL', 'photoUrl'
                     ]));

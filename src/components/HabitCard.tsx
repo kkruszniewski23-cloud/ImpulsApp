@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Habit } from "../types";
 import { Flame, Check, Sparkles, AlertCircle, ChevronUp, RefreshCw, Star } from "lucide-react";
 import { feedback } from "../utils/feedbackUtils";
+import { getWarsawDayKey } from "../utils/dateUtils";
 
 interface HabitCardProps {
   key?: React.Key;
@@ -23,11 +24,13 @@ export default function HabitCard({
 }: HabitCardProps) {
   const isReadyForLevelUp = habit.currentStreak > 0 && habit.currentStreak % 14 === 0;
   
-  // Check if habit was completed today
+  // Check if habit was completed today. Warsaw calendar day (audit G4), not
+  // the device's own timezone -- consistent with every other "is this today"
+  // check in the app (streaks, golden day, monthly/weekly XP rollover).
   const isCompletedToday = (() => {
     if (!habit.lastCompletedAt) return false;
-    const lastDate = new Date(habit.lastCompletedAt).toDateString();
-    const today = new Date().toDateString();
+    const lastDate = getWarsawDayKey(new Date(habit.lastCompletedAt));
+    const today = getWarsawDayKey();
     return lastDate === today;
   })();
 

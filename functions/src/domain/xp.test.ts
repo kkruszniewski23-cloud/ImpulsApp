@@ -100,17 +100,7 @@ describe("toTotalXp", () => {
   });
 });
 
-describe("getWeekKey", () => {
-  // getWeekKey is a deliberate, faithful port of the client's own
-  // src/utils/dateUtils.ts getWeekKey -- including its known flaw (audit
-  // G1: it uses the *runtime's local* calendar day, so the key can flip
-  // mid-week depending on timezone/time of day). It's not fixed here
-  // because Pomodoro/duel-stake XP (handleAwardXp) still computes this key
-  // client-side; fixing only the server side would make the two disagree
-  // near local midnight instead of agreeing-but-flawed. Test with
-  // timestamps at local noon so this test itself doesn't become
-  // timezone-flaky across CI machines while still proving the same-week
-  // property holds mid-week.
+describe("getWeekKey (audit G1)", () => {
   it("returns the same Monday for every day in the same ISO week", () => {
     // Mon 2026-08-24 .. Sun 2026-08-30, all at local noon.
     const monday = getWeekKey(new Date(2026, 7, 24, 12, 0, 0));
@@ -118,6 +108,32 @@ describe("getWeekKey", () => {
     const sunday = getWeekKey(new Date(2026, 7, 30, 12, 0, 0));
     expect(wednesday).toBe(monday);
     expect(sunday).toBe(monday);
+  });
+
+  // The old version read date.getDay()/getDate() straight off the Date
+  // object -- the *server's own UTC clock* here, since this runs inside a
+  // Cloud Function. Right after Warsaw midnight on a Monday, UTC is still
+  // Sunday evening, so the key would flip a Monday's worth of XP into the
+  // previous week for several hours, every single week.
+  it("flips to the new week at Warsaw midnight, not UTC midnight (winter, UTC+1)", () => {
+    // Mon 2026-01-05 00:30 Warsaw = 2026-01-04 23:30 UTC (still Sunday in UTC).
+    expect(getWeekKey(new Date("2026-01-04T23:30:00Z"))).toBe("2026-01-05");
+    // Sun 2026-01-04 23:30 Warsaw = 2026-01-04 22:30 UTC -- correctly still the prior week.
+    expect(getWeekKey(new Date("2026-01-04T22:30:00Z"))).toBe("2025-12-29");
+  });
+
+  it("flips to the new week at Warsaw midnight, not UTC midnight (summer DST, UTC+2)", () => {
+    // Mon 2026-07-06 00:30 Warsaw = 2026-07-05 22:30 UTC (still Sunday in UTC).
+    expect(getWeekKey(new Date("2026-07-05T22:30:00Z"))).toBe("2026-07-06");
+  });
+
+  it("is correct on the Monday right after a DST transition weekend", () => {
+    // Spring-forward: 2026-03-29 Sun, clocks move 02:00 -> 03:00 Warsaw.
+    // Mon 2026-03-30 00:30 Warsaw (already UTC+2) = 2026-03-29T22:30:00Z.
+    expect(getWeekKey(new Date("2026-03-29T22:30:00Z"))).toBe("2026-03-30");
+    // Fall-back: 2026-10-25 Sun, clocks move 03:00 -> 02:00 Warsaw.
+    // Mon 2026-10-26 00:30 Warsaw (now UTC+1) = 2026-10-25T23:30:00Z.
+    expect(getWeekKey(new Date("2026-10-25T23:30:00Z"))).toBe("2026-10-26");
   });
 });
 
