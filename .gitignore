@@ -14,3 +14,15 @@ coverage/
 serviceAccountKey.json
 firebase-service-account.json
 *-service-account*.json
+
+# Mobile signing/config material (audit K9). google-services.json is already
+# tracked in this repo (Firebase's own web/mobile config keys aren't secrets
+# by themselves -- they're restricted via the Firebase/Google Cloud console,
+# not by being unknown), so this doesn't retroactively untrack it; it just
+# stops a *new* one -- or any keystore -- from being committed by accident.
+GoogleService-Info.plist
+*.jks
+*.keystore
+*.p8
+*.p12
+local.properties

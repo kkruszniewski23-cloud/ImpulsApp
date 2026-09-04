@@ -18,8 +18,9 @@ android {
     }
     buildTypes {
         release {
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
 }
@@ -50,5 +51,10 @@ try {
         apply plugin: 'com.google.gms.google-services'
     }
 } catch(Exception e) {
-    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+    // audit J5: this used to be logger.info, not even a warning -- the build
+    // succeeded silently and the failure only surfaced on a real device
+    // (no Google Sign-In, no push notifications). google-services.json is
+    // committed to this repo, so this should never actually trigger in a
+    // normal checkout; treat it loudly if it ever does.
+    logger.error("google-services.json not found -- google-services plugin NOT applied. Google Sign-In and push notifications WILL NOT WORK in this build.")
 }

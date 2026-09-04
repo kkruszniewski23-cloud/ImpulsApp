@@ -1,6 +1,8 @@
 <?xml version='1.0' encoding='utf-8'?>
 <widget version="1.0.0" xmlns="http://www.w3.org/ns/widgets" xmlns:cdv="http://cordova.apache.org/ns/1.0">
-  <access origin="*" />
-  
-  
+  <!-- audit J7: this app only ever navigates within its own bundled webDir;
+       a wildcard <access origin="*"/> allowed the webview to navigate to any
+       origin with no restriction. Capacitor's own server.allowNavigation in
+       capacitor.config.ts is the actual navigation allowlist mechanism for
+       modern Capacitor -- this legacy Cordova widget config isn't needed. -->
 </widget>

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Audit J7: usesCleartextTraffic="true" allowed plaintext HTTP to ANY host in
+  release builds too (MITM risk for tokens/OTP codes over untrusted Wi-Fi).
+  Real traffic already goes through the HTTPS Cloud Run URL
+  (DEFAULT_CLOUD_API_URL in src/utils/api.ts) -- the only legitimate cleartext
+  use is the developer "point this build at my local server" panel in
+  EmailConfirmation.tsx (10.0.2.2 emulator alias, localhost, or a custom LAN
+  IP), which only matters for debug builds. <debug-overrides> only takes
+  effect when the app is debuggable, so release builds get no cleartext
+  exception at all.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <debug-overrides>
+        <base-config cleartextTrafficPermitted="true" />
+    </debug-overrides>
+</network-security-config>

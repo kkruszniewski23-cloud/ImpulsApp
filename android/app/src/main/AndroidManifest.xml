@@ -9,7 +9,7 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/AppTheme"
-        android:usesCleartextTraffic="true">
+        android:networkSecurityConfig="@xml/network_security_config">
 
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
@@ -40,4 +40,11 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Required for real FCM push delivery on API 33+ (audit J6) --
+         without it, notifications silently never arrive on Android 13+. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- @capacitor/haptics -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- @capacitor-community/keep-awake (FocusModeScreen) -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 </manifest>
