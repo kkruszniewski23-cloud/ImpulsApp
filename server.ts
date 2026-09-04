@@ -654,7 +654,13 @@ app.post("/api/send-code", async (req, res) => {
     attempts: 0
   });
 
-  console.log(`[AUTH-OTP] Generated verification code for ${cleanEmail}: ${code}`);
+  // Never log the code itself here -- this line runs on every request,
+  // including in production, so it would otherwise put live login codes
+  // into Cloud Run logs for anyone with log-viewer access to read and use
+  // (audit E6). The dev-only sandbox branch further below still prints the
+  // code (gated to non-production, see its own comment) so local testing
+  // without an email provider configured still works.
+  console.log(`[AUTH-OTP] Generated verification code for ${cleanEmail}.`);
 
   const resendKey = process.env.RESEND_API_KEY;
   const smtpHost = process.env.SMTP_HOST;

@@ -1,0 +1,100 @@
+import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { logger } from "firebase-functions";
+import type { Query } from "firebase-admin/firestore";
+import { db, authAdmin, storageBucket } from "./admin";
+
+const BATCH_LIMIT = 450;
+
+async function deleteQuery(query: Query): Promise<void> {
+  const snapshot = await query.get();
+  let batch = db.batch();
+  let count = 0;
+  for (const doc of snapshot.docs) {
+    batch.delete(doc.ref);
+    count++;
+    if (count >= BATCH_LIMIT) {
+      await batch.commit();
+      batch = db.batch();
+      count = 0;
+    }
+  }
+  if (count > 0) {
+    await batch.commit();
+  }
+}
+
+/**
+ * Deletes everything belonging to the calling user -- Firestore documents
+ * across every collection that references them, their Storage folder, and
+ * finally their Firebase Auth account -- as one server-side operation using
+ * the Admin SDK (audit E2).
+ *
+ * The previous client-side version (App.tsx) ran ~7 sequential deleteDoc
+ * round trips, each catching and only logging its own error (never
+ * propagating it), and then called the client SDK's deleteUser()
+ * unconditionally regardless of whether any of those steps had actually
+ * failed. So a partially-failed cleanup still ended with the account gone
+ * from Auth while some of its data stayed in Firestore forever -- orphaned,
+ * since there was no longer any authenticated owner who could pass
+ * isOwner(userId) to delete it themselves.
+ *
+ * Here, the Auth account is deleted LAST, after every Firestore/Storage
+ * cleanup step above it has actually succeeded (a thrown error anywhere
+ * above stops execution before reaching it). If anything fails, the account
+ * simply isn't deleted yet, and the client surfaces an error asking the
+ * user to retry -- never a state where Auth says "gone" but Firestore still
+ * has data with no owner.
+ */
+export const deleteUserAccount = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) {
+    throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
+  }
+
+  try {
+    // Matches the scope of the previous client-side implementation:
+    // notifications are only cleaned up as the recipient (not also
+    // wherever this user appears as senderId on someone else's
+    // notification), and `duels`/`deletions_feedback` are intentionally
+    // left untouched (deletions_feedback is the exit-survey record this
+    // same deletion flow just wrote, kept for retention purposes; duels
+    // were never part of the original cleanup either).
+    await Promise.all([
+      deleteQuery(db.collection("goals").where("userId", "==", uid)),
+      deleteQuery(db.collection("reflections").where("userId", "==", uid)),
+      deleteQuery(db.collection("habits").where("userId", "==", uid)),
+      deleteQuery(db.collection("daily_tasks").where("user_id", "==", uid)),
+      deleteQuery(db.collection("dailyReviews").where("userId", "==", uid)),
+      deleteQuery(db.collection("notification_logs").where("user_id", "==", uid)),
+      deleteQuery(db.collection("notifications").where("recipientId", "==", uid)),
+      deleteQuery(db.collection("friend_requests").where("senderId", "==", uid)),
+      deleteQuery(db.collection("friend_requests").where("receiverId", "==", uid)),
+      deleteQuery(db.collection("posts").where("authorId", "==", uid)),
+    ]);
+
+    await db.collection("users").doc(uid).collection("private").doc("pii").delete();
+    await db.collection("rate_limits").doc(uid).delete();
+    await db.collection("users").doc(uid).delete();
+
+    try {
+      const [files] = await storageBucket.getFiles({ prefix: `users/${uid}/` });
+      await Promise.all(files.map((file) => file.delete()));
+    } catch (storageErr) {
+      // Storage cleanup failing (e.g. empty/never-created folder) shouldn't
+      // block account deletion the way a Firestore failure should -- there's
+      // no ownership concept for orphaned Storage files the way there is for
+      // Firestore docs gated by isOwner(userId).
+      logger.warn(`Storage cleanup failed for ${uid} (continuing):`, storageErr);
+    }
+
+    await authAdmin.deleteUser(uid);
+
+    return { success: true };
+  } catch (err) {
+    logger.error(`Account deletion failed for ${uid}:`, err);
+    throw new HttpsError(
+      "internal",
+      "Nie udało się w pełni usunąć konta. Spróbuj ponownie później lub skontaktuj się z pomocą techniczną."
+    );
+  }
+});

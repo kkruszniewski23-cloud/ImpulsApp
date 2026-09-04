@@ -218,6 +218,47 @@ describe("audit C1 (PII split) -- email/phone/notification_token/fcmToken/aiInsi
   });
 });
 
+describe("audit E5 -- private/pii create must record policy acceptance", () => {
+  it("allows creating private/pii with email/isEmailConfirmed/policyAcceptedAt/policyVersion", async () => {
+    await assertSucceeds(
+      asUser(USER_A).collection("users").doc(USER_A).collection("private").doc("pii").set({
+        email: "a@example.com",
+        isEmailConfirmed: true,
+        policyAcceptedAt: new Date().toISOString(),
+        policyVersion: "2026-07-08",
+      })
+    );
+  });
+
+  it("blocks creating private/pii without policyAcceptedAt/policyVersion", async () => {
+    await assertFails(
+      asUser(USER_A).collection("users").doc(USER_A).collection("private").doc("pii").set({
+        email: "a@example.com",
+        isEmailConfirmed: true,
+      })
+    );
+  });
+
+  it("blocks changing policyAcceptedAt/policyVersion after creation", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("users").doc(USER_A).collection("private").doc("pii").set({
+        email: "a@example.com",
+        isEmailConfirmed: true,
+        policyAcceptedAt: "2026-07-08T00:00:00.000Z",
+        policyVersion: "2026-07-08",
+      });
+    });
+    await assertFails(
+      asUser(USER_A)
+        .collection("users")
+        .doc(USER_A)
+        .collection("private")
+        .doc("pii")
+        .update({ policyAcceptedAt: new Date().toISOString() })
+    );
+  });
+});
+
 describe("audit C2 -- any signed-in user could delete any post", () => {
   it("blocks a non-author, non-admin from deleting another user's post", async () => {
     await seedPost("post-1", { authorId: USER_A });

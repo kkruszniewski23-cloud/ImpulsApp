@@ -27,7 +27,7 @@ import { feedback } from "./utils/feedbackUtils";
 import { calculateLevelData } from "./utils/levelUtils";
 
 // Firebase imports
-import { auth, db, googleProvider, appleProvider, handleFirestoreError, OperationType, storage, functions } from "./firebase";
+import { auth, db, googleProvider, appleProvider, handleFirestoreError, OperationType, functions } from "./firebase";
 import { httpsCallable } from "firebase/functions";
 import { 
   signInWithEmailAndPassword, 
@@ -35,7 +35,6 @@ import {
   signInWithPopup, 
   onAuthStateChanged, 
   signOut,
-  deleteUser,
   reauthenticateWithCredential,
   EmailAuthProvider,
   GoogleAuthProvider
@@ -59,13 +58,13 @@ import {
   writeBatch,
   serverTimestamp
 } from "firebase/firestore";
-import {
-  ref,
-  listAll,
-  deleteObject,
-  uploadString,
-  getDownloadURL
-} from "firebase/storage";
+
+// Matches the "Aktualizacja: 8 lipca 2026 r." date shown on both
+// public/regulamin.html and public/polityka-prywatnosci.html -- bump this
+// alongside those documents whenever their terms materially change, so a
+// past acceptance record stays tied to the version actually accepted
+// (audit E5).
+const PRIVACY_POLICY_VERSION = "2026-07-08";
 
 const DEFAULT_BADGES: Badge[] = [
   // BRONZE (Łatwe - Pierwsze interakcje)
@@ -2218,6 +2217,11 @@ export default function App() {
         const newPrivatePii = {
           email: preferences.email,
           isEmailConfirmed: true,
+          // Proof of consent (audit E5): recorded server-write-time, not
+          // from client input, and firestore.rules requires this field on
+          // account creation -- an account cannot be created without it.
+          policyAcceptedAt: new Date().toISOString(),
+          policyVersion: PRIVACY_POLICY_VERSION,
           updatedAt: new Date().toISOString()
         };
 
@@ -2292,6 +2296,10 @@ export default function App() {
       const newPrivatePii = {
         email: tempUser.email,
         isEmailConfirmed: true,
+        // Proof of consent (audit E5) -- see the matching comment in
+        // handleOnboardingComplete above.
+        policyAcceptedAt: new Date().toISOString(),
+        policyVersion: PRIVACY_POLICY_VERSION,
         updatedAt: new Date().toISOString()
       };
 
@@ -3871,6 +3879,34 @@ export default function App() {
     }
   };
 
+  // audit E1 / RODO art. 20: lets a user download a portable copy of their
+  // own data. exportUserData (Cloud Function, Admin SDK) is always scoped to
+  // request.auth.uid -- there's no way to ask it for anyone else's data.
+  const handleExportData = async () => {
+    if (!auth.currentUser) {
+      triggerAlert("Brak aktywnego zalogowania.");
+      return;
+    }
+    try {
+      const exportFn = httpsCallable(functions, "exportUserData");
+      const result = await exportFn();
+      const json = JSON.stringify(result.data, null, 2);
+      const blob = new Blob([json], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `impuls-moje-dane-${new Date().toISOString().split("T")[0]}.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      triggerAlert("Twoje dane zostały wyeksportowane do pliku JSON.");
+    } catch (err) {
+      console.error("Błąd podczas eksportu danych użytkownika:", err);
+      triggerAlert("Nie udało się wyeksportować danych. Spróbuj ponownie później.");
+    }
+  };
+
   const handleDeleteAccount = async (reason: string, details: string, password?: string) => {
     try {
       const currentUser = auth.currentUser;
@@ -3943,93 +3979,21 @@ export default function App() {
         console.warn("Nie udało się zapisać opinii końcowej, kontynuowanie operacji głównej:", err);
       }
 
-      // 2. Usuwanie powiązanych celów (goals)
-      try {
-        const goalsSnap = await getDocs(query(collection(db, "goals"), where("userId", "==", userId)));
-        for (const docSnap of goalsSnap.docs) {
-          await deleteDoc(doc(db, "goals", docSnap.id));
-        }
-      } catch (err) {
-        console.error("Błąd podczas usuwania celów użytkownika:", err);
-      }
-
-      // 3. Usuwanie refleksji dziennych (reflections)
-      try {
-        const reflectionsSnap = await getDocs(query(collection(db, "reflections"), where("userId", "==", userId)));
-        for (const docSnap of reflectionsSnap.docs) {
-          await deleteDoc(doc(db, "reflections", docSnap.id));
-        }
-      } catch (err) {
-        console.error("Błąd podczas usuwania refleksji użytkownika:", err);
-      }
-
-      // 4. Usuwanie powiadomień powiązanych (notifications - jako odbiorca i jako nadawca)
-      // audit C16: list now requires request.query.limit -- paginate in
-      // batches instead of one unbounded fetch.
-      try {
-        let notifBatchSize = 0;
-        do {
-          const notifSnap = await getDocs(query(collection(db, "notifications"), where("recipientId", "==", userId), limit(500)));
-          notifBatchSize = notifSnap.docs.length;
-          for (const docSnap of notifSnap.docs) {
-            await deleteDoc(doc(db, "notifications", docSnap.id));
-          }
-        } while (notifBatchSize === 500);
-      } catch (err) {
-        console.error("Błąd podczas usuwania powiadomień:", err);
-      }
-
-      // 5. Usuwanie zaproszeń do znajomych (friend_requests - wysłane i odebrane)
-      try {
-        const friendReqsSent = await getDocs(query(collection(db, "friend_requests"), where("senderId", "==", userId), limit(500)));
-        for (const docSnap of friendReqsSent.docs) {
-          await deleteDoc(doc(db, "friend_requests", docSnap.id));
-        }
-        const friendReqsRecv = await getDocs(query(collection(db, "friend_requests"), where("receiverId", "==", userId), limit(500)));
-        for (const docSnap of friendReqsRecv.docs) {
-          await deleteDoc(doc(db, "friend_requests", docSnap.id));
-        }
-      } catch (err) {
-        console.error("Błąd podczas usuwania relacji zaproszeń:", err);
-      }
-
-      // 6. Usuwanie wpisów społecznościowych użytkownika (posts)
-      try {
-        const postsSnap = await getDocs(query(collection(db, "posts"), where("authorId", "==", userId)));
-        for (const docSnap of postsSnap.docs) {
-          await deleteDoc(doc(db, "posts", docSnap.id));
-        }
-      } catch (err) {
-        console.error("Błąd podczas usuwania wpisów autora na tablicy:", err);
-      }
-
-      // 8. Usuwanie prywatnego dokumentu PII
-      try {
-        await deleteDoc(doc(db, "users", userId, "private", "pii"));
-      } catch (err) {
-        console.error("Błąd podczas usuwania PII użytkownika:", err);
-      }
-
-      // 9. Usuwanie głównego profilu użytkownika
-      try {
-        await deleteDoc(doc(db, "users", userId));
-      } catch (err) {
-        console.error("Błąd podczas usuwania publicznego profilu użytkownika:", err);
-      }
-
-      // Krok 3: Czyszczenie Firebase Storage (Zdjęcia profilowe, media w folderze użytkownika)
-      try {
-        const folderRef = ref(storage, `users/${userId}`);
-        const filesListObj = await listAll(folderRef);
-        for (const item of filesListObj.items) {
-          await deleteObject(item);
-        }
-      } catch (storageErr) {
-        console.warn("Storage cleanup completed (either empty or uninitialized bucket):", storageErr);
-      }
-
-      // Krok 4: Usunięcie z Firebase Authentication
-      await deleteUser(currentUser);
+      // Krok 3: Usunięcie wszystkich danych (Firestore + Storage) oraz konta
+      // Auth wykonuje teraz jedna funkcja Cloud Function (Admin SDK) zamiast
+      // siedmiu kolejnych round-tripów client-side (audit E2). Poprzednia
+      // wersja usuwała każdą kolekcję osobno, każdy błąd był tylko logowany
+      // (console.error) i NIE przerywał wykonania, po czym i tak następowało
+      // deleteUser(currentUser) bezwarunkowo -- więc częściowo nieudane
+      // czyszczenie Firestore i tak kończyło się usunięciem konta z Auth,
+      // zostawiając osierocone dane bez właściciela, który mógłby je jeszcze
+      // skasować. deleteUserAccount usuwa dane w Firestore/Storage jako
+      // pierwsze i dopiero po ich powodzeniu usuwa konto z Auth (patrz
+      // functions/src/deleteUserAccount.ts) -- jeśli cokolwiek po drodze się
+      // nie uda, cała operacja rzuca błąd i konto NIE znika z Auth, więc
+      // użytkownik (lub ponowna próba) wciąż może ją dokończyć.
+      const deleteAccountFn = httpsCallable(functions, "deleteUserAccount");
+      await deleteAccountFn();
 
       // Krok 5: Logika UI/UX, wylogowanie z sesji i reset stanu podręcznego
       localStorage.removeItem("dc_user");
@@ -4763,6 +4727,7 @@ export default function App() {
                       subscriptionCancelled={subscriptionCancelled}
                       onResubscribe={handleResubscribe}
                       onDeleteAccount={handleDeleteAccount}
+                      onExportData={handleExportData}
                       notificationsEnabled={user?.notifications_enabled}
                       onToggleNotifications={handleToggleNotifications}
                       notificationTime={user?.notification_time}

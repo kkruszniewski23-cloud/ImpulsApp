@@ -102,18 +102,22 @@ export async function sendSystemNotification(
     }
 
     const userData = userSnap.data();
-    const notificationsEnabled = userData.notifications_enabled ?? false;
+    // Explicit opt-in (audit E3/E4): only true after the user actually
+    // granted the OS permission (see pushNotificationUtils.ts). Missing or
+    // false both mean "no consent" -- functionally identical to `?? false`
+    // here, spelled out to match the same fix in duelNotifications.ts.
+    const notificationsEnabled = userData.notifications_enabled === true;
 
     if (!notificationsEnabled) {
       console.log(`[NotificationService] Pominiecie wysyłki do ${userId} - powiadomienia są wyłączone.`);
       return false;
     }
 
-    // Pobierz token urządzenia do logowania i symulacji
-    const token = userData.notification_token || "brak-tokenu-fcm-lub-apns";
+    // Never log the raw FCM/APNs token (audit E6) -- it's a live push credential.
+    const hasToken = !!userData.notification_token;
 
     // 2. Symuluj wysyłkę push (w rzeczywistej aplikacji tutaj następuje strzał do Firebase Cloud Messaging admin SDK lub systemowych powiadomień mobilnych)
-    console.log(`[NotificationPush] Sending push to token: ${token}`);
+    console.log(`[NotificationPush] Sending push to user ${userId} (has token: ${hasToken})`);
     console.log(`[NotificationPush] Tytuł: ${title} | Treść: ${body} | Dane: ${JSON.stringify(data)}`);
 
     // Wyzwalamy też globalne zdarzenie, by nasza aplikacja mogła odebrać "push" 

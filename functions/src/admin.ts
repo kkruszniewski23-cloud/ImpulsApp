@@ -1,6 +1,8 @@
 import { initializeApp, getApps } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import { getMessaging } from "firebase-admin/messaging";
+import { getAuth } from "firebase-admin/auth";
+import { getStorage } from "firebase-admin/storage";
 
 const app = getApps().length === 0 ? initializeApp() : getApps()[0];
 
@@ -15,6 +17,8 @@ export const FIRESTORE_DATABASE_ID = "ai-studio-f680c667-a822-416e-bd4c-82eacf1f
 
 export const db = getFirestore(app, FIRESTORE_DATABASE_ID);
 export const messaging = getMessaging(app);
+export const authAdmin = getAuth(app);
+export const storageBucket = getStorage(app).bucket();
 
 // Mirrors isAdmin() in firestore.rules exactly -- kept in sync manually since
 // rules and Cloud Functions can't share code. If this allowlist ever changes,

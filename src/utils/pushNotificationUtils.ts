@@ -1,21 +1,39 @@
 import { getMessaging, getToken } from "firebase/messaging";
-import { doc, updateDoc, setDoc } from "firebase/firestore";
+import { doc, updateDoc, setDoc, deleteField } from "firebase/firestore";
 import { app, db, auth } from "../firebase";
+
+// audit E4: a plain string|null return couldn't tell a caller whether the
+// user explicitly denied consent, the platform doesn't support push at all,
+// there was no active session, or something else failed -- all four
+// collapsed to the same `null`. A discriminated result lets a future caller
+// react correctly to each case; the current single caller in App.tsx
+// ignores the return value entirely, so widening it is not a breaking
+// change.
+export type PushPermissionResult =
+  | { status: "granted"; token: string }
+  | { status: "denied" }
+  | { status: "unsupported" }
+  | { status: "no-session" }
+  | { status: "error"; error: unknown };
 
 /**
  * Requests push notification permissions from the user.
  * If granted, retrieves the FCM token and saves it directly to the user's Firestore document.
+ * If denied, persists that denial (notifications_enabled: false) and clears any
+ * previously stored token -- otherwise a user who revokes consent (here or later
+ * in system settings) would still show as consented with a live, unused token
+ * sitting in Firestore (audit E4).
  */
-export async function requestPushPermission(): Promise<string | null> {
+export async function requestPushPermission(): Promise<PushPermissionResult> {
   if (typeof window === "undefined" || !("Notification" in window)) {
     console.warn("Ten system nie obsługuje powiadomień Push.");
-    return null;
+    return { status: "unsupported" };
   }
 
   const currentUser = auth.currentUser;
   if (!currentUser) {
     console.warn("Użytkownik nie jest zalogowany. Nie można zapisać tokenu FCM.");
-    return null;
+    return { status: "no-session" };
   }
 
   try {
@@ -28,7 +46,7 @@ export async function requestPushPermission(): Promise<string | null> {
       try {
         // Attempt to get the actual FCM messaging instance and token
         const messaging = getMessaging(app);
-        
+
         // Use standard options. In a real production build, a VAPID key is supplied
         // here, but we fall back gracefully if missing or inside sandbox frames.
         fcmToken = await getToken(messaging, {
@@ -39,7 +57,7 @@ export async function requestPushPermission(): Promise<string | null> {
           "[PushNotification] Nie udało się uzyskać tokenu FCM przez API przeglądarki (prawdopodobnie brak Service Workera w sandboxie):",
           messagingError
         );
-        // Fallback to generating a robust, simulated high-fidelity dev token to allow 
+        // Fallback to generating a robust, simulated high-fidelity dev token to allow
         // fully testing the flow in development/iframe review modes!
         fcmToken = `fcm_token_sim_${currentUser.uid}_${Math.random().toString(36).substring(2, 10)}`;
       }
@@ -59,22 +77,42 @@ export async function requestPushPermission(): Promise<string | null> {
           updatedAt: new Date().toISOString()
         }, { merge: true });
 
-        console.log(`[PushNotification] Token FCM pomyślnie zapisany w profilu użytkownika: ${fcmToken}`);
-        
+        // Never log the raw token (audit E6) -- it's a live push credential.
+        console.log("[PushNotification] Token FCM pomyślnie zapisany w profilu użytkownika.");
+
         // Dispatch custom notification so the UI can update automatically
         const event = new CustomEvent("push_token_updated", { detail: { token: fcmToken } });
         window.dispatchEvent(event);
 
-        return fcmToken;
+        return { status: "granted", token: fcmToken };
       }
-    } else {
-      console.warn("[PushNotification] Odmowa udzielenia uprawnień do powiadomień.");
+
+      return { status: "error", error: new Error("Brak tokenu FCM mimo przyznanych uprawnień.") };
     }
+
+    // permission is "denied" (explicit refusal) or "default" (dismissed
+    // without choosing) -- either way, no consent was given, so persist
+    // that and clear any token from a previous grant (audit E4).
+    console.warn(`[PushNotification] Uprawnienia do powiadomień nie zostały przyznane (status: ${permission}).`);
+    try {
+      const userRef = doc(db, "users", currentUser.uid);
+      await updateDoc(userRef, {
+        notifications_enabled: false,
+        updatedAt: new Date().toISOString()
+      });
+      await setDoc(doc(db, "users", currentUser.uid, "private", "pii"), {
+        notification_token: deleteField(),
+        fcmToken: deleteField(),
+        updatedAt: new Date().toISOString()
+      }, { merge: true });
+    } catch (persistError) {
+      console.error("[PushNotification] Nie udało się zapisać odmowy zgody na powiadomienia:", persistError);
+    }
+    return { status: "denied" };
   } catch (error) {
     console.error("[PushNotification] Błąd podczas żądania uprawnień lub zapisu tokenu:", error);
+    return { status: "error", error };
   }
-
-  return null;
 }
 
 /**

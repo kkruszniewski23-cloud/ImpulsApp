@@ -133,7 +133,9 @@ service cloud.firestore {
         && (!data.keys().hasAny(['phone']) || (data.phone is string && data.phone.size() <= 30))
         && (!data.keys().hasAny(['notification_token']) || (data.notification_token is string && data.notification_token.size() <= 4096))
         && (!data.keys().hasAny(['fcmToken']) || (data.fcmToken is string && data.fcmToken.size() <= 4096))
-        && (!data.keys().hasAny(['aiInsight']) || (data.aiInsight is string && data.aiInsight.size() <= 10000));
+        && (!data.keys().hasAny(['aiInsight']) || (data.aiInsight is string && data.aiInsight.size() <= 10000))
+        && (!data.keys().hasAny(['policyAcceptedAt']) || (data.policyAcceptedAt is string && data.policyAcceptedAt.size() <= 40))
+        && (!data.keys().hasAny(['policyVersion']) || (data.policyVersion is string && data.policyVersion.size() <= 40));
     }
 
     function isValidFeedPost(data) {
@@ -347,9 +349,19 @@ service cloud.firestore {
       // Isolated PII split collection
       match /private/pii {
         allow get: if isOwner(userId);
-        allow create: if isOwner(userId) 
-                      && request.resource.data.keys().hasAll(['email', 'isEmailConfirmed'])
+        // policyAcceptedAt/policyVersion required here (audit E5): this is
+        // the proof-of-consent record for account registration, so it must
+        // exist from the very first write, not be something addable later.
+        // Accounts created before this rule shipped simply already have
+        // this document without those fields -- create only ever applies
+        // to a brand-new doc, so this doesn't touch them.
+        allow create: if isOwner(userId)
+                      && request.resource.data.keys().hasAll(['email', 'isEmailConfirmed', 'policyAcceptedAt', 'policyVersion'])
                       && isValidUserPrivate(request.resource.data);
+        // policyAcceptedAt/policyVersion are deliberately NOT in this
+        // hasOnly() -- once recorded at create time they're immutable, so a
+        // client can never rewrite when/what version of the policy it
+        // "accepted".
         allow update: if isOwner(userId) && isValidUserPrivate(request.resource.data)
                       && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                         'email', 'phone', 'isEmailConfirmed', 'updatedAt', 'notification_token', 'fcmToken', 'aiInsight'

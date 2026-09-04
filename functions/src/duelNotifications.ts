@@ -51,7 +51,16 @@ export const onDuelStakeRaised = onDocumentUpdated({ document: "duels/{duelId}",
     const piiDoc = await db.collection("users").doc(targetUserId).collection("private").doc("pii").get();
     const piiData = piiDoc.data() ?? {};
     const fcmToken = piiData.notification_token || piiData.fcmToken;
-    const notificationsEnabled = userData.notifications_enabled !== false;
+    // Strict === true, not !== false: notifications_enabled is only ever
+    // set to true by requestPushPermission() in
+    // src/utils/pushNotificationUtils.ts, after the user has actually
+    // granted the OS notification permission -- an account that has never
+    // touched that flow has the field undefined, which is "no consent
+    // given" and must not be read as "consent, unless revoked" (audit E3:
+    // this was the only code path that actually sends a real FCM push, and
+    // treating missing consent as granted pushed notifications to users who
+    // never opted in, with no legal basis under RODO art. 6).
+    const notificationsEnabled = userData.notifications_enabled === true;
 
     if (!fcmToken || !notificationsEnabled) {
       return null;

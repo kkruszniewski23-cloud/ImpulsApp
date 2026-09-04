@@ -4,6 +4,13 @@ import { doc, getDoc } from "firebase/firestore";
 import { db } from "../firebase";
 import { isNativeApp } from "./api";
 
+// Trims an identifier for log lines -- enough to correlate log entries
+// during debugging without putting the full Firebase UID into device
+// console output / adb logcat (audit E6).
+function truncateId(id: string): string {
+  return id.length > 8 ? `${id.slice(0, 8)}…` : id;
+}
+
 // Configuration for RevenueCat
 export const REVENUECAT_CONFIG = {
   apiKey: import.meta.env.VITE_REVENUECAT_API_KEY || "test_lOMjkymnjoYSuQLUapdlxDlpbLw",
@@ -42,7 +49,7 @@ class RevenueCatService {
     if (this.isInitialized) return;
 
     const isNative = isNativeApp();
-    console.log(`[RevenueCat] Initializing SDK... Native: ${isNative}, App User ID: ${appUserID || "Anonymous"}`);
+    console.log(`[RevenueCat] Initializing SDK... Native: ${isNative}, App User ID: ${appUserID ? truncateId(appUserID) : "Anonymous"}`);
 
     if (!isNative) {
       console.log("[RevenueCat] Web environment detected. Native initialization bypassed. Enabling web simulation.");
@@ -51,8 +58,11 @@ class RevenueCatService {
     }
 
     try {
-      // Configure LogLevel for debugging during development
-      await Purchases.setLogLevel({ level: LOG_LEVEL.DEBUG });
+      // DEBUG-level RevenueCat SDK logging includes subscriber/customer
+      // info in its own log lines -- fine for local development, but
+      // shouldn't be permanently on in a shipped build (audit E6). Only
+      // import.meta.env.DEV enables it; everything else gets ERROR only.
+      await Purchases.setLogLevel({ level: import.meta.env.DEV ? LOG_LEVEL.DEBUG : LOG_LEVEL.ERROR });
 
       // Configure the SDK with API key and optional appUserID
       await Purchases.configure({
@@ -73,7 +83,7 @@ class RevenueCatService {
   async logIn(appUserID: string): Promise<{ hasActiveEntitlement: boolean }> {
     await this.initialize(appUserID);
 
-    console.log(`[RevenueCat] User logging in: ${appUserID}`);
+    console.log(`[RevenueCat] User logging in: ${truncateId(appUserID)}`);
 
     if (!isNativeApp()) {
       const hasActive = await checkWebPremiumStatusFromFirestore(appUserID);
@@ -82,11 +92,13 @@ class RevenueCatService {
 
     try {
       const result = await Purchases.logIn({ appUserID });
-      console.log("[RevenueCat] Logged in successfully. Result:", result);
 
       const customerInfo = (result as any).customerInfo || result;
       const entitlements = customerInfo.entitlements?.active || {};
       const hasActive = REVENUECAT_CONFIG.entitlementId in entitlements;
+      // Log the outcome, not the full result -- it carries the RevenueCat
+      // subscriber ID and purchase/entitlement history (audit E6).
+      console.log(`[RevenueCat] Logged in successfully. Active entitlement: ${hasActive}`);
 
       return { hasActiveEntitlement: hasActive };
     } catch (error) {
@@ -154,7 +166,7 @@ class RevenueCatService {
 
     try {
       const offerings = await Purchases.getOfferings();
-      console.log("[RevenueCat] Fetched offerings:", offerings);
+      console.log(`[RevenueCat] Fetched offerings: ${Object.keys(offerings?.all || {}).length} available.`);
       return offerings;
     } catch (error) {
       console.error("[RevenueCat] Failed to fetch offerings:", error);
@@ -175,11 +187,14 @@ class RevenueCatService {
 
     try {
       const result = await Purchases.purchasePackage({ aPackage: pkg });
-      console.log("[RevenueCat] Purchase completed successfully:", result);
 
       const customerInfo = (result as any).customerInfo || result;
       const entitlements = customerInfo.entitlements?.active || {};
-      return REVENUECAT_CONFIG.entitlementId in entitlements;
+      const hasActive = REVENUECAT_CONFIG.entitlementId in entitlements;
+      // Same reasoning as logIn() above -- log the outcome, not the full
+      // result (transaction/purchase details, subscriber id) (audit E6).
+      console.log(`[RevenueCat] Purchase completed successfully. Active entitlement: ${hasActive}`);
+      return hasActive;
     } catch (error: any) {
       if (error.userCancelled) {
         console.log("[RevenueCat] Purchase was cancelled by the user.");
@@ -232,7 +247,7 @@ class RevenueCatService {
     }
 
     try {
-      console.log(`[RevenueCat] Starting auth flow for user: ${userId}`);
+      console.log(`[RevenueCat] Starting auth flow for user: ${truncateId(userId)}`);
       await this.initialize(userId);
       const loginResult = await this.logIn(userId);
       
@@ -268,7 +283,9 @@ class RevenueCatService {
       const paywallResult = await RevenueCatUI.presentPaywall({
         displayCloseButton: true
       });
-      console.log("[RevenueCat] Paywall presentation result:", paywallResult);
+      // paywallResult can carry a customerInfo payload -- log just the
+      // outcome enum, not the full object (audit E6).
+      console.log(`[RevenueCat] Paywall presentation result: ${(paywallResult as any)?.result ?? paywallResult}`);
       return paywallResult;
     } catch (error) {
       console.error("[RevenueCat] Error presenting native paywall:", error);
@@ -290,7 +307,7 @@ class RevenueCatService {
         requiredEntitlementIdentifier: REVENUECAT_CONFIG.entitlementId,
         displayCloseButton: true
       });
-      console.log("[RevenueCat] Paywall presentation if needed result:", paywallResult);
+      console.log(`[RevenueCat] Paywall presentation if needed result: ${(paywallResult as any)?.result ?? paywallResult}`);
       return paywallResult;
     } catch (error) {
       console.error("[RevenueCat] Error presenting native paywall if needed:", error);

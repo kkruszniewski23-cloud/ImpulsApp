@@ -1,0 +1,78 @@
+import { onCall, HttpsError } from "firebase-functions/v2/https";
+import type { QuerySnapshot, DocumentSnapshot } from "firebase-admin/firestore";
+import { db } from "./admin";
+
+// Firestore Timestamp fields (e.g. rate_limits' serverTimestamp() writes)
+// don't round-trip cleanly through an onCall response as-is -- convert them
+// to ISO strings so the exported JSON is plain, portable data.
+function serialize(value: unknown): unknown {
+  if (value === null || value === undefined) return value;
+  if (typeof (value as { toDate?: unknown })?.toDate === "function") {
+    return (value as { toDate: () => Date }).toDate().toISOString();
+  }
+  if (Array.isArray(value)) return value.map(serialize);
+  if (typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = serialize(v);
+    }
+    return out;
+  }
+  return value;
+}
+
+function mapDocs(snap: QuerySnapshot): Array<Record<string, unknown>> {
+  return snap.docs.map((d) => ({ id: d.id, ...(serialize(d.data()) as Record<string, unknown>) }));
+}
+
+function mapDoc(snap: DocumentSnapshot): Record<string, unknown> | null {
+  return snap.exists ? (serialize(snap.data()) as Record<string, unknown>) : null;
+}
+
+/**
+ * Returns every piece of data Impuls holds about the calling user, in one
+ * JSON document (audit E1 / RODO Art. 20 data portability). Always scoped
+ * to request.auth.uid -- there's no parameter naming which user to export,
+ * so this can only ever return the caller's own data.
+ */
+export const exportUserData = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) {
+    throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
+  }
+
+  const [
+    profileSnap,
+    piiSnap,
+    goalsSnap,
+    reflectionsSnap,
+    habitsSnap,
+    postsSnap,
+    dailyTasksSnap,
+    dailyReviewsSnap,
+    notificationLogsSnap,
+  ] = await Promise.all([
+    db.collection("users").doc(uid).get(),
+    db.collection("users").doc(uid).collection("private").doc("pii").get(),
+    db.collection("goals").where("userId", "==", uid).get(),
+    db.collection("reflections").where("userId", "==", uid).get(),
+    db.collection("habits").where("userId", "==", uid).get(),
+    db.collection("posts").where("authorId", "==", uid).get(),
+    db.collection("daily_tasks").where("user_id", "==", uid).get(),
+    db.collection("dailyReviews").where("userId", "==", uid).get(),
+    db.collection("notification_logs").where("user_id", "==", uid).get(),
+  ]);
+
+  return {
+    exportedAt: new Date().toISOString(),
+    profile: profileSnap.exists ? { id: profileSnap.id, ...(mapDoc(profileSnap) as Record<string, unknown>) } : null,
+    private: mapDoc(piiSnap),
+    goals: mapDocs(goalsSnap),
+    reflections: mapDocs(reflectionsSnap),
+    habits: mapDocs(habitsSnap),
+    posts: mapDocs(postsSnap),
+    dailyTasks: mapDocs(dailyTasksSnap),
+    dailyReviews: mapDocs(dailyReviewsSnap),
+    notificationLogs: mapDocs(notificationLogsSnap),
+  };
+});

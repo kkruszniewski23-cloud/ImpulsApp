@@ -6,3 +6,5 @@ export { createDuel, resolveDuelAction, submitDuelDay, adminResolveDuel } from "
 export { awardReactionXp } from "./awardReactionXp";
 export { startFocusSession, endFocusSession } from "./focusSessions";
 export { migratePublicUserPii } from "./migratePii";
+export { deleteUserAccount } from "./deleteUserAccount";
+export { exportUserData } from "./exportUserData";

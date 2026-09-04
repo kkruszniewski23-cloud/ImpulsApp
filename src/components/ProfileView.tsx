@@ -32,6 +32,7 @@ interface ProfileViewProps {
   subscriptionCancelled?: boolean;
   onResubscribe?: () => void;
   onDeleteAccount?: (reason: string, details: string, password?: string) => Promise<void>;
+  onExportData?: () => Promise<void>;
   notificationsEnabled?: boolean;
   onToggleNotifications?: (enabled: boolean) => void;
   notificationTime?: string;
@@ -61,6 +62,7 @@ export default function ProfileView({
   subscriptionCancelled = false,
   onResubscribe,
   onDeleteAccount,
+  onExportData,
   notificationsEnabled = false,
   onToggleNotifications,
   notificationTime = "16:00",
@@ -697,6 +699,7 @@ export default function ProfileView({
   const [deleteReason, setDeleteReason] = useState<string>("");
   const [deleteDetails, setDeleteDetails] = useState<string>("");
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
+  const [isExporting, setIsExporting] = useState<boolean>(false);
   const [deletePassword, setDeletePassword] = useState<string>("");
 
   const getTierColor = (tier: string) => {
@@ -1582,6 +1585,32 @@ export default function ProfileView({
         >
           <LogOut className="w-4 h-4" />
           <span>Wyloguj się z aplikacji</span>
+        </button>
+      </div>
+
+      {/* Eksport danych (audit E1 / RODO art. 20 -- prawo do przenoszenia danych) */}
+      <div className="p-5 rounded-[24px] bg-slate-900/40 border border-slate-800 space-y-3 mt-6">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-100 font-mono flex items-center gap-1.5">
+          <FileText className="w-4 h-4" /> Twoje Dane
+        </h3>
+        <p className="text-xs text-slate-400 leading-normal">
+          Zgodnie z art. 20 RODO masz prawo pobrać kopię swoich danych profilowych w formacie odczytywalnym maszynowo (JSON).
+        </p>
+        <button
+          id="export-data-btn"
+          disabled={isExporting}
+          onClick={async () => {
+            if (!onExportData) return;
+            setIsExporting(true);
+            try {
+              await onExportData();
+            } finally {
+              setIsExporting(false);
+            }
+          }}
+          className="w-full py-2.5 rounded-xl border border-slate-700 hover:border-slate-500 hover:bg-slate-800/50 text-slate-300 hover:text-white text-xs font-bold text-center cursor-pointer transition-all uppercase disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {isExporting ? "Przygotowywanie eksportu..." : "Eksportuj moje dane"}
         </button>
       </div>
 

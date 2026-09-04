@@ -92,6 +92,13 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
   
   const isPasswordValid = hasMinLength && hasUppercase && hasDigit && hasSpecialChar && passwordsMatch;
   const [difficulty, setDifficulty] = useState<"beginner" | "intermediate" | "advanced" | "expert">("intermediate");
+  // audit E5: no acceptance was ever collected or recorded at registration,
+  // despite Regulamin/Polityka Prywatności existing as linked documents --
+  // there was no proof of consent. Required before account creation can
+  // proceed; App.tsx records the moment this was checked (policyAcceptedAt)
+  // into the account's private/pii doc, and firestore.rules requires that
+  // field to be present on account creation.
+  const [policyAccepted, setPolicyAccepted] = useState(false);
 
   const interestsList = [
     { name: "Biznes", icon: Briefcase },
@@ -551,28 +558,66 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
               </div>
             </div>
 
+            {/* Acceptance checkbox (audit E5) */}
+            <label
+              id="policy-acceptance-checkbox"
+              className="flex items-start gap-2.5 pt-2 cursor-pointer select-none"
+            >
+              <input
+                type="checkbox"
+                checked={policyAccepted}
+                onChange={(e) => setPolicyAccepted(e.target.checked)}
+                className="mt-0.5 w-4 h-4 rounded border-slate-700 bg-slate-900 accent-indigo-500 cursor-pointer flex-shrink-0"
+              />
+              <span className="text-xs text-slate-400 leading-relaxed">
+                Akceptuję{" "}
+                <a
+                  href="https://impulsapp.pl/regulamin.html"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  className="text-indigo-400 font-semibold hover:underline"
+                >
+                  Regulamin
+                </a>{" "}
+                oraz{" "}
+                <a
+                  href="https://impulsapp.pl/polityka-prywatnosci.html"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  className="text-indigo-400 font-semibold hover:underline"
+                >
+                  Politykę Prywatności
+                </a>{" "}
+                aplikacji Impuls.
+              </span>
+            </label>
+
             <div className="pt-4 pb-2">
               <button
                 id="submit-onboarding"
                 type="button"
                 disabled={
-                  !name.trim() || 
-                  !nickname.trim() || 
-                  nickname.trim().length < 3 || 
-                  isNicknameTaken || 
-                  isCheckingNickname || 
-                  !email.trim() || 
-                  !isPasswordValid
+                  !name.trim() ||
+                  !nickname.trim() ||
+                  nickname.trim().length < 3 ||
+                  isNicknameTaken ||
+                  isCheckingNickname ||
+                  !email.trim() ||
+                  !isPasswordValid ||
+                  !policyAccepted
                 }
                 onClick={() => {
                   if (
-                    name.trim() && 
-                    nickname.trim() && 
-                    nickname.trim().length >= 3 && 
-                    !isNicknameTaken && 
-                    !isCheckingNickname && 
-                    email.trim() && 
-                    isPasswordValid
+                    name.trim() &&
+                    nickname.trim() &&
+                    nickname.trim().length >= 3 &&
+                    !isNicknameTaken &&
+                    !isCheckingNickname &&
+                    email.trim() &&
+                    isPasswordValid &&
+                    policyAccepted
                   ) {
                     onComplete({
                       name: name.trim(),
@@ -582,18 +627,20 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
                       interests: selectedInterests,
                       goals: selectedGoals,
                       ageRange,
-                      difficulty
+                      difficulty,
+                      policyAccepted: true
                     });
                   }
                 }}
                 className={`w-full py-4 rounded-xl font-bold text-center text-base transition-all ${
-                  name.trim() && 
-                  nickname.trim() && 
-                  nickname.trim().length >= 3 && 
-                  !isNicknameTaken && 
-                  !isCheckingNickname && 
-                  email.trim() && 
-                  isPasswordValid
+                  name.trim() &&
+                  nickname.trim() &&
+                  nickname.trim().length >= 3 &&
+                  !isNicknameTaken &&
+                  !isCheckingNickname &&
+                  email.trim() &&
+                  isPasswordValid &&
+                  policyAccepted
                     ? "bg-white text-slate-950 hover:bg-slate-50 shadow-lg cursor-pointer"
                     : "bg-slate-800 text-slate-500 cursor-not-allowed"
                 }`}

@@ -9,6 +9,11 @@ export interface UserPreferences {
   profilePicture?: string;
   avatar?: string;
   password?: string;
+  // Transient: only carries the registration-time consent checkbox
+  // (audit E5) from Onboarding.tsx to the account-creation write in
+  // App.tsx, which converts it into a server-recorded policyAcceptedAt
+  // timestamp. Never persisted as-is.
+  policyAccepted?: boolean;
   interests: string[];
   goals: string[];
   ageRange: string;
