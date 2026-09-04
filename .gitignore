@@ -7,3 +7,10 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Firebase Admin SDK service account credentials. These grant full
+# read/write access to Firestore/Storage/Auth, bypassing every
+# firestore.rules/storage.rules check -- never commit one (audit D18).
+serviceAccountKey.json
+firebase-service-account.json
+*-service-account*.json

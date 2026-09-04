@@ -423,7 +423,13 @@ Zwróć odpowiedź w ścisłym formacie JSON zgodnym ze strukturą.`;
       }
     } catch (err: any) {
       const errMsg = err?.message || String(err);
-      console.warn("Gemini Service is busy or unavailable. Seamlessly using local procedural fallback generator.", errMsg);
+      // console.error (not .warn): the fallback below makes this failure
+      // invisible to end users, which is the right UX, but it must still
+      // show up at ERROR severity in Cloud Logging -- a transient rate
+      // limit looks the same as an every-single-call failure (wrong model
+      // id, revoked API key, ...) unless someone is actually reading logs
+      // (audit D16).
+      console.error(`[GEMINI] challenge/generate failed, using procedural fallback (model: gemini-3.5-flash):`, errMsg);
       // Fallback below
     }
   }
@@ -480,8 +486,14 @@ Wymagania:
 3. Rekomendacja musi zawierać jedno konkretne, łatwe do wdrożenia działanie powiązane z celami użytkownika.
 4. Cała wypowiedź musi być KRÓTKA (MAKSYMALNIE 3-4 zdania, do 70-90 słów). Nie używaj żadnego wstępu, przywitania, podpisu ani zbędnego formatowania. Zwróć sam tekst analizy bezpośrednio jako treść.`;
 
+      // "gemini-3.6-flash" (the previous value here) isn't a published
+      // model id -- every real call failed and silently fell through to
+      // the procedural fallback below, with no operator-visible signal
+      // beyond a console.warn (audit D16). Use the same model id as
+      // /api/challenge/generate above, which the @google/genai SDK's type
+      // definitions confirm is real.
       const response = await ai.models.generateContent({
-        model: "gemini-3.6-flash",
+        model: "gemini-3.5-flash",
         contents: prompt,
       });
 
@@ -494,7 +506,9 @@ Wymagania:
         return res.json({ aiInsight: cleanText });
       }
     } catch (err: any) {
-      console.warn("Failed to generate AI Insight with Gemini, falling back to procedural:", err.message || err);
+      // console.error, same reasoning as the challenge/generate catch above
+      // (audit D16).
+      console.error(`[GEMINI] analytics/ai-insight failed, using procedural fallback (model: gemini-3.5-flash):`, err.message || err);
     }
   }
 
