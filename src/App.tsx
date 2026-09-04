@@ -17,7 +17,7 @@ import ForgotPasswordModal from "./components/ForgotPasswordModal";
 import DuelsScreen from "./components/DuelsScreen";
 import { markAppOpened, sendSystemNotification, checkAndSendStreakReminders } from "./utils/notificationsService";
 import { requestPushPermission } from "./utils/pushNotificationUtils";
-import { getWeekKey } from "./utils/dateUtils";
+import { getWeekKey, getWarsawMonthKey } from "./utils/dateUtils";
 import { UserPreferences, UserStats, Challenge, FeedPost, Badge, SmartGoal, GoalStep, DailyReflection, InAppNotification, Habit } from "./types";
 import { Flame, Users, Shield, Award, Gem, Sparkles, LogIn, ChevronRight, Bell, AlertCircle, X, Check, Laptop, Target, Trophy, Zap, Lock, LogOut, RefreshCw, HelpCircle, CheckCircle2 } from "lucide-react";
 import { getApiUrl, isNativeApp, DEFAULT_CLOUD_API_URL } from "./utils/api";
@@ -1918,15 +1918,21 @@ export default function App() {
       setIsGoldenDay(isGolden);
       setXpMultiplier(multiplier);
 
-      // Deactivate rest day if it was activated on a different day
+      // Deactivate rest day if it was activated on a different day.
+      // Functional update (audit F11): this runs from a callback whose
+      // closure can be stale (e.g. wired up in an effect with an empty
+      // dependency array, capturing `stats` from the very first render --
+      // level 1, XP 0). Spreading that stale `stats` here would silently
+      // reset the user's real level/XP back to their starting values
+      // instead of just clearing the one flag this actually means to touch.
       if (stats.isRestDayActive && stats.restDayDate && stats.restDayDate !== todayDate) {
-        const updatedStats = {
-          ...stats,
-          isRestDayActive: false
-        };
-        setStats(updatedStats);
-        if (!auth.currentUser) {
-          localStorage.setItem("dc_stats", JSON.stringify(updatedStats));
+        let capturedStats: UserStats | null = null;
+        setStats(prev => {
+          capturedStats = { ...prev, isRestDayActive: false };
+          return capturedStats;
+        });
+        if (!auth.currentUser && capturedStats) {
+          localStorage.setItem("dc_stats", JSON.stringify(capturedStats));
         }
       }
 
@@ -2085,66 +2091,85 @@ export default function App() {
     }
   };
 
-  // Award XP helper (e.g. for focus / Pomodoro completion)
+  // Award XP helper (e.g. for focus / Pomodoro completion). Functional
+  // update throughout (audit F10): this reads `stats`/`user` fresh from the
+  // updater's `prev` instead of the render closure, since two independent
+  // awards firing in the same tick (e.g. a habit completion and a badge
+  // unlock) used to both compute from the same stale `stats.xp` and the
+  // second setStats() call would silently clobber the first's result --
+  // "zapisują wartość absolutną" from a closure, one reward lost.
   const handleAwardXp = async (amount: number) => {
-    let totalXP = (stats.xp || 0) + amount;
-    let newLevel = stats.level || 1;
-    const XP_PER_LEVEL = 200;
-    
-    if (amount > 0) {
-      while (totalXP >= XP_PER_LEVEL) {
-        totalXP -= XP_PER_LEVEL;
-        newLevel += 1;
-        triggerAlert(`AWANS! Osiągnąłeś poziom ${newLevel}! Gratulacje! 🎉`);
-      }
-    } else {
-      // Handle negative XP values (e.g., placing stakes in duels)
-      while (totalXP < 0 && newLevel > 1) {
-        newLevel -= 1;
-        totalXP += XP_PER_LEVEL;
-      }
-      if (totalXP < 0) {
-        totalXP = 0;
-      }
-    }
-
-    const currentMonthStr = new Date().toISOString().substring(0, 7);
-    const isSameMonth = stats.lastXpUpdateMonth === currentMonthStr;
-    const newMonthlyXp = isSameMonth 
-      ? Math.max(0, (stats.monthlyXp || 0) + amount) 
-      : Math.max(0, amount);
-
+    const currentMonthStr = getWarsawMonthKey();
     const currentWeekStr = getWeekKey();
-    const isSameWeek = (stats.lastXpUpdateWeek || user?.lastXpUpdateWeek) === currentWeekStr;
-    const currentWeeklyXp = isSameWeek ? (user?.weeklyXp || stats.weeklyXp || 0) : 0;
-    const newWeeklyXp = Math.max(0, currentWeeklyXp + amount);
+    const XP_PER_LEVEL = 200;
+
+    let capturedStats: UserStats | null = null;
+    let levelsGained = 0;
+
+    setStats(prev => {
+      let totalXP = (prev.xp || 0) + amount;
+      let newLevel = prev.level || 1;
+      const startingLevel = newLevel;
+
+      if (amount > 0) {
+        while (totalXP >= XP_PER_LEVEL) {
+          totalXP -= XP_PER_LEVEL;
+          newLevel += 1;
+        }
+        levelsGained = newLevel - startingLevel;
+      } else {
+        // Handle negative XP values (e.g., placing stakes in duels)
+        while (totalXP < 0 && newLevel > 1) {
+          newLevel -= 1;
+          totalXP += XP_PER_LEVEL;
+        }
+        if (totalXP < 0) {
+          totalXP = 0;
+        }
+      }
+
+      const isSameMonth = prev.lastXpUpdateMonth === currentMonthStr;
+      const newMonthlyXp = isSameMonth
+        ? Math.max(0, (prev.monthlyXp || 0) + amount)
+        : Math.max(0, amount);
+
+      const isSameWeek = (prev.lastXpUpdateWeek || user?.lastXpUpdateWeek) === currentWeekStr;
+      const currentWeeklyXp = isSameWeek ? (user?.weeklyXp || prev.weeklyXp || 0) : 0;
+      const newWeeklyXp = Math.max(0, currentWeeklyXp + amount);
+
+      capturedStats = {
+        ...prev,
+        level: newLevel,
+        xp: totalXP,
+        monthlyXp: newMonthlyXp,
+        lastXpUpdateMonth: currentMonthStr,
+        weeklyXp: newWeeklyXp,
+        lastXpUpdateWeek: currentWeekStr
+      };
+      return capturedStats;
+    });
+
+    if (!capturedStats) return;
+    const finalStats: UserStats = capturedStats;
+
+    for (let i = 0; i < levelsGained; i++) {
+      triggerAlert(`AWANS! Osiągnąłeś poziom ${finalStats.level - levelsGained + i + 1}! Gratulacje! 🎉`);
+    }
 
     if (user) {
-      setUser(prev => prev ? { ...prev, weeklyXp: newWeeklyXp, lastXpUpdateWeek: currentWeekStr } : null);
+      setUser(prev => prev ? { ...prev, weeklyXp: finalStats.weeklyXp, lastXpUpdateWeek: currentWeekStr } : null);
     }
-
-    const updatedStats = {
-      ...stats,
-      level: newLevel,
-      xp: totalXP,
-      monthlyXp: newMonthlyXp,
-      lastXpUpdateMonth: currentMonthStr,
-      weeklyXp: newWeeklyXp,
-      lastXpUpdateWeek: currentWeekStr
-    };
-    
-    setStats(updatedStats);
 
     if (auth.currentUser) {
       const userId = auth.currentUser.uid;
       try {
         await updateDoc(doc(db, "users", userId), {
-          xp: totalXP,
-          level: newLevel,
-          monthlyXp: newMonthlyXp,
-          lastXpUpdateMonth: currentMonthStr,
-          weeklyXp: newWeeklyXp,
-          lastXpUpdateWeek: currentWeekStr,
+          xp: finalStats.xp,
+          level: finalStats.level,
+          monthlyXp: finalStats.monthlyXp,
+          lastXpUpdateMonth: finalStats.lastXpUpdateMonth,
+          weeklyXp: finalStats.weeklyXp,
+          lastXpUpdateWeek: finalStats.lastXpUpdateWeek,
           updatedAt: new Date().toISOString()
         });
       } catch (error) {
@@ -2154,8 +2179,13 @@ export default function App() {
   };
 
   const handleUpdateUserStats = async (updated: Partial<UserStats>) => {
-    const nextStats = { ...stats, ...updated };
-    setStats(nextStats);
+    // Functional update (audit F9/F10): reading `stats` from the render
+    // closure and writing an absolute merged object back loses whichever of
+    // two concurrent stat updates lands second, if both happen before a
+    // re-render -- e.g. a habit completion and a badge unlock in the same
+    // tick. The Firestore write below only ever sent the partial `updated`
+    // fields already, so only the local state merge needed this.
+    setStats(prev => ({ ...prev, ...updated }));
 
     if (auth.currentUser) {
       const userId = auth.currentUser.uid;
