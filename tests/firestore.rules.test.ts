@@ -891,6 +891,41 @@ describe("audit B8/F3 -- any signed-in user could grant themselves/others arbitr
   });
 });
 
+describe("audit I3/I4 -- a list query with no limit() is rejected, not just expensive", () => {
+  // These exist because tightening a rule's `request.query.limit` cap and
+  // separately writing the matching client query are easy to do in two
+  // different files without ever proving they actually agree -- this
+  // engagement found three call sites (I4) that had silently been doing
+  // exactly that mismatch for a while. Testing the literal query shapes the
+  // client sends (or()-combined where + limit, not just a bare `.get()`)
+  // catches that class of regression instead of only asserting the rule
+  // reads correctly in isolation.
+  it("blocks a /duels list with no limit at all", async () => {
+    await seedDuel("duel-1");
+    await assertFails(asUser(USER_A).collection("duels").get());
+  });
+
+  it("allows the or()-combined 'my duels' query shape (DuelsScreen.tsx) with limit(100)", async () => {
+    await seedDuel("duel-1");
+    const { query, collection, or, where, limit, getDocs } = await import("firebase/firestore");
+    await assertSucceeds(
+      getDocs(
+        query(
+          collection(asUser(USER_A), "duels"),
+          or(where("player1Id", "==", USER_A), where("player2Id", "==", USER_A)),
+          limit(100)
+        )
+      )
+    );
+  });
+
+  it("allows a /users lookup map query (DuelsScreen/CreateDuelModal/AdminPanel) with limit(50)", async () => {
+    await seedUser(USER_A);
+    const { query, collection, limit, getDocs } = await import("firebase/firestore");
+    await assertSucceeds(getDocs(query(collection(asUser(USER_B), "users"), limit(50))));
+  });
+});
+
 describe("audit B9/B10 -- duel status/winner/pool/logs were direct client writes", () => {
   it("blocks a participant from setting status/winnerId directly", async () => {
     await seedDuel("duel-1");

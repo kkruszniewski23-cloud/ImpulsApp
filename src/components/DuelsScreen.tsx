@@ -173,7 +173,8 @@ export default function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreen
     // never used.
     const q = query(
       duelsRef,
-      or(where("player1Id", "==", uid), where("player2Id", "==", uid))
+      or(where("player1Id", "==", uid), where("player2Id", "==", uid)),
+      limit(100)
     );
     const unsubscribeMine = onSnapshot(q, (snapshot) => {
       const list: FirestoreDuel[] = [];

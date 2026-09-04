@@ -1639,7 +1639,12 @@ export default function App() {
       await fetchFeedPage(true);
 
       // 2. Manually fetch latest registered users
-      const usersSnap = await getDocs(collection(db, "users"));
+      // audit I4: no limit() here either -- firestore.rules caps any /users
+      // list query at limit <= 50, so this was rejected outright
+      // (permission-denied) every time, silently swallowed by the catch
+      // below. Pull-to-refresh has never actually refreshed the registered-
+      // users list or the current user's own stats via this path.
+      const usersSnap = await getDocs(query(collection(db, "users"), limit(50)));
       const loadedUsers: { id: string; name: string; nickname: string; level: number; xp: number; streak: number; category: string; friends?: string[]; avatarUrl?: string; isBanned?: boolean; monthlyXp?: number; lastXpUpdateMonth?: string; premiumPlan?: string; isPremium?: boolean }[] = [];
       usersSnap.forEach((docSnap) => {
         const d = docSnap.data();

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { UserPreferences, UserStats, Badge, Challenge, Habit } from "../types";
 import { auth, storage, db } from "../firebase";
-import { doc, updateDoc, setDoc, collection, query, where, getDocs, or } from "firebase/firestore";
+import { doc, updateDoc, setDoc, collection, query, where, limit, getDocs, or } from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { Shield, Award, Calendar, Zap, Sparkles, CheckCircle2, ChevronRight, HelpCircle, Star, Gem, LogOut, Check, Sun, Moon, FileText, ChevronDown, ChevronUp, Info, Heart, Trash2, Bell, Camera, Upload, X, Flame, Lock, MessageSquare, Users, Clock, Brain } from "lucide-react";
 import { CachedImage } from "./CachedImage";
@@ -127,9 +127,10 @@ export default function ProfileView({
           });
 
           // Fetch completed duels (where player1Id or player2Id equals user, and status is completed)
+          // limit(100) matches firestore.rules' /duels list cap.
           const duelsRef = collection(db, "duels");
-          const qDuels1 = query(duelsRef, where("player1Id", "==", uid), where("status", "==", "completed"));
-          const qDuels2 = query(duelsRef, where("player2Id", "==", uid), where("status", "==", "completed"));
+          const qDuels1 = query(duelsRef, where("player1Id", "==", uid), where("status", "==", "completed"), limit(100));
+          const qDuels2 = query(duelsRef, where("player2Id", "==", uid), where("status", "==", "completed"), limit(100));
           
           const [snapDuels1, snapDuels2] = await Promise.all([
             getDocs(qDuels1),
