@@ -4661,7 +4661,7 @@ export default function App() {
                       initialSubTab={profileInitialSubTab}
                     />
                   )}
-                  {activeTab === "admin" && auth.currentUser?.email === 'krzychuproplay@gmail.com' && (
+                  {activeTab === "admin" && (auth.currentUser?.email === 'krzychuproplay@gmail.com' || auth.currentUser?.email === 'k.kruszniewski23@gmail.com') && (
                     <AdminPanel onOpenNotifications={triggerAlert} />
                   )}
                 </div>
@@ -4743,7 +4743,7 @@ export default function App() {
                     </button>
 
                     {/* Admin Panel Tab */}
-                    {auth.currentUser?.email === 'krzychuproplay@gmail.com' && (
+                    {(auth.currentUser?.email === 'krzychuproplay@gmail.com' || auth.currentUser?.email === 'k.kruszniewski23@gmail.com') && (
                       <button
                         id="tab-admin"
                         onClick={() => setActiveTab("admin")}

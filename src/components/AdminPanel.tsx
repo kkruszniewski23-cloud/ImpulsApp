@@ -73,6 +73,29 @@ interface AdminPanelProps {
 
 export default function AdminPanel({ onOpenNotifications }: AdminPanelProps) {
   const [activeTab, setActiveTab] = useState<"posts" | "duels">("posts");
+  const [isMigratingPii, setIsMigratingPii] = useState<boolean>(false);
+
+  // audit C1 cleanup: strips email/phone/notification_token/fcmToken/
+  // aiInsight off any existing public users/{uid} doc into private/pii.
+  // firestore.rules only blocks NEW writes of these fields -- accounts
+  // created before that fix still have them sitting on the public doc,
+  // readable by any signed-in user, until this runs once.
+  const handleMigratePublicUserPii = async () => {
+    setIsMigratingPii(true);
+    try {
+      const callMigrate = httpsCallable(functions, "migratePublicUserPii");
+      const result = await callMigrate();
+      const data = result.data as { scanned: number; migrated: number };
+      onOpenNotifications(
+        `Migracja PII zakończona. Sprawdzono ${data.scanned} kont, wyczyszczono ${data.migrated}.`
+      );
+    } catch (err: any) {
+      console.error("Failed to run migratePublicUserPii:", err);
+      onOpenNotifications(err?.message || "Wystąpił błąd podczas migracji PII.");
+    } finally {
+      setIsMigratingPii(false);
+    }
+  };
 
   // Master check protecting everything at the root of the component
   if (auth.currentUser?.email !== "krzychuproplay@gmail.com" && auth.currentUser?.email !== "k.kruszniewski23@gmail.com") {
@@ -126,6 +149,24 @@ export default function AdminPanel({ onOpenNotifications }: AdminPanelProps) {
           >
             <Swords className="w-3.5 h-3.5" />
             Spory w Pojedynkach
+          </button>
+        </div>
+
+        {/* One-time cleanup for audit C1: strips PII off pre-existing public
+            user docs. Safe to click more than once -- a fully migrated
+            account is a no-op. */}
+        <div className="mt-3 flex items-center justify-between gap-3 p-3 bg-slate-900 rounded-xl border border-slate-850/60">
+          <div>
+            <p className="text-xs font-bold text-slate-200">Migracja PII (audyt C1)</p>
+            <p className="text-[11px] text-slate-500">Usuwa email/telefon/token/aiInsight ze starych, publicznych kont użytkowników.</p>
+          </div>
+          <button
+            onClick={handleMigratePublicUserPii}
+            disabled={isMigratingPii}
+            className="shrink-0 py-2 px-3 text-xs font-bold rounded-lg bg-indigo-600 text-white shadow hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer flex items-center gap-1.5"
+          >
+            {isMigratingPii ? <Loader className="w-3.5 h-3.5 animate-spin" /> : <Shield className="w-3.5 h-3.5" />}
+            {isMigratingPii ? "Migruję..." : "Uruchom migrację"}
           </button>
         </div>
       </div>
