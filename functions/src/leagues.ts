@@ -37,12 +37,24 @@ interface LeagueMember {
  *   partway through, leaving some users reset and others not (audit D3).
  */
 export const processWeeklyLeagues = onSchedule(
-  { schedule: "59 23 * * 0", timeZone: "Europe/Warsaw" },
+  // memory/timeoutSeconds give this real headroom over the 256MiB/60s
+  // defaults: a full `users` collection scan at tens of thousands of
+  // accounts can otherwise OOM or time out mid-run, silently leaving some
+  // users reset and others not (audit D13).
+  { schedule: "59 23 * * 0", timeZone: "Europe/Warsaw", memory: "1GiB", timeoutSeconds: 300 },
   async () => {
     logger.info("Weekly leagues process triggered at:", new Date().toISOString());
 
     try {
-      const usersSnapshot = await db.collection("users").get();
+      // .select() projects only the 4 fields actually read below, instead
+      // of pulling every field of every user document (avatarUrl, friends,
+      // savedQuotes, badges, ... -- each capped per-field by firestore.rules
+      // audit C15, but still sizeable in aggregate across the whole user
+      // base) into memory just to discard them (audit D13).
+      const usersSnapshot = await db
+        .collection("users")
+        .select("leagueGroupId", "name", "leagueTier", "weeklyXp")
+        .get();
       if (usersSnapshot.empty) {
         logger.info("No registered users found.");
         return;
