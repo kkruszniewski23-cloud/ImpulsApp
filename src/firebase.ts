@@ -133,7 +133,14 @@ export interface FirestoreErrorInfo {
 }
 
 /**
- * Handle custom errors throwing structured JSON for Firebase
+ * Logs a structured Firestore error for diagnostics. Every one of its ~22
+ * call sites is the last statement inside a catch block, usually followed
+ * by nothing further in that function -- but a few catch blocks do have
+ * cleanup or a user-facing triggerAlert() after this call, and this used to
+ * throw, which unwound past that code every time (an unhandled rejection in
+ * async callers, since nothing wraps these in an outer try/catch): the user
+ * saw no error message and the app failed silently (audit F12). This only
+ * logs now -- callers decide what, if anything, to do next.
  */
 export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
   const errInfo: FirestoreErrorInfo = {
@@ -153,5 +160,4 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
     path
   };
   console.error("Firestore Error: ", JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
 }

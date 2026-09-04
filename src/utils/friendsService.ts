@@ -32,8 +32,8 @@ export async function searchUsersByNicknameFromDB(searchNickname: string): Promi
   // Zapytanie oparte na przedziałach (prefix query) w Firestore
   const q = query(
     usersRef,
-    where("nickname", ">=", qClean),
-    where("nickname", "<=", qClean + ""),
+    where("nicknameLowercase", ">=", qClean),
+    where("nicknameLowercase", "<=", qClean + ""),
     limit(15)
   );
 
@@ -96,8 +96,10 @@ export async function getDetailedUserProfile(identifierIdOrNick: string): Promis
     }
 
     // 2. Jeśli nie znaleziono po UID, wyszukaj po dokładnym polu nickname
+    // (nicknameLowercase, nie nickname -- ten sam błąd co w wyszukiwarce
+    // prefiksowej powyżej, audit F6).
     const usersRef = collection(db, "users");
-    const q = query(usersRef, where("nickname", "==", cleanId.toLowerCase()), limit(1));
+    const q = query(usersRef, where("nicknameLowercase", "==", cleanId.toLowerCase()), limit(1));
     const querySnap = await getDocs(q);
 
     if (!querySnap.empty) {
