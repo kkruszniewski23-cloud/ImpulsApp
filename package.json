@@ -9,7 +9,7 @@
     "start": "node server-dist/server.cjs",
     "clean": "rm -rf dist server-dist server.js",
     "lint": "tsc --noEmit",
-    "test:rules": "firebase emulators:exec --only firestore \"vitest run tests/\""
+    "test:rules": "firebase emulators:exec --only firestore,storage \"vitest run tests/\""
   },
   "dependencies": {
     "@capacitor-community/keep-awake": "^8.0.1",

@@ -69,6 +69,23 @@ async function seedUser(uid: string, data: Record<string, unknown> = {}) {
   });
 }
 
+async function seedPost(id: string, data: Record<string, unknown> = {}) {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx
+      .firestore()
+      .collection("posts")
+      .doc(id)
+      .set({
+        authorId: USER_A,
+        authorName: "Test User",
+        content: "Test post",
+        visibility: "public",
+        createdAt: new Date().toISOString(),
+        ...data,
+      });
+  });
+}
+
 async function seedDuel(id: string, data: Record<string, unknown> = {}) {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     await ctx
@@ -198,6 +215,102 @@ describe("audit C1 (PII split) -- email/phone/notification_token/fcmToken/aiInsi
       });
     });
     await assertFails(asUser(USER_B).collection("users").doc(USER_A).collection("private").doc("pii").get());
+  });
+});
+
+describe("audit C2 -- any signed-in user could delete any post", () => {
+  it("blocks a non-author, non-admin from deleting another user's post", async () => {
+    await seedPost("post-1", { authorId: USER_A });
+    await assertFails(asUser(USER_B).collection("posts").doc("post-1").delete());
+  });
+
+  it("allows the author to delete their own post", async () => {
+    await seedPost("post-1", { authorId: USER_A });
+    await assertSucceeds(asUser(USER_A).collection("posts").doc("post-1").delete());
+  });
+});
+
+describe("audit C3 -- users/{userId}/timeline was `read, write: if isSignedIn()` for anyone", () => {
+  it("blocks a non-owner from reading another user's timeline", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("users").doc(USER_A).collection("timeline").doc("post-1").set({
+        postId: "post-1",
+        createdAt: new Date().toISOString(),
+        authorId: USER_B,
+        authorName: "User B",
+      });
+    });
+    await assertFails(asUser(USER_B).collection("users").doc(USER_A).collection("timeline").get());
+  });
+
+  it("still allows the owner to read their own timeline", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("users").doc(USER_A).collection("timeline").doc("post-1").set({
+        postId: "post-1",
+        createdAt: new Date().toISOString(),
+        authorId: USER_B,
+        authorName: "User B",
+      });
+    });
+    await assertSucceeds(asUser(USER_A).collection("users").doc(USER_A).collection("timeline").get());
+  });
+
+  it("blocks writing a timeline entry that forges someone else as the author", async () => {
+    await assertFails(
+      asUser(USER_A)
+        .collection("users")
+        .doc(USER_B)
+        .collection("timeline")
+        .doc("post-1")
+        .set({ postId: "post-1", createdAt: new Date().toISOString(), authorId: USER_B, authorName: "User B" })
+    );
+  });
+
+  it("blocks a timeline entry with extra fields beyond the validated four", async () => {
+    await assertFails(
+      asUser(USER_A)
+        .collection("users")
+        .doc(USER_B)
+        .collection("timeline")
+        .doc("post-1")
+        .set({
+          postId: "post-1",
+          createdAt: new Date().toISOString(),
+          authorId: USER_A,
+          authorName: "User A",
+          content: "<script>alert(1)</script>",
+        })
+    );
+  });
+
+  it("allows fanning a real post out to a friend's timeline (self as authorId, exactly the 4 validated fields)", async () => {
+    await assertSucceeds(
+      asUser(USER_A)
+        .collection("users")
+        .doc(USER_B)
+        .collection("timeline")
+        .doc("post-1")
+        .set({ postId: "post-1", createdAt: new Date().toISOString(), authorId: USER_A, authorName: "User A" })
+    );
+  });
+
+  it("blocks updating an existing timeline entry", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("users").doc(USER_B).collection("timeline").doc("post-1").set({
+        postId: "post-1",
+        createdAt: new Date().toISOString(),
+        authorId: USER_A,
+        authorName: "User A",
+      });
+    });
+    await assertFails(
+      asUser(USER_A)
+        .collection("users")
+        .doc(USER_B)
+        .collection("timeline")
+        .doc("post-1")
+        .update({ authorName: "Tampered" })
+    );
   });
 });
 

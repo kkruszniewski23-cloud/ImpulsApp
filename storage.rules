@@ -1,11 +1,30 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
+    // Unused (audit C4): nothing in the app ever wrote here -- the avatar
+    // upload flow (ProfileView.tsx) is the only image upload path that
+    // exists, and it uses avatars/ below. Was `if request.auth != null` with
+    // no owner scoping, size limit, or contentType check, so it was still an
+    // open host-anything-under-our-domain hole even though the client
+    // doesn't use it. Deny all client access; revisit with real
+    // owner/size/type rules if a post-image feature is ever built.
     match /post_images/{allPaths=**} {
-      allow read, write: if request.auth != null;
+      allow read, write: if false;
     }
-    match /avatars/{allPaths=**} {
-      allow read, write: if request.auth != null;
+    // Was `match /avatars/{allPaths=**} { allow read, write: if request.auth
+    // != null; }` -- any signed-in user could overwrite or delete ANY other
+    // user's avatar (avatars/{uid}_{ts}.jpg was predictable and public via
+    // avatarUrl), and nothing capped file size or checked contentType, so a
+    // signed-in user could host an arbitrary file (e.g. text/html) on this
+    // project's storage domain at zero cost to them (audit C4). Path is now
+    // avatars/{userId}/{file} (see ProfileView.tsx) so ownership is scoped
+    // by the path itself. Read stays open to any signed-in user -- avatars
+    // are shown for other users too (friends list, posts, leaderboard).
+    match /avatars/{userId}/{fileName} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null && request.auth.uid == userId
+                   && request.resource.size < 5 * 1024 * 1024
+                   && request.resource.contentType.matches('image/(jpeg|png|webp)');
     }
     match /users/{userId}/{allPaths=**} {
       allow read, write: if request.auth != null && request.auth.uid == userId;

@@ -256,9 +256,30 @@ service cloud.firestore {
         allow delete: if isOwner(userId);
       }
 
-      // Nested timeline subcollection
+      // Nested timeline subcollection (fan-out copies of posts.{postId} into
+      // each recipient's feed, written by fanOutPostToTimelines in App.tsx).
+      // Was `read, write: if isSignedIn()` -- the widest rule in this file,
+      // letting any signed-in user read or overwrite/delete ANY other user's
+      // timeline (audit C3: spam/phishing injection, feed wipe). The
+      // isValidTimelineItem() validator existed but was never referenced by
+      // any rule.
+      //
+      // authorId == request.auth.uid stops a client from writing an entry
+      // that impersonates someone else as the post's author; it does NOT
+      // verify the writer is actually a friend of {userId} (a rule can't
+      // afford the get() calls to check a friends list of arbitrary size --
+      // the batch limit of 10 get()s per rule evaluation already rules that
+      // out once a user has more than a handful of friends). Real
+      // friendship enforcement needs the fan-out to move server-side (a
+      // Cloud Function triggered off posts/{postId} creation, Admin SDK);
+      // until then this is the tightest rule the client-side fan-out in
+      // App.tsx can work under. No update/delete for clients -- nothing in
+      // the app needs to modify an existing timeline entry.
       match /timeline/{postId} {
-        allow read, write: if isSignedIn();
+        allow read: if isOwner(userId);
+        allow create: if isSignedIn() && isValidId(postId)
+                      && request.resource.data.authorId == request.auth.uid
+                      && isValidTimelineItem(request.resource.data);
       }
     }
 
@@ -278,7 +299,13 @@ service cloud.firestore {
         (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes', 'commentsCount', 'reactions', 'comments']))
       );
 
-      allow delete: if isSignedIn() && isValidId(postId);
+      // Was `if isSignedIn() && isValidId(postId)` -- no authorId check at
+      // all, so any signed-in user could delete anyone's post (audit C2: one
+      // loop over getDocs(collection(db,'posts')) empties the whole feed).
+      // Admin is still allowed through for the moderation delete/ban flow in
+      // AdminPanel.tsx, which deletes OTHER users' reported posts.
+      allow delete: if isSignedIn() && isValidId(postId)
+                    && (isAdmin() || resource.data.authorId == request.auth.uid);
 
       // Nested comments subcollection
       match /comments/{commentId} {

@@ -1,0 +1,102 @@
+import { readFileSync } from "fs";
+import { beforeAll, afterAll, beforeEach, describe, it } from "vitest";
+import {
+  assertFails,
+  assertSucceeds,
+  initializeTestEnvironment,
+  RulesTestEnvironment,
+} from "@firebase/rules-unit-testing";
+
+/**
+ * Regression tests for audit C4: storage.rules let any signed-in user
+ * read/write ANY path under avatars/ and post_images/, with no owner check,
+ * size limit, or contentType validation.
+ *
+ * Run with `npm run test:rules` (wraps this in `firebase emulators:exec`,
+ * which needs Java).
+ */
+
+let testEnv: RulesTestEnvironment;
+
+const PROJECT_ID = "impuls-storage-rules-test";
+const USER_A = "user-a";
+const USER_B = "user-b";
+
+const smallJpeg = new Blob([new Uint8Array(1024)], { type: "image/jpeg" });
+const oversizedJpeg = new Blob([new Uint8Array(6 * 1024 * 1024)], { type: "image/jpeg" });
+const htmlFile = new Blob([new Uint8Array(1024)], { type: "text/html" });
+
+beforeAll(async () => {
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    storage: {
+      rules: readFileSync("storage.rules", "utf8"),
+      host: "127.0.0.1",
+      port: 9199,
+    },
+  });
+});
+
+afterAll(async () => {
+  await testEnv.cleanup();
+});
+
+beforeEach(async () => {
+  await testEnv.clearStorage();
+});
+
+function asUser(uid: string) {
+  return testEnv.authenticatedContext(uid).storage();
+}
+function asAnon() {
+  return testEnv.unauthenticatedContext().storage();
+}
+
+// firebase.storage.Reference#put() returns an UploadTask, which is thenable
+// at runtime but isn't typed as a Promise -- wrap it so assertFails/
+// assertSucceeds (which expect a Promise) typecheck.
+function put(ref: ReturnType<ReturnType<typeof asUser>["ref"]>, data: Blob) {
+  return Promise.resolve(ref.put(data));
+}
+
+describe("audit C4 -- avatars/ had no owner check, size limit, or contentType validation", () => {
+  it("blocks an unauthenticated write", async () => {
+    await assertFails(put(asAnon().ref(`avatars/${USER_A}/1.jpg`), smallJpeg));
+  });
+
+  it("blocks a signed-in user from overwriting another user's avatar", async () => {
+    await assertFails(put(asUser(USER_B).ref(`avatars/${USER_A}/1.jpg`), smallJpeg));
+  });
+
+  it("allows the owner to upload their own avatar", async () => {
+    await assertSucceeds(put(asUser(USER_A).ref(`avatars/${USER_A}/1.jpg`), smallJpeg));
+  });
+
+  it("blocks an oversized upload", async () => {
+    await assertFails(put(asUser(USER_A).ref(`avatars/${USER_A}/1.jpg`), oversizedJpeg));
+  });
+
+  it("blocks a non-image contentType (e.g. hosting an arbitrary HTML file)", async () => {
+    await assertFails(put(asUser(USER_A).ref(`avatars/${USER_A}/1.jpg`), htmlFile));
+  });
+
+  it("still allows any signed-in user to read an avatar", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await put(ctx.storage().ref(`avatars/${USER_A}/1.jpg`), smallJpeg);
+    });
+    await assertSucceeds(asUser(USER_B).ref(`avatars/${USER_A}/1.jpg`).getDownloadURL());
+  });
+});
+
+describe("audit C4 -- post_images/ was open to any signed-in user, unused by the app", () => {
+  it("blocks a signed-in user from writing to post_images/", async () => {
+    await assertFails(put(asUser(USER_A).ref("post_images/whatever.jpg"), smallJpeg));
+  });
+
+  it("blocks a signed-in user from reading post_images/", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await put(ctx.storage().ref("post_images/whatever.jpg"), smallJpeg);
+    });
+    await assertFails(asUser(USER_A).ref("post_images/whatever.jpg").getDownloadURL());
+  });
+});

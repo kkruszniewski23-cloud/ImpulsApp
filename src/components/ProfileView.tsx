@@ -662,7 +662,10 @@ export default function ProfileView({
             }
 
             try {
-              const storageRef = ref(storage, `avatars/${auth.currentUser.uid}_${Date.now()}.jpg`);
+              // Path must be avatars/{userId}/{file} -- storage.rules (audit
+              // C4) scopes write access to the owner by the first path
+              // segment after "avatars/".
+              const storageRef = ref(storage, `avatars/${auth.currentUser.uid}/${Date.now()}.jpg`);
               await uploadBytes(storageRef, blob);
               const downloadURL = await getDownloadURL(storageRef);
 
