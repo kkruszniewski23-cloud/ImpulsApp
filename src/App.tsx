@@ -2366,7 +2366,19 @@ export default function App() {
           current_streak: userData.current_streak || 0,
           notification_token: piiData.notification_token || "",
           aiInsight: piiData.aiInsight || undefined,
-          created_at: userData.created_at || ""
+          created_at: userData.created_at || "",
+          // audit H4: this block used to omit these entirely -- Ciało/Umysł/
+          // Praca attribute levels and league tier showed as 1/0/BRONZE right
+          // after this specific login path, until onAuthStateChanged's own
+          // (complete) hydration caught up. Monthly/weekly rollover-reset
+          // logic isn't duplicated here (only onAuthStateChanged does that
+          // check) since it self-corrects moments later regardless.
+          monthlyXp: userData.monthlyXp || 0,
+          lastXpUpdateMonth: userData.lastXpUpdateMonth || "",
+          weeklyXp: userData.weeklyXp || 0,
+          lastXpUpdateWeek: userData.lastXpUpdateWeek || "",
+          leagueTier: userData.leagueTier || "BRONZE",
+          leagueGroupId: userData.leagueGroupId || "bronze_group_1"
         };
         setUser(loggedUser);
         if (userData.friends && Array.isArray(userData.friends)) {
@@ -2379,7 +2391,22 @@ export default function App() {
           streak: userData.streak || 0,
           completedCount: userData.completedCount || 0,
           badges: userData.badges || DEFAULT_BADGES,
-          lastCompletedAt: userData.lastCompletedAt || null
+          lastCompletedAt: userData.lastCompletedAt || null,
+          monthlyXp: userData.monthlyXp || 0,
+          lastXpUpdateMonth: userData.lastXpUpdateMonth || "",
+          weeklyXp: userData.weeklyXp || 0,
+          lastXpUpdateWeek: userData.lastXpUpdateWeek || "",
+          leagueTier: userData.leagueTier || "BRONZE",
+          leagueGroupId: userData.leagueGroupId || "bronze_group_1",
+          bodyXp: userData.bodyXp || 0,
+          mindXp: userData.mindXp || 0,
+          workXp: userData.workXp || 0,
+          bodyLevel: userData.bodyLevel || 1,
+          mindLevel: userData.mindLevel || 1,
+          workLevel: userData.workLevel || 1,
+          totalBodyXp: userData.totalBodyXp || userData.bodyXp || 0,
+          totalMindXp: userData.totalMindXp || userData.mindXp || 0,
+          totalWorkXp: userData.totalWorkXp || userData.workXp || 0
         });
         setIsEmailConfirmed(true);
 
@@ -2483,7 +2510,19 @@ export default function App() {
           current_streak: userData.current_streak || 0,
           notification_token: piiData.notification_token || "",
           aiInsight: piiData.aiInsight || undefined,
-          created_at: userData.created_at || ""
+          created_at: userData.created_at || "",
+          // audit H4: this block used to omit these entirely -- Ciało/Umysł/
+          // Praca attribute levels and league tier showed as 1/0/BRONZE right
+          // after this specific login path, until onAuthStateChanged's own
+          // (complete) hydration caught up. Monthly/weekly rollover-reset
+          // logic isn't duplicated here (only onAuthStateChanged does that
+          // check) since it self-corrects moments later regardless.
+          monthlyXp: userData.monthlyXp || 0,
+          lastXpUpdateMonth: userData.lastXpUpdateMonth || "",
+          weeklyXp: userData.weeklyXp || 0,
+          lastXpUpdateWeek: userData.lastXpUpdateWeek || "",
+          leagueTier: userData.leagueTier || "BRONZE",
+          leagueGroupId: userData.leagueGroupId || "bronze_group_1"
         };
         setUser(loggedUser);
         if (userData.friends && Array.isArray(userData.friends)) {
@@ -2496,7 +2535,22 @@ export default function App() {
           streak: userData.streak || 0,
           completedCount: userData.completedCount || 0,
           badges: userData.badges || DEFAULT_BADGES,
-          lastCompletedAt: userData.lastCompletedAt || null
+          lastCompletedAt: userData.lastCompletedAt || null,
+          monthlyXp: userData.monthlyXp || 0,
+          lastXpUpdateMonth: userData.lastXpUpdateMonth || "",
+          weeklyXp: userData.weeklyXp || 0,
+          lastXpUpdateWeek: userData.lastXpUpdateWeek || "",
+          leagueTier: userData.leagueTier || "BRONZE",
+          leagueGroupId: userData.leagueGroupId || "bronze_group_1",
+          bodyXp: userData.bodyXp || 0,
+          mindXp: userData.mindXp || 0,
+          workXp: userData.workXp || 0,
+          bodyLevel: userData.bodyLevel || 1,
+          mindLevel: userData.mindLevel || 1,
+          workLevel: userData.workLevel || 1,
+          totalBodyXp: userData.totalBodyXp || userData.bodyXp || 0,
+          totalMindXp: userData.totalMindXp || userData.mindXp || 0,
+          totalWorkXp: userData.totalWorkXp || userData.workXp || 0
         });
         setIsEmailConfirmed(true);
 
@@ -2581,7 +2635,14 @@ export default function App() {
           current_streak: userData.current_streak || 0,
           notification_token: piiData.notification_token || "",
           aiInsight: piiData.aiInsight || undefined,
-          created_at: userData.created_at || new Date().toISOString()
+          created_at: userData.created_at || new Date().toISOString(),
+          // audit H4: see the same fix on the Google/Apple sign-in handlers above.
+          monthlyXp: userData.monthlyXp || 0,
+          lastXpUpdateMonth: userData.lastXpUpdateMonth || "",
+          weeklyXp: userData.weeklyXp || 0,
+          lastXpUpdateWeek: userData.lastXpUpdateWeek || "",
+          leagueTier: userData.leagueTier || "BRONZE",
+          leagueGroupId: userData.leagueGroupId || "bronze_group_1"
         };
         setUser(loggedUser);
         if (userData.friends && Array.isArray(userData.friends)) {
@@ -2594,7 +2655,22 @@ export default function App() {
           streak: userData.streak || 0,
           completedCount: userData.completedCount || 0,
           badges: userData.badges || DEFAULT_BADGES,
-          lastCompletedAt: userData.lastCompletedAt || null
+          lastCompletedAt: userData.lastCompletedAt || null,
+          monthlyXp: userData.monthlyXp || 0,
+          lastXpUpdateMonth: userData.lastXpUpdateMonth || "",
+          weeklyXp: userData.weeklyXp || 0,
+          lastXpUpdateWeek: userData.lastXpUpdateWeek || "",
+          leagueTier: userData.leagueTier || "BRONZE",
+          leagueGroupId: userData.leagueGroupId || "bronze_group_1",
+          bodyXp: userData.bodyXp || 0,
+          mindXp: userData.mindXp || 0,
+          workXp: userData.workXp || 0,
+          bodyLevel: userData.bodyLevel || 1,
+          mindLevel: userData.mindLevel || 1,
+          workLevel: userData.workLevel || 1,
+          totalBodyXp: userData.totalBodyXp || userData.bodyXp || 0,
+          totalMindXp: userData.totalMindXp || userData.mindXp || 0,
+          totalWorkXp: userData.totalWorkXp || userData.workXp || 0
         });
         setIsEmailConfirmed(true);
         setIsRegistered(true);
@@ -4082,7 +4158,14 @@ export default function App() {
           current_streak: userData.current_streak || 0,
           notification_token: piiData.notification_token || "",
           aiInsight: piiData.aiInsight || undefined,
-          created_at: userData.created_at || ""
+          created_at: userData.created_at || "",
+          // audit H4: see the same fix on the Google/Apple sign-in handlers above.
+          monthlyXp: userData.monthlyXp || 0,
+          lastXpUpdateMonth: userData.lastXpUpdateMonth || "",
+          weeklyXp: userData.weeklyXp || 0,
+          lastXpUpdateWeek: userData.lastXpUpdateWeek || "",
+          leagueTier: userData.leagueTier || "BRONZE",
+          leagueGroupId: userData.leagueGroupId || "bronze_group_1"
         };
         setUser(loggedUser);
         if (userData.friends && Array.isArray(userData.friends)) {
@@ -4095,7 +4178,22 @@ export default function App() {
           streak: userData.streak || 0,
           completedCount: userData.completedCount || 0,
           badges: userData.badges || DEFAULT_BADGES,
-          lastCompletedAt: userData.lastCompletedAt || null
+          lastCompletedAt: userData.lastCompletedAt || null,
+          monthlyXp: userData.monthlyXp || 0,
+          lastXpUpdateMonth: userData.lastXpUpdateMonth || "",
+          weeklyXp: userData.weeklyXp || 0,
+          lastXpUpdateWeek: userData.lastXpUpdateWeek || "",
+          leagueTier: userData.leagueTier || "BRONZE",
+          leagueGroupId: userData.leagueGroupId || "bronze_group_1",
+          bodyXp: userData.bodyXp || 0,
+          mindXp: userData.mindXp || 0,
+          workXp: userData.workXp || 0,
+          bodyLevel: userData.bodyLevel || 1,
+          mindLevel: userData.mindLevel || 1,
+          workLevel: userData.workLevel || 1,
+          totalBodyXp: userData.totalBodyXp || userData.bodyXp || 0,
+          totalMindXp: userData.totalMindXp || userData.mindXp || 0,
+          totalWorkXp: userData.totalWorkXp || userData.workXp || 0
         });
 
         // Run RevenueCat subscription gating flow natively!
