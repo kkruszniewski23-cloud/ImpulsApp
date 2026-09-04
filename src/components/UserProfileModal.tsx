@@ -185,9 +185,13 @@ function getMockBadgesForUser(level: number, streak: number): Badge[] {
     else if (badge.id === "diff_adv_5") unlocked = level >= 10;
     else if (badge.id === "diff_exp_5") unlocked = level >= 15;
 
+    // (12 - idx) went negative once baseBadges grew past 13 entries, putting
+    // unlockedAt in the future for later badges (audit G10). Clamped at 0 so
+    // the fabricated date is never later than "today".
+    const daysAgo = Math.max(0, 12 - idx);
     return {
       ...badge,
-      unlockedAt: unlocked ? new Date(Date.now() - (12 - idx) * 24 * 60 * 60 * 1000).toISOString() : undefined
+      unlockedAt: unlocked ? new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000).toISOString() : undefined
     };
   });
 }

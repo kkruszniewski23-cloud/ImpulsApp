@@ -78,21 +78,50 @@ export default function LeagueScreen({ user, stats, onUpdateUserStats, onOpenNot
 
   const currentUserUid = auth.currentUser?.uid;
 
-  // Real-time dynamic countdown logic (until next Sunday 23:59:59)
+  // Real-time dynamic countdown logic (until next Sunday 23:59:59 Europe/Warsaw)
   useEffect(() => {
+    // processWeeklyLeagues (the Cloud Function that actually settles the
+    // league) runs on a fixed Europe/Warsaw 23:59 Sunday schedule -- a
+    // countdown built from the *device's* local time zone (audit G9) could
+    // show a completely different deadline for anyone not also in Warsaw.
+    // Reading the Warsaw weekday/time via Intl keeps this in sync with the
+    // real cron regardless of where the device thinks it is.
+    const getWarsawParts = (d: Date) => {
+      const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone: "Europe/Warsaw",
+        weekday: "short",
+        hour: "numeric",
+        minute: "numeric",
+        second: "numeric",
+        hour12: false,
+      }).formatToParts(d);
+      const get = (type: string) => parts.find((p) => p.type === type)?.value || "0";
+      const weekdayMap: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+      return {
+        weekday: weekdayMap[get("weekday")] ?? 0,
+        hour: parseInt(get("hour"), 10),
+        minute: parseInt(get("minute"), 10),
+        second: parseInt(get("second"), 10),
+      };
+    };
+
+    const computeDeadlineMs = (now: Date): number => {
+      const { weekday, hour, minute, second } = getWarsawParts(now);
+      const secondsUntilMidnightRollover = (23 - hour) * 3600 + (59 - minute) * 60 + (59 - second);
+      const daysUntilSunday = weekday === 0 && secondsUntilMidnightRollover >= 0 ? 0 : (7 - weekday) % 7;
+      return now.getTime() + daysUntilSunday * 24 * 60 * 60 * 1000 + secondsUntilMidnightRollover * 1000;
+    };
+
     const updateCountdown = () => {
       const now = new Date();
-      
-      // Calculate next Sunday
-      const nextSunday = new Date();
-      const currentDay = now.getDay(); // 0 is Sunday, 1 is Monday...
-      const daysUntilSunday = currentDay === 0 ? 0 : 7 - currentDay;
-      
-      nextSunday.setDate(now.getDate() + daysUntilSunday);
-      nextSunday.setHours(23, 59, 59, 999);
+      // computeDeadlineMs always looks forward from the Warsaw weekday it
+      // reads right now, so as soon as the calendar rolls from Sunday into
+      // Monday this naturally jumps to the following Sunday on its own --
+      // unlike the old device-local-date arithmetic, there's no state here
+      // that can get permanently stuck on a deadline that already passed
+      // (audit G9).
+      const diffMs = computeDeadlineMs(now) - now.getTime();
 
-      const diffMs = nextSunday.getTime() - now.getTime();
-      
       if (diffMs <= 0) {
         setCountdownStr("Rozliczanie wyników...");
         return;

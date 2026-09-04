@@ -139,8 +139,15 @@ export default function ActivityHeatmap({ history = [], stats }: ActivityHeatmap
             const data = doc.data();
             if (data.date) {
               try {
-                // Task dates might be saved as "YYYY-MM-DD"
-                const compDate = new Date(data.date);
+                // Task dates are saved as plain "YYYY-MM-DD". new Date() on a
+                // date-only string parses it as UTC midnight per spec, which
+                // toDateString() below then renders back in the local zone --
+                // for any zone behind UTC that's the previous day, coloring
+                // the wrong heatmap square (audit G10). Splitting into
+                // numeric y/m/d and using the local-time Date constructor
+                // avoids that UTC round-trip entirely.
+                const [y, m, d] = data.date.split("-").map(Number);
+                const compDate = new Date(y, m - 1, d);
                 const key = compDate.toDateString();
                 if (dataMap.has(key)) {
                   const existing = dataMap.get(key)!;

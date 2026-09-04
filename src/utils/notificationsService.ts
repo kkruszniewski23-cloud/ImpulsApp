@@ -13,45 +13,38 @@ import {
 import { db, handleFirestoreError, OperationType } from "../firebase";
 
 /**
- * Returns YYYY-MM-DD formatted date string in Europe/Warsaw time zone
+ * Returns YYYY-MM-DD formatted date string in Europe/Warsaw time zone.
+ *
+ * No try/catch fallback here on purpose (audit G5): the old one hardcoded
+ * UTC+2 year-round, wrong for the ~5 months/year Warsaw runs on UTC+1, and
+ * on top of that ran the result back through toISOString(), which converts
+ * back to UTC and undoes the offset it just added -- the "fallback" value
+ * was actually just UTC, not Warsaw. Intl.DateTimeFormat with an IANA time
+ * zone is supported in every runtime this app actually ships on (evergreen
+ * browsers, Capacitor's WebViews, Node), so the fallback never ran anyway;
+ * it just masked what would otherwise have been a loud, fixable error.
  */
 export function getWarsawDateString(): string {
-  try {
-    const formatter = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Europe/Warsaw",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit"
-    });
-    return formatter.format(new Date());
-  } catch (error) {
-    // Fallback if env doesn't support DateTimeFormat timezone
-    const now = new Date();
-    const WarsawOffsetHours = 2; // Warsaw offset (either +1 or +2), approximate fallbacks
-    const utcTime = now.getTime() + now.getTimezoneOffset() * 60000;
-    const warsawTime = new Date(utcTime + (3600000 * WarsawOffsetHours));
-    return warsawTime.toISOString().split("T")[0];
-  }
+  const formatter = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Warsaw",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  });
+  return formatter.format(new Date());
 }
 
 /**
- * Returns current hour (0-23) in Europe/Warsaw time zone
+ * Returns current hour (0-23) in Europe/Warsaw time zone. See
+ * getWarsawDateString() above for why there's no offset-math fallback.
  */
 export function getWarsawHour(): number {
-  try {
-    const formatter = new Intl.DateTimeFormat("en-US", {
-      timeZone: "Europe/Warsaw",
-      hour: "numeric",
-      hour12: false
-    });
-    return parseInt(formatter.format(new Date()), 10);
-  } catch (error) {
-    const now = new Date();
-    const WarsawOffsetHours = 2;
-    const utcTime = now.getTime() + now.getTimezoneOffset() * 60000;
-    const warsawTime = new Date(utcTime + (3600000 * WarsawOffsetHours));
-    return warsawTime.getHours();
-  }
+  const formatter = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Europe/Warsaw",
+    hour: "numeric",
+    hour12: false
+  });
+  return parseInt(formatter.format(new Date()), 10);
 }
 
 /**

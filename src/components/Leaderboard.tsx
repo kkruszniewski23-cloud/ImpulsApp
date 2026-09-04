@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { Award, Shield, Users, Trophy, Zap, Target, Star } from "lucide-react";
 import { auth } from "../firebase";
 import { CachedImage } from "./CachedImage";
+import { getWarsawMonthKey } from "../utils/dateUtils";
 
 interface LeaderboardUser {
   id?: string;
@@ -58,7 +59,7 @@ export default function Leaderboard({ allRegisteredUsers = [], onViewUserProfile
       );
     }
 
-    const currentMonthStr = new Date().toISOString().substring(0, 7);
+    const currentMonthStr = getWarsawMonthKey();
 
     if (period === "monthly") {
       return list.sort((a, b) => {
@@ -165,7 +166,7 @@ export default function Leaderboard({ allRegisteredUsers = [], onViewUserProfile
           <div className="text-right">
             <div className="text-xs font-black text-indigo-400 font-mono">
               {period === "monthly"
-                ? `${currentUserData.lastXpUpdateMonth === new Date().toISOString().substring(0, 7) ? (currentUserData.monthlyXp || 0) : 0} XP`
+                ? `${currentUserData.lastXpUpdateMonth === getWarsawMonthKey() ? (currentUserData.monthlyXp || 0) : 0} XP`
                 : `${currentUserData.xp ?? 0} / 200 XP`
               }
             </div>
@@ -343,7 +344,7 @@ export default function Leaderboard({ allRegisteredUsers = [], onViewUserProfile
                       <span>{period === "monthly" ? "XP w tym miesiącu" : "Postęp"}</span>
                       <span className="text-indigo-400">
                         {period === "monthly"
-                          ? `${leaderUser.lastXpUpdateMonth === new Date().toISOString().substring(0, 7) ? (leaderUser.monthlyXp || 0) : 0} XP`
+                          ? `${leaderUser.lastXpUpdateMonth === getWarsawMonthKey() ? (leaderUser.monthlyXp || 0) : 0} XP`
                           : `${rawXP} / 200 XP`
                         }
                       </span>
@@ -353,7 +354,7 @@ export default function Leaderboard({ allRegisteredUsers = [], onViewUserProfile
                         className={`h-full rounded-full transition-all duration-700 bg-gradient-to-r from-indigo-500 to-indigo-400`}
                         style={{
                           width: `${period === "monthly"
-                            ? Math.min(100, Math.max(0, (((leaderUser.lastXpUpdateMonth === new Date().toISOString().substring(0, 7) ? (leaderUser.monthlyXp || 0) : 0) / 1000) * 100)))
+                            ? Math.min(100, Math.max(0, (((leaderUser.lastXpUpdateMonth === getWarsawMonthKey() ? (leaderUser.monthlyXp || 0) : 0) / 1000) * 100)))
                             : progressPercentage}%`
                         }}
                       />
@@ -368,7 +369,7 @@ export default function Leaderboard({ allRegisteredUsers = [], onViewUserProfile
                   </div>
                   <div className="text-lg font-black font-mono text-indigo-400 leading-none">
                     {period === "monthly"
-                      ? `+${leaderUser.lastXpUpdateMonth === new Date().toISOString().substring(0, 7) ? (leaderUser.monthlyXp || 0) : 0}`
+                      ? `+${leaderUser.lastXpUpdateMonth === getWarsawMonthKey() ? (leaderUser.monthlyXp || 0) : 0}`
                       : leaderUser.level
                     }
                   </div>
