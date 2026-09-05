@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# audit K8: there was no pipeline at all -- lint/typecheck/test only ran
+# when someone remembered to run them locally, and nothing checked a PR
+# before merge. Deliberately verify-only (no deploy step, no secrets):
+# deploying to Firebase/Cloud Run is a separate, deliberate action, not
+# something that should happen automatically off every push.
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: "npm"
+
+      # The Firestore/Storage emulators (test:rules) run on the JVM.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - run: npm ci
+
+      - run: npm run lint
+
+      - run: npm run typecheck
+
+      - run: npm run test:unit
+
+      - run: npm run test:rules
+
+      - name: Install functions dependencies
+        run: npm ci
+        working-directory: functions
+
+      - name: Build functions
+        run: npm run build
+        working-directory: functions
+
+      - name: Build client + server bundle
+        run: npm run build
+
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # audit K8/K9: cleanup.cjs's own instructions involve downloading a
+      # Firebase service-account key to disk -- a scanner catching one
+      # accidentally staged/committed key is the safety net .gitignore
+      # alone can't guarantee (it only stops *new* files matching known
+      # patterns, not a key pasted into an unrelated file or committed
+      # before a pattern existed). Runs the gitleaks CLI directly rather
+      # than gitleaks/gitleaks-action, which requires a paid license on
+      # private repositories -- the CLI itself is free regardless.
+      - name: Install gitleaks
+        run: |
+          curl -sSL https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz \
+            | tar -xz gitleaks
+          sudo mv gitleaks /usr/local/bin/gitleaks
+
+      - name: Scan for committed secrets
+        run: gitleaks detect --no-git --source . --redact --verbose --config .gitleaks.toml

@@ -1,0 +1,39 @@
+title = "Impuls gitleaks config"
+
+[extend]
+useDefault = true
+
+# audit K8/K9. CI runs this with --no-git (current tree only, not full
+# history) -- rotating/purging already-fixed historical exposures from
+# git history is a separate, deliberate decision, not something a lint
+# gate should force. This allowlist covers values that are public *by
+# design*, not secrets that happen to already be committed:
+#   - The Firebase Web API key (crypto-cirrus-ncf5x): Firebase's own docs
+#     say this is safe to ship in a client bundle -- it identifies the
+#     project, and is restricted via HTTP referrers / App Check in the
+#     Google Cloud / Firebase console, not by being unknown (audit K11).
+#   - The VAPID key is a Web Push *public* key (read from
+#     VITE_FIREBASE_VAPID_KEY at build time, see
+#     src/utils/pushNotificationUtils.ts) -- by the Web Push protocol's own
+#     design, it's meant to be embedded in client code.
+[allowlist]
+description = "Values that are public by design, not leaked secrets"
+regexes = [
+  # Firebase Web API key (crypto-cirrus-ncf5x).
+  '''AIzaSyApeoiAhahl1JSWOgkP2lnFH99X6lOk7V4''',
+  # Firebase Android API key (android/app/google-services.json) -- same
+  # reasoning as the web key above, restricted by package name + SHA-1
+  # fingerprint rather than by secrecy.
+  '''AIzaSyDbvICZ2_TZwKrww_AJtvSmaNb04U_HDso''',
+  # Web Push VAPID public key, baked into checked-in native build output
+  # (android/app/src/main/assets/public, ios/App/App/public) from
+  # VITE_FIREBASE_VAPID_KEY at build time -- like any client env var it
+  # ends up as a literal in the compiled bundle, and by the Web Push
+  # protocol's own design this key is meant to be public.
+  '''BEl3p_m3SND6D7HcltFOn51L7E6P6WREo-yS9V_Z-7E-2BqF-N-g6S-X-Y-Z-A''',
+  # firestore.rules' isAdmin() check includes a literal Firebase Auth UID
+  # alongside admin emails -- a UID isn't a credential (it grants nothing
+  # by itself), and the rules file is meant to be legible/auditable, not
+  # secret.
+  '''GuPt0JwGrvVRntj5gVAVDcKQZgP2''',
+]

@@ -1,5 +1,6 @@
 import express from "express";
 import helmet from "helmet";
+import * as Sentry from "@sentry/node";
 import path from "path";
 import fs from "fs";
 import crypto from "crypto";
@@ -51,6 +52,21 @@ app.set("trust proxy", true);
 // below).
 function isProductionEnv() {
   return process.env.NODE_ENV === "production" || !!process.env.K_SERVICE;
+}
+
+// Error tracking (audit K7): before this, the only record of a server-side
+// exception was a console.error line nobody watches -- production errors
+// (a Gemini/Firestore/email-provider failure, a bug in a route) could go
+// unnoticed indefinitely. Inert unless SENTRY_DSN is set: there's no
+// shared/default DSN to fall back to, since creating the Sentry project is
+// an account-level decision only the app's owner can make, not something
+// this codebase can do for itself.
+if (process.env.SENTRY_DSN) {
+  Sentry.init({
+    dsn: process.env.SENTRY_DSN,
+    environment: isProductionEnv() ? "production" : "development",
+  });
+  console.log("Sentry error tracking initialized.");
 }
 
 // Baseline security headers (audit D8). contentSecurityPolicy and
@@ -118,6 +134,14 @@ app.use((req, res, next) => {
 // client and never pass through this server (audit D10).
 app.use(express.json({ limit: "256kb" }));
 app.use(express.urlencoded({ limit: "256kb", extended: true }));
+
+// Health check (audit K7). Cloud Run and any external uptime monitor need
+// a cheap, unauthenticated liveness endpoint that doesn't touch
+// Firestore/Gemini/email providers -- this only confirms the process is up
+// and serving requests, not that its dependencies are healthy.
+app.get("/api/health", (_req, res) => {
+  res.status(200).json({ status: "ok", uptime: process.uptime() });
+});
 
 // Cloud Run injects PORT and expects the container to listen on it -- a
 // hardcoded port ignores that and only works to have matched it by
@@ -1127,6 +1151,7 @@ async function startServer() {
   // sits after every route and the SPA catch-all above.
   app.use((err: unknown, req: express.Request, res: express.Response, _next: express.NextFunction) => {
     console.error("[UNHANDLED-ERROR]", req.method, req.path, err);
+    Sentry.captureException(err);
     if (res.headersSent) {
       return;
     }
@@ -1147,11 +1172,16 @@ async function startServer() {
 // to serve traffic from a process in an undefined state (audit D9).
 process.on("unhandledRejection", (reason) => {
   console.error("[UNHANDLED-REJECTION]", reason);
-  process.exit(1);
+  Sentry.captureException(reason);
+  // Give Sentry a brief window to actually deliver the event over the
+  // network before the process exits -- without this, the exit below can
+  // win the race and the event never leaves the process.
+  Sentry.close(2000).finally(() => process.exit(1));
 });
 process.on("uncaughtException", (err) => {
   console.error("[UNCAUGHT-EXCEPTION]", err);
-  process.exit(1);
+  Sentry.captureException(err);
+  Sentry.close(2000).finally(() => process.exit(1));
 });
 
 startServer().catch((err) => {
