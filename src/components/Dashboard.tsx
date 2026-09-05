@@ -773,9 +773,10 @@ export default function Dashboard({
         </div>
 
         {/* Centrum Rozwoju Quick Tile */}
-        <div 
+        <button
+          type="button"
           onClick={() => onNavigateToTab?.("profile", "analytics")}
-          className="flex flex-col justify-between p-5 rounded-[24px] bg-gradient-to-br from-emerald-950/20 via-slate-900 to-slate-900 border border-emerald-900/20 hover:border-emerald-500/30 transition-all shadow-md group cursor-pointer hover:scale-[1.01] active:scale-[0.99] relative overflow-hidden"
+          className="flex flex-col justify-between p-5 rounded-[24px] bg-gradient-to-br from-emerald-950/20 via-slate-900 to-slate-900 border border-emerald-900/20 hover:border-emerald-500/30 transition-all shadow-md group cursor-pointer hover:scale-[1.01] active:scale-[0.99] relative overflow-hidden w-full text-left"
         >
           <div className="absolute top-0 right-0 w-24 h-24 bg-emerald-500/5 rounded-full blur-2xl pointer-events-none group-hover:bg-emerald-500/10 transition-colors" />
           
@@ -790,7 +791,7 @@ export default function Dashboard({
           </div>
 
           <div className="mt-4 space-y-1">
-            <p className="text-xs text-slate-450 leading-relaxed text-slate-400">
+            <p className="text-xs leading-relaxed text-slate-400">
               Sprawdź głębokie statystyki, swój indeks rozwoju oraz spersonalizowane rekomendacje AI.
             </p>
             <div className="flex items-center gap-1 text-[10px] text-emerald-400 font-bold uppercase tracking-wider pt-1">
@@ -798,7 +799,7 @@ export default function Dashboard({
               <span className="group-hover:translate-x-1 transition-transform">→</span>
             </div>
           </div>
-        </div>
+        </button>
       </div>
 
       {/* Visual Streak Progress Section */}
@@ -1544,7 +1545,14 @@ export default function Dashboard({
                   className="hidden"
                 />
 
+                {/* audit H5: kept as a div (not a <button>) so native browser
+                    drag-and-drop targeting stays exactly as before; role +
+                    tabIndex + onKeyDown give it the same keyboard affordance
+                    a button would (Enter/Space opens the file picker), which
+                    is the pattern this eslint rule itself accepts. */}
                 <div
+                  role="button"
+                  tabIndex={0}
                   onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
                   onDragLeave={() => setDragActive(false)}
                   onDrop={(e) => {
@@ -1559,9 +1567,15 @@ export default function Dashboard({
                     }
                   }}
                   onClick={() => fileInputRef.current?.click()}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      fileInputRef.current?.click();
+                    }
+                  }}
                   className={`cursor-pointer rounded-2xl flex flex-col items-center justify-center border-2 border-dashed p-6 text-center transition-all ${
-                    dragActive 
-                      ? "border-indigo-500 bg-indigo-500/5" 
+                    dragActive
+                      ? "border-indigo-500 bg-indigo-500/5"
                       : "border-slate-800 bg-slate-950 hover:border-slate-700 hover:bg-slate-950/80"
                   }`}
                 >

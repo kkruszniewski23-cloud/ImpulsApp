@@ -5068,7 +5068,8 @@ export default function App() {
                           </div>
                         ) : (
                           notifications.map((notif) => (
-                            <div
+                            <button
+                              type="button"
                               key={notif.id}
                               onClick={() => {
                                 handleMarkNotificationRead(notif.id);
@@ -5080,7 +5081,7 @@ export default function App() {
                                 }
                                 setShowNotificationsModal(false);
                               }}
-                              className={`p-3.5 rounded-xl border transition-all cursor-pointer text-left ${
+                              className={`w-full block p-3.5 rounded-xl border transition-all cursor-pointer text-left ${
                                 notif.read
                                   ? "bg-slate-950/40 border-slate-900 text-slate-400"
                                   : "bg-slate-850/60 border-indigo-900/40 text-slate-200 shadow-sm"
@@ -5100,7 +5101,7 @@ export default function App() {
                                 </div>
                                 <div className="flex-1 min-w-0">
                                   <p className="text-xs font-semibold leading-snug">
-                                    <span className="text-indigo-455 text-indigo-400 font-bold">{notif.senderName}</span>{" "}
+                                    <span className="text-indigo-400 font-bold">{notif.senderName}</span>{" "}
                                     {notif.type === "like" 
                                       ? "polubił Twój wpis" 
                                       : notif.type === "friend_request" 
@@ -5122,7 +5123,7 @@ export default function App() {
                                   )}
                                 </div>
                               </div>
-                            </div>
+                            </button>
                           ))
                         )}
                       </div>

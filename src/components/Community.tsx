@@ -566,9 +566,14 @@ export default function Community({
           
           {/* 1. WYSZUKAJ ZNAJOMYCH (Zoptymalizowane zapytania indeksowane) */}
           {(isSearchFocused || friendSearchQuery.trim().length > 0) && (
-            <div 
+            // audit H5: this is a modal scrim, not a control -- aria-hidden
+            // keeps it out of the accessibility tree since it shouldn't be
+            // keyboard-focusable itself (a real "Gotowe" button right below
+            // already closes this overlay for keyboard/screen-reader users).
+            <div
               className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs z-40 transition-all duration-300 animate-fadeIn"
               onClick={() => setIsSearchFocused(false)}
+              aria-hidden="true"
             />
           )}
 
@@ -986,9 +991,10 @@ export default function Community({
                   };
                   return (
                     <div key={`${friendName}-${index}`} className="flex items-center justify-between p-3 bg-slate-950 rounded-xl border border-slate-850/70 hover:border-slate-800 transition-all">
-                      <div 
+                      <button
+                        type="button"
                         onClick={() => onViewUserProfile?.(dbProfile.nickname || dbProfile.name)}
-                        className="flex items-center gap-2.5 min-w-0 cursor-pointer group/friend"
+                        className="flex items-center gap-2.5 min-w-0 cursor-pointer group/friend bg-transparent border-0 p-0 text-left"
                       >
                         <div className="w-8 h-8 rounded-full overflow-hidden bg-gradient-to-tr from-indigo-550/30 to-slate-850 text-indigo-300 font-bold border border-indigo-500/10 text-xs flex items-center justify-center shrink-0">
                           {dbProfile.avatarUrl ? (
@@ -1010,7 +1016,7 @@ export default function Community({
                           </p>
                           <span className="text-[9px] font-mono font-bold text-slate-500">Poziom {dbProfile.level}</span>
                         </div>
-                      </div>
+                      </button>
                       <button
                         type="button"
                         onClick={() => onRemoveFriend?.(dbProfile.nickname || dbProfile.name)}
@@ -1059,9 +1065,10 @@ export default function Community({
           >
             {/* Post Author info */}
             <div className="flex flex-wrap gap-2.5 justify-between items-start mb-3">
-              <div 
+              <button
+                type="button"
                 onClick={() => onViewUserProfile?.(post.authorName)}
-                className="flex items-center gap-3 min-w-0 cursor-pointer group/author"
+                className="flex items-center gap-3 min-w-0 cursor-pointer group/author bg-transparent border-0 p-0 text-left"
               >
                 <div className="w-10 h-10 rounded-full overflow-hidden bg-gradient-to-tr from-indigo-500/30 to-slate-800 text-indigo-300 font-bold border border-indigo-500/10 text-sm flex items-center justify-center shrink-0 transition-transform group-hover/author:scale-105">
                   {(() => {
@@ -1085,14 +1092,14 @@ export default function Community({
                 <div className="min-w-0">
                   <div className="flex items-baseline gap-1.5 font-bold text-sm text-white flex-wrap">
                     <span className="truncate group-hover/author:text-indigo-400 transition-colors">{post.authorName}</span>
-                    <span className="text-[10px] bg-indigo-500/10 border border-indigo-505/20 border-indigo-500/25 px-1.5 py-0.5 rounded-md font-mono font-bold flex items-center gap-0.5 whitespace-nowrap shrink-0">
+                    <span className="text-[10px] bg-indigo-500/10 border border-indigo-500/25 px-1.5 py-0.5 rounded-md font-mono font-bold flex items-center gap-0.5 whitespace-nowrap shrink-0">
                       <Award className="w-2.5 h-2.5" /> Poziom {post.authorLevel}
                     </span>
                   </div>
-                  <div className="text-[10px] text-slate-505 text-slate-500 font-mono mt-0.5">{formatRelativeTimePolish(post.createdAt || post.timeString)}</div>
+                  <div className="text-[10px] text-slate-500 font-mono mt-0.5">{formatRelativeTimePolish(post.createdAt || post.timeString)}</div>
                 </div>
-              </div>
-  
+              </button>
+
               <div className="flex flex-wrap gap-1.5 items-center justify-end">
                 {post.visibility && (
                   ((post.authorName === user.name || (user.nickname && post.authorNickname === user.nickname)) && onTogglePostVisibility) ? (

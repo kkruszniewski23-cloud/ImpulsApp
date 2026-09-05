@@ -838,8 +838,10 @@ export default function ProfileView({
           >
         <div className="relative shrink-0">
           {/* Circular Avatar Container */}
-          <div 
+          <button
+            type="button"
             onClick={() => fileInputRef.current?.click()}
+            title="Zmień zdjęcie profilowe"
             className="relative w-24 h-24 rounded-full overflow-hidden bg-white flex items-center justify-center shadow-md border-4 border-[#00704A] hover:scale-105 transition-transform duration-300 cursor-pointer group"
           >
             {isUploading ? (
@@ -862,7 +864,7 @@ export default function ProfileView({
             <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-200">
               <Camera className="w-6 h-6 text-white" />
             </div>
-          </div>
+          </button>
 
           {/* Overlapping Edit Badge / Icon */}
           <button 

@@ -262,17 +262,31 @@ export default function GoalsView({
       {/* Grid of Goals */}
       <div className="space-y-4 flex-1">
         {displayedGoals.map((goal) => (
+          // audit H5: kept as a div (not a <button>) because it contains a
+          // real nested delete <button> below -- a button can't legally
+          // contain another button. role/tabIndex/onKeyDown give it the
+          // same keyboard affordance instead.
           <div
             key={goal.id}
             id={`goal-card-${goal.id}`}
+            role="button"
+            tabIndex={0}
             onClick={() => {
               feedback.light();
               feedback.playTap();
               setSelectedGoalId(goal.id === selectedGoalId ? null : goal.id);
             }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                feedback.light();
+                feedback.playTap();
+                setSelectedGoalId(goal.id === selectedGoalId ? null : goal.id);
+              }
+            }}
             className={`p-5 rounded-3xl border transition-all cursor-pointer flex flex-col justify-between ${
-              selectedGoalId === goal.id 
-                ? "bg-slate-900 border-indigo-500 shadow-lg shadow-indigo-500/5" 
+              selectedGoalId === goal.id
+                ? "bg-slate-900 border-indigo-500 shadow-lg shadow-indigo-500/5"
                 : "bg-slate-900/40 border-slate-800 hover:border-slate-800/80 hover:bg-slate-900/20"
             }`}
           >
@@ -327,6 +341,11 @@ export default function GoalsView({
 
             {/* Expanded Steps breakdown */}
             {selectedGoalId === goal.id && (
+              // audit H5: onClick here only stops propagation to the card's
+              // own toggle handler above -- it doesn't perform any action
+              // itself, so there's nothing for a keyboard user to "activate"
+              // and no keyboard equivalent to add.
+              // eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events
               <div className="mt-5 pt-4 border-t border-slate-800/80 space-y-4" onClick={(e) => e.stopPropagation()}>
                 
                 {/* SMART properties checkcard */}
@@ -357,11 +376,12 @@ export default function GoalsView({
                 {/* Sub Steps List */}
                 <div className="space-y-2">
                   {goal.steps.map((step) => (
-                    <div
+                    <button
+                      type="button"
                       key={step.id}
                       id={`goal-step-${step.id}`}
                       onClick={() => onToggleStep(goal.id, step.id)}
-                      className="flex gap-2.5 items-center p-3 rounded-xl bg-slate-950/40 hover:bg-slate-950/80 hover:text-white border border-slate-900 transition-all cursor-pointer"
+                      className="w-full flex gap-2.5 items-center p-3 rounded-xl bg-slate-950/40 hover:bg-slate-950/80 hover:text-white border border-slate-900 transition-all cursor-pointer text-left"
                     >
                       {step.completed ? (
                         <CheckSquare className="w-4 h-4 text-emerald-400 fill-emerald-500/10 shrink-0" />
@@ -371,7 +391,7 @@ export default function GoalsView({
                       <span className={`text-xs ${step.completed ? "line-through text-slate-500" : "text-slate-200"}`}>
                         {step.title}
                       </span>
-                    </div>
+                    </button>
                   ))}
                   {goal.steps.length === 0 && (
                     <p className="text-[11px] italic text-slate-500 text-center py-2">Brak kroków. Dodaj kroki do planu działania poniżej.</p>
