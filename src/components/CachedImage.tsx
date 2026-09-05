@@ -11,6 +11,13 @@ export const CachedImage: React.FC<CachedImageProps> = ({
   className,
   fallback,
   referrerPolicy = "no-referrer",
+  // audit I11: none of this app's <img> tags set loading="lazy" -- every
+  // avatar in a long list (feed, leaderboard, duels, admin queues) loaded
+  // immediately regardless of whether it was ever scrolled into view. This
+  // is the shared avatar-rendering component used across those screens, so
+  // defaulting it here covers them all at once; a caller that genuinely
+  // needs eager loading can still override it via props.
+  loading: loadingAttr = "lazy",
   ...props
 }) => {
   const [displaySrc, setDisplaySrc] = useState<string>("");
@@ -78,6 +85,7 @@ export const CachedImage: React.FC<CachedImageProps> = ({
       alt={alt}
       className={className}
       referrerPolicy={referrerPolicy}
+      loading={loadingAttr}
       onError={() => setHasError(true)}
       {...props}
     />

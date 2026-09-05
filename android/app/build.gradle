@@ -23,6 +23,23 @@ def getVersionCode() {
     }
 }
 
+// audit J4: no signingConfigs block existed at all, not even a
+// keystore.properties template -- `assembleRelease` produced an unsigned
+// APK, and there was no documented, reproducible way to build a signed one
+// (in CI or otherwise) without someone first reverse-engineering what
+// Android Studio's "Generate Signed Bundle" wizard would have wired up.
+// Reads real credentials from keystore.properties (gitignored, never
+// committed -- see keystore.properties.example) if present; if it's
+// missing, the release buildType simply has no signingConfig assigned,
+// same as before this change, so a debug/CI build without release secrets
+// still succeeds.
+def keystorePropertiesFile = rootProject.file("keystore.properties")
+def keystoreProperties = new Properties()
+def hasKeystoreProperties = keystorePropertiesFile.exists()
+if (hasKeystoreProperties) {
+    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+}
+
 android {
     namespace = "com.impuls"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -39,11 +56,26 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (hasKeystoreProperties) {
+            release {
+                storeFile file(keystoreProperties['storeFile'])
+                storePassword keystoreProperties['storePassword']
+                keyAlias keystoreProperties['keyAlias']
+                keyPassword keystoreProperties['keyPassword']
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (hasKeystoreProperties) {
+                signingConfig signingConfigs.release
+            } else {
+                logger.warn("keystore.properties not found -- release build will be UNSIGNED. See android/keystore.properties.example.")
+            }
         }
     }
 }

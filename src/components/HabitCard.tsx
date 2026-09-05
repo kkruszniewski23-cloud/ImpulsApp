@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Habit } from "../types";
-import { Flame, Check, Sparkles, AlertCircle, ChevronUp, RefreshCw, Star } from "lucide-react";
+import { Flame, Check, Sparkles, ChevronUp, RefreshCw } from "lucide-react";
 import { feedback } from "../utils/feedbackUtils";
 import { getWarsawDayKey } from "../utils/dateUtils";
 

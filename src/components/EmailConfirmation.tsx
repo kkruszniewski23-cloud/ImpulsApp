@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
-import { Mail, CheckCircle, RefreshCw, ChevronLeft, ShieldCheck, AlertCircle, Sparkles, Settings, Globe, Smartphone, Laptop, Save } from "lucide-react";
+import { Mail, RefreshCw, ChevronLeft, ShieldCheck, AlertCircle, Sparkles, Settings, Globe, Smartphone, Laptop, Save } from "lucide-react";
 import { getApiUrl, getApiServerUrl, DEFAULT_CLOUD_API_URL, DEFAULT_EMULATOR_API_URL } from "../utils/api";
+import Modal from "./Modal";
 
 interface EmailConfirmationProps {
   email: string;
@@ -65,11 +66,16 @@ export default function EmailConfirmation({ email, onConfirmSuccess, onBackToReg
 
   const sentEmailRef = useRef<string | null>(null);
 
-  // Trigger code generation on render mount
+  // Trigger code generation on render mount. Deliberately omits
+  // triggerSendCode -- it's a plain function re-created every render, and
+  // the sentEmailRef guard above already ensures the actual send only fires
+  // once per distinct email, so adding it would just make the effect
+  // re-run (and immediately bail) on every render for no benefit.
   useEffect(() => {
     if (sentEmailRef.current === cleanedEmail) return;
     sentEmailRef.current = cleanedEmail;
     triggerSendCode(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cleanedEmail]);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -264,7 +270,7 @@ export default function EmailConfirmation({ email, onConfirmSuccess, onBackToReg
                 <p className="font-bold text-indigo-400 flex items-center gap-1.5">
                   🔧 Jak to naprawić w Twojej konsoli:
                 </p>
-                <ol className="list-decimal pl-4 space-y-1 text-slate-450 text-slate-400">
+                <ol className="list-decimal pl-4 space-y-1 text-slate-400">
                   <li>
                     Przejdź do: <a href="https://console.firebase.google.com/" target="_blank" rel="noopener noreferrer" className="text-indigo-400 hover:underline font-bold">konsoli Firebase</a> i wybierz swój projekt.
                   </li>
@@ -307,7 +313,11 @@ export default function EmailConfirmation({ email, onConfirmSuccess, onBackToReg
         
       </div>
       {import.meta.env.DEV && showConfig && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-sm animate-fade-in">
+        <Modal
+          onClose={() => setShowConfig(false)}
+          ariaLabel="Konfiguracja serwera API"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-sm animate-fade-in"
+        >
           <div className="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-2xl relative text-left">
             <h3 className="text-sm font-bold text-white mb-3 flex items-center gap-1.5">
               <Settings className="w-4 h-4 text-indigo-400 animate-spin-slow" />
@@ -411,7 +421,7 @@ export default function EmailConfirmation({ email, onConfirmSuccess, onBackToReg
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

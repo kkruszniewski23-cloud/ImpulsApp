@@ -9,38 +9,25 @@ import {
   deleteDoc,
   writeBatch,
   getDocs,
-  getDoc
+  getDoc,
+  documentId
 } from "firebase/firestore";
 import { db, auth, functions, handleFirestoreError, OperationType } from "../firebase";
 import { httpsCallable } from "firebase/functions";
-import { 
-  Shield, 
-  Trash2, 
-  Ban, 
-  ThumbsUp, 
-  AlertTriangle, 
-  Eye, 
-  Loader, 
-  Swords, 
-  Check, 
-  X, 
-  RotateCcw 
+import { Report } from "../types";
+import {
+  Shield,
+  Trash2,
+  Ban,
+  ThumbsUp,
+  AlertTriangle,
+  Eye,
+  Loader,
+  Swords,
+  Check,
+  X,
+  RotateCcw
 } from "lucide-react";
-
-interface Report {
-  id: string;
-  reportedPostId: string;
-  reporterId: string;
-  reportedBy: string;
-  reporterName: string;
-  reason: string;
-  explanation: string;
-  status: string;
-  postContent: string;
-  postAuthor: string;
-  authorOfPostId: string;
-  createdAt: any;
-}
 
 interface FirestoreDuel {
   id: string;
@@ -443,28 +430,51 @@ function DuelsManager({ onOpenNotifications }: { onOpenNotifications: (msg: stri
   const [loading, setLoading] = useState<boolean>(true);
   const [actionInProgress, setActionInProgress] = useState<string | null>(null);
 
-  // Fetch usersMap one-time to reduce Firestore billing reads
+  // audit I4: this used to grab an arbitrary limit(50) slice of the whole
+  // `users` collection once on mount -- almost never the actual disputed
+  // duels' participants, who fell back to the duel's own (possibly stale)
+  // denormalized name/avatar fields instead. Once disputedDuels has loaded,
+  // the exact participant uids are known; fetch only those, in parallel
+  // chunks of <=30 (Firestore's "in" cap), skipping any already cached.
   useEffect(() => {
-    // audit I4: firestore.rules caps any /users list query at limit <= 50 --
-    // this had no limit() at all, so it was actively rejected
-    // (permission-denied) every time the admin panel loaded, silently
-    // caught by the .catch() below.
-    const usersRef = query(collection(db, "users"), limit(50));
-    getDocs(usersRef).then((snapshot) => {
-      const map: Record<string, { name: string; nickname: string; avatarUrl: string }> = {};
-      snapshot.forEach((docSnap) => {
-        const data = docSnap.data();
-        map[docSnap.id] = {
-          name: data.name || data.nickname || "Użytkownik",
-          nickname: data.nickname || "uzytkownik",
-          avatarUrl: data.avatarUrl || data.photoURL || ""
-        };
+    const neededIds = new Set<string>();
+    disputedDuels.forEach((d) => {
+      if (d.player1Id) neededIds.add(d.player1Id);
+      if (d.player2Id) neededIds.add(d.player2Id);
+    });
+
+    const idsToFetch = Array.from(neededIds).filter((id) => !(id in usersMap));
+    if (idsToFetch.length === 0) return;
+
+    const CHUNK_SIZE = 30;
+    const chunks: string[][] = [];
+    for (let i = 0; i < idsToFetch.length; i += CHUNK_SIZE) {
+      chunks.push(idsToFetch.slice(i, i + CHUNK_SIZE));
+    }
+
+    Promise.all(
+      chunks.map((chunk) =>
+        getDocs(query(collection(db, "users"), where(documentId(), "in", chunk), limit(CHUNK_SIZE)))
+      )
+    ).then((snapshots) => {
+      setUsersMap((prev) => {
+        const next = { ...prev };
+        snapshots.forEach((snapshot) => {
+          snapshot.forEach((docSnap) => {
+            const data = docSnap.data();
+            next[docSnap.id] = {
+              name: data.name || data.nickname || "Użytkownik",
+              nickname: data.nickname || "uzytkownik",
+              avatarUrl: data.avatarUrl || data.photoURL || ""
+            };
+          });
+        });
+        return next;
       });
-      setUsersMap(map);
     }).catch((error) => {
       console.error("Error fetching users map in AdminPanel:", error);
     });
-  }, []);
+  }, [disputedDuels, usersMap]);
 
   // Sync disputed duels
   useEffect(() => {
@@ -631,11 +641,12 @@ function DuelsManager({ onOpenNotifications }: { onOpenNotifications: (msg: stri
                 <div className="flex flex-col items-center text-center gap-1.5 min-w-0">
                   <div className="relative">
                     {p1Avatar ? (
-                      <img 
-                        src={p1Avatar} 
-                        alt={p1Name} 
+                      <img
+                        src={p1Avatar}
+                        alt={p1Name}
                         className="w-10 h-10 rounded-full object-cover border-2 border-indigo-500"
                         referrerPolicy="no-referrer"
+                        loading="lazy"
                       />
                     ) : (
                       <div className="w-10 h-10 rounded-full bg-indigo-600/20 border-2 border-indigo-500 flex items-center justify-center text-white font-black text-sm uppercase">
@@ -665,14 +676,15 @@ function DuelsManager({ onOpenNotifications }: { onOpenNotifications: (msg: stri
                 <div className="flex flex-col items-center text-center gap-1.5 min-w-0">
                   <div className="relative">
                     {p2Avatar ? (
-                      <img 
-                        src={p2Avatar} 
-                        alt={p2Name} 
+                      <img
+                        src={p2Avatar}
+                        alt={p2Name}
                         className="w-10 h-10 rounded-full object-cover border-2 border-rose-500"
                         referrerPolicy="no-referrer"
+                        loading="lazy"
                       />
                     ) : (
-                      <div className="w-10 h-10 rounded-full bg-rose-650/20 border-2 border-rose-500 flex items-center justify-center text-white font-black text-sm uppercase">
+                      <div className="w-10 h-10 rounded-full bg-rose-500/20 border-2 border-rose-500 flex items-center justify-center text-white font-black text-sm uppercase">
                         {p2Name.charAt(0)}
                       </div>
                     )}

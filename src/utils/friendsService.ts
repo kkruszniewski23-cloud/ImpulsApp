@@ -6,7 +6,6 @@ import {
   doc,
   getDoc,
   limit,
-  Firestore
 } from "firebase/firestore";
 import { db, auth, handleFirestoreError, OperationType } from "../firebase";
 

@@ -3,15 +3,9 @@ import { motion, AnimatePresence } from "motion/react";
 import { App } from "@capacitor/app";
 import { KeepAwake } from "@capacitor-community/keep-awake";
 import { 
-  Zap, 
-  Sparkles, 
-  AlertTriangle, 
   X, 
-  Skull, 
   ShieldAlert, 
-  Compass, 
   Lock, 
-  Clock, 
   Award,
   Volume2,
   VolumeX
@@ -86,7 +80,9 @@ export default function FocusModeScreen({
     // Release wake lock
     try {
       KeepAwake.allowSleep().catch(() => {});
-    } catch (e) {}
+    } catch {
+      // KeepAwake is a no-op stub outside a native runtime -- nothing to react to here.
+    }
 
     // Play subtle low alert beep
     playBeep(180, "triangle", 0.4);
@@ -114,7 +110,9 @@ export default function FocusModeScreen({
     // Release wake lock
     try {
       KeepAwake.allowSleep().catch(() => {});
-    } catch (e) {}
+    } catch {
+      // KeepAwake is a no-op stub outside a native runtime -- nothing to react to here.
+    }
 
     // Play triumphant sound
     playBeep(523.25, "sine", 0.15); // C5
@@ -129,6 +127,15 @@ export default function FocusModeScreen({
     }, 3000);
   };
 
+  // Deliberately depends only on durationMinutes -- this sets up the
+  // countdown interval and native listeners exactly once per focus session
+  // and must NOT tear down/re-run on every render (it re-stamps
+  // startTimeRef.current = Date.now(), which would reset the elapsed-time
+  // calculation). handleFail, handleSuccess and playBeep are plain
+  // functions re-created every render, and totalSeconds is a value
+  // derived straight from durationMinutes, so none of them are safe or
+  // meaningful additions to this array; they're read via closure and
+  // guarded by activeRef/timerRef against double-firing.
   useEffect(() => {
     activeRef.current = true;
     startTimeRef.current = Date.now();
@@ -185,13 +192,18 @@ export default function FocusModeScreen({
       }
       try {
         KeepAwake.allowSleep().catch(() => {});
-      } catch (e) {}
+      } catch {
+        // KeepAwake is a no-op stub outside a native runtime -- nothing to react to here.
+      }
       if (appStateListener) {
         try {
           appStateListener.remove();
-        } catch (e) {}
+        } catch {
+          // Listener may already be torn down by the platform; nothing to react to.
+        }
       }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [durationMinutes]);
 
   // Handle manual cancel (treat as fail)

@@ -44,15 +44,59 @@ export default tseslint.config(
     },
     rules: {
       ...reactHooks.configs.recommended.rules,
-      "@typescript-eslint/no-unused-vars": ["warn", { argsIgnorePattern: "^_" }],
+      "@typescript-eslint/no-unused-vars": ["warn", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
       "@typescript-eslint/no-explicit-any": "off",
       "no-console": "off",
+      // audit K10: src/** ships to the browser (and into the Capacitor
+      // native bundle) via Vite -- these packages are server-only (used
+      // exclusively from server.ts/functions/), hold service-account-level
+      // credentials or Node-only APIs, and have no business being
+      // resolvable from client code. This doesn't replace reviewing what
+      // actually ends up in the bundle, but it turns an accidental import
+      // into a lint error instead of a silent client-bundle/secret-exposure
+      // regression.
+      "no-restricted-imports": ["error", {
+        paths: [
+          { name: "firebase-admin", message: "Server-only (service-account credentials). Use the Firebase client SDK (firebase/*) instead." },
+          { name: "express", message: "Server-only. Not usable in a browser/Capacitor bundle." },
+          { name: "helmet", message: "Server-only Express middleware." },
+          { name: "nodemailer", message: "Server-only email transport; would pull SMTP credentials into the client bundle." },
+          { name: "resend", message: "Server-only email transport; would pull the Resend API key into the client bundle." },
+          { name: "dotenv", message: "Server-only; environment variables belong in server.ts/functions/, not the client bundle." },
+          { name: "@google/genai", message: "Server-only; calls Gemini directly from the client would expose the API key." },
+        ],
+        patterns: [
+          { group: ["firebase-admin/*"], message: "Server-only (service-account credentials). Use the Firebase client SDK (firebase/*) instead." },
+        ],
+      }],
     },
   },
   {
     files: ["*.{ts,tsx}", "scripts/**/*.js"],
     languageOptions: {
       globals: { ...globals.node },
+    },
+    rules: {
+      "@typescript-eslint/no-unused-vars": ["warn", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
+    },
+  },
+  {
+    // Standalone Node CommonJS scripts (cleanup.cjs and friends) -- not
+    // matched by the `*.{ts,tsx}` block above (wrong extension) or the
+    // src/**/*.{ts,tsx} browser block above that (wrong globals: `require`/
+    // `process` aren't browser globals), so they had no-undef firing on
+    // every single use of require/process/console.
+    files: ["**/*.cjs"],
+    languageOptions: {
+      sourceType: "commonjs",
+      globals: { ...globals.node },
+    },
+    rules: {
+      "@typescript-eslint/no-unused-vars": ["warn", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
+      // require() is the correct, idiomatic import mechanism in a .cjs
+      // file -- this rule exists to push ESM `import` in contexts that
+      // support it, not to flag a script that's deliberately CommonJS.
+      "@typescript-eslint/no-require-imports": "off",
     },
   }
 );

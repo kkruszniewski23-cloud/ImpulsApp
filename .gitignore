@@ -11,9 +11,14 @@ coverage/
 # Firebase Admin SDK service account credentials. These grant full
 # read/write access to Firestore/Storage/Auth, bypassing every
 # firestore.rules/storage.rules check -- never commit one (audit D18).
+# Broadened (audit K9) to also catch the camelCase naming Firebase's own
+# console uses (serviceAccountKey.json) in any position, not just as an
+# exact/suffixed filename.
 serviceAccountKey.json
 firebase-service-account.json
 *-service-account*.json
+*serviceAccount*.json
+*ServiceAccount*.json
 
 # Mobile signing/config material (audit K9). google-services.json is already
 # tracked in this repo (Firebase's own web/mobile config keys aren't secrets
@@ -26,3 +31,7 @@ GoogleService-Info.plist
 *.p8
 *.p12
 local.properties
+# audit J4: the credentials file read by android/app/build.gradle's
+# signingConfigs block below -- keeps the real store/key passwords out of
+# git the same way the keystore binary itself already is.
+keystore.properties

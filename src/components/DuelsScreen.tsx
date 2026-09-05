@@ -1,4 +1,5 @@
 import React, { useState, useEffect, memo } from "react";
+import Modal from "./Modal";
 import {
   Shield,
   Users,
@@ -30,7 +31,8 @@ import {
   doc,
   updateDoc,
   getDocs,
-  limit
+  limit,
+  documentId
 } from "firebase/firestore";
 
 interface FirestoreDuel {
@@ -75,23 +77,6 @@ interface FirestoreDuel {
   disputeReportedBy?: string;
 }
 
-// Format milliseconds remaining to Polish description of time
-const getRemainingTimeText = (ms: number) => {
-  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-
-  if (hours > 0) {
-    return `${hours} godz. ${minutes} min.`;
-  }
-  if (minutes > 0) {
-    return `${minutes} min. ${seconds} sek.`;
-  }
-  return `${seconds} sek.`;
-};
-
-
 interface DuelsScreenProps {
   userXp: number;
   onOpenNotifications: (text: string) => void;
@@ -102,16 +87,6 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
   const [activeDuels, setActiveDuels] = useState<FirestoreDuel[]>([]);
   const [myCompletedDuels, setMyCompletedDuels] = useState<FirestoreDuel[]>([]);
   const [friendsDuels, setFriendsDuels] = useState<FirestoreDuel[]>([]);
-
-  // Clock state to handle ticking countdowns
-  const [now, setNow] = useState<Date>(new Date());
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setNow(new Date());
-    }, 1000);
-    return () => clearInterval(timer);
-  }, []);
 
   // Modal State
   const [showRaiseModal, setShowRaiseModal] = useState<boolean>(false);
@@ -128,31 +103,9 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
   const [disputeDuelId, setDisputeDuelId] = useState<string | null>(null);
   const [disputeReasonInput, setDisputeReasonInput] = useState<string>("");
 
-  // One-time fetch of all users to map names/avatars to reduce Firestore billing reads
+  // Map of duel-participant uid -> display name/avatar, populated on demand
+  // below once the duel lists have loaded.
   const [usersMap, setUsersMap] = useState<Record<string, { name: string; nickname: string; avatarUrl: string }>>({});
-
-  useEffect(() => {
-    // audit I4: firestore.rules caps any /users list query at limit <= 50 --
-    // this had no limit() at all, so it wasn't just expensive, it was
-    // actively rejected (permission-denied) on every load, silently caught
-    // by the .catch() below. Opponent names/avatars in duels have been
-    // falling back to raw uids this whole time.
-    const usersRef = query(collection(db, "users"), limit(50));
-    getDocs(usersRef).then((snapshot) => {
-      const map: Record<string, { name: string; nickname: string; avatarUrl: string }> = {};
-      snapshot.forEach((docSnap) => {
-        const data = docSnap.data();
-        map[docSnap.id] = {
-          name: data.name || data.nickname || "Użytkownik",
-          nickname: data.nickname || "uzytkownik",
-          avatarUrl: data.avatarUrl || data.photoURL || ""
-        };
-      });
-      setUsersMap(map);
-    }).catch((error) => {
-      console.error("Error fetching users map in DuelsScreen:", error);
-    });
-  }, []);
 
   // Real-time Firestore Listeners (The duels collection)
   useEffect(() => {
@@ -218,14 +171,52 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
     };
   }, []);
 
-  const getCategoryForChallenge = (challenge: string): string => {
-    if (challenge.includes("książki") || challenge.includes("Czytanie")) return "Edukacja";
-    if (challenge.includes("Trening") || challenge.includes("siłowy")) return "Sport";
-    if (challenge.includes("Medytacja") || challenge.includes("oddechowe")) return "Uważność";
-    if (challenge.includes("skupieniu") || challenge.includes("Deep Work")) return "Praca";
-    if (challenge.includes("prysznic") || challenge.includes("hartujący")) return "Dyscyplina";
-    return "Rozwój";
-  };
+  // audit I4: this used to grab an arbitrary limit(50) slice of the whole
+  // `users` collection once on mount -- most of those 50 had nothing to do
+  // with this account's duels, and any participant not among them silently
+  // fell back to a raw uid instead of a name/avatar. Once the duel lists
+  // above have loaded, the exact set of participant uids is already known;
+  // fetch only those, in parallel chunks of <=30 (Firestore's "in" cap), and
+  // skip any uid already cached from a previous run of this effect.
+  useEffect(() => {
+    const neededIds = new Set<string>();
+    [...activeDuels, ...myCompletedDuels, ...friendsDuels].forEach((d) => {
+      if (d.player1Id) neededIds.add(d.player1Id);
+      if (d.player2Id) neededIds.add(d.player2Id);
+    });
+
+    const idsToFetch = Array.from(neededIds).filter((id) => !(id in usersMap));
+    if (idsToFetch.length === 0) return;
+
+    const CHUNK_SIZE = 30;
+    const chunks: string[][] = [];
+    for (let i = 0; i < idsToFetch.length; i += CHUNK_SIZE) {
+      chunks.push(idsToFetch.slice(i, i + CHUNK_SIZE));
+    }
+
+    Promise.all(
+      chunks.map((chunk) =>
+        getDocs(query(collection(db, "users"), where(documentId(), "in", chunk), limit(CHUNK_SIZE)))
+      )
+    ).then((snapshots) => {
+      setUsersMap((prev) => {
+        const next = { ...prev };
+        snapshots.forEach((snapshot) => {
+          snapshot.forEach((docSnap) => {
+            const data = docSnap.data();
+            next[docSnap.id] = {
+              name: data.name || data.nickname || "Użytkownik",
+              nickname: data.nickname || "uzytkownik",
+              avatarUrl: data.avatarUrl || data.photoURL || ""
+            };
+          });
+        });
+        return next;
+      });
+    }).catch((error) => {
+      console.error("Error fetching users map in DuelsScreen:", error);
+    });
+  }, [activeDuels, myCompletedDuels, friendsDuels, usersMap]);
 
   // Helper function to update opponent XP
   // Every action below is now a call to a Cloud Function (resolveDuelAction)
@@ -453,7 +444,6 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
 
             const myName = myLiveUser?.name || (isPlayer1 ? duel.player1Name : duel.player2Name);
 
-            const myNickname = myLiveUser?.nickname || (isPlayer1 ? duel.player1Nickname : duel.player2Nickname);
             const myAvatar = myLiveUser?.avatarUrl || (isPlayer1 ? duel.player1Avatar : duel.player2Avatar);
             const myLevel = isPlayer1 ? duel.player1Level : duel.player2Level;
             const myStreak = isPlayer1 ? duel.player1Streak : duel.player2Streak;
@@ -1072,15 +1062,23 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
 
       {/* Raise Stake Modal */}
       {showRaiseModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-fadeIn">
+        <Modal
+          onClose={() => {
+            setShowRaiseModal(false);
+            setSelectedDuelId(null);
+          }}
+          ariaLabel="Podbij stawkę pojedynku"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-fadeIn"
+        >
           <div className="w-full max-w-sm bg-slate-900 border border-slate-850 rounded-[28px] p-5 shadow-2xl relative space-y-5 text-left max-h-[90vh] overflow-y-auto scrollbar-none">
-            
+
             <button
               type="button"
               onClick={() => {
                 setShowRaiseModal(false);
                 setSelectedDuelId(null);
               }}
+              aria-label="Zamknij"
               className="absolute top-4 right-4 text-slate-400 hover:text-white cursor-pointer p-1"
             >
               <X className="w-5 h-5" />
@@ -1254,12 +1252,19 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
             </form>
 
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Report Dispute Modal */}
       {showDisputeModal && disputeDuelId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-fadeIn">
+        <Modal
+          onClose={() => {
+            setShowDisputeModal(false);
+            setDisputeDuelId(null);
+          }}
+          ariaLabel="Zgłoś spór"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-fadeIn"
+        >
           <div className="w-full max-w-sm bg-slate-900 border border-slate-850 rounded-[28px] p-5 shadow-2xl relative space-y-5 text-left max-h-[90vh] overflow-y-auto scrollbar-none">
 
             <button
@@ -1268,6 +1273,7 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
                 setShowDisputeModal(false);
                 setDisputeDuelId(null);
               }}
+              aria-label="Zamknij"
               className="absolute top-4 right-4 text-slate-400 hover:text-white cursor-pointer p-1"
             >
               <X className="w-5 h-5" />
@@ -1315,7 +1321,7 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
             </div>
 
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Create New Duel Modal */}

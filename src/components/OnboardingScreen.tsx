@@ -88,7 +88,7 @@ export default function OnboardingScreen({ onComplete }: OnboardingScreenProps) 
           <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-950">
             {step.title}
           </h2>
-          <p className="text-xs sm:text-sm text-slate-650 leading-relaxed font-medium px-1">
+          <p className="text-xs sm:text-sm text-slate-600 leading-relaxed font-medium px-1">
             {step.description}
           </p>
         </div>

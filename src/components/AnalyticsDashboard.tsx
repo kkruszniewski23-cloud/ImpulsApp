@@ -8,20 +8,15 @@ import {
   Sparkles, 
   Brain, 
   TrendingUp, 
-  ArrowUpRight, 
   Coffee, 
   UtensilsCrossed, 
   Egg, 
   CheckCircle2, 
-  Calendar, 
-  Activity, 
-  Info,
-  ChevronRight,
   Award,
   Compass,
   Lock
 } from "lucide-react";
-import { motion } from "motion/react";
+import {} from "motion/react";
 import ActivityHeatmap from "./ActivityHeatmap";
 import DailyBalanceWidget, { Task as BalanceTask, TaskCategory as BalanceTaskCategory } from "./DailyBalanceWidget";
 import { Challenge, UserStats, Habit } from "../types";
@@ -192,7 +187,7 @@ export default function AnalyticsDashboard({
     if (data && data.heatmap && data.heatmap.length > 0 && !selectedHeatmapDay) {
       setSelectedHeatmapDay(data.heatmap[data.heatmap.length - 1]);
     }
-  }, [data]);
+  }, [data, selectedHeatmapDay]);
 
   // Loading skeleton state (Premium pulse effect)
   if (isLoading) {
@@ -224,7 +219,7 @@ export default function AnalyticsDashboard({
             <div className="h-4 w-48 bg-stone-200 rounded-full" />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {[1, 2, 3, 4].map((i) => (
-                <div key={i} className="h-16 bg-stone-150 rounded-2xl" />
+                <div key={i} className="h-16 bg-stone-200 rounded-2xl" />
               ))}
             </div>
           </div>
@@ -533,12 +528,12 @@ export default function AnalyticsDashboard({
             <div className="flex justify-around items-center">
               <div className="text-center">
                 <span className="text-2xl font-black text-emerald-700 font-mono">{(data.duels?.totalWon || 0)}</span>
-                <p className="text-[9px] text-stone-450 font-semibold uppercase mt-0.5">Wygrane</p>
+                <p className="text-[9px] text-stone-400 font-semibold uppercase mt-0.5">Wygrane</p>
               </div>
               <div className="h-8 w-px bg-stone-200" />
               <div className="text-center">
                 <span className="text-2xl font-black text-stone-400 font-mono">{(data.duels?.totalLost || 0)}</span>
-                <p className="text-[9px] text-stone-450 font-semibold uppercase mt-0.5">Przegrane</p>
+                <p className="text-[9px] text-stone-400 font-semibold uppercase mt-0.5">Przegrane</p>
               </div>
             </div>
             
@@ -550,7 +545,7 @@ export default function AnalyticsDashboard({
               </div>
               <div className="flex justify-between">
                 <span className="text-stone-500 text-[11px]">Postawione XP w pulach:</span>
-                <span className="font-bold text-stone-450 font-mono">-{data.duels?.xpBet || 0} XP</span>
+                <span className="font-bold text-stone-500 font-mono">-{data.duels?.xpBet || 0} XP</span>
               </div>
               <div className="flex justify-between border-t border-dashed border-stone-200 pt-1.5">
                 <span className="font-semibold text-stone-600 text-[11px]">Zysk netto:</span>

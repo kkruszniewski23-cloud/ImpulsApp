@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
-import { Moon, Sparkles, X, Heart, Smile, BatteryMedium } from "lucide-react";
+import { Moon, Sparkles, X, BatteryMedium } from "lucide-react";
+import Modal from "./Modal";
 
 interface DailyReviewModalProps {
   isOpen: boolean;
@@ -54,7 +55,11 @@ export default function DailyReviewModal({
   return (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-x-hidden overflow-y-auto">
+        <Modal
+          onClose={onClose}
+          ariaLabel="Zamknięcie dnia"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-x-hidden overflow-y-auto"
+        >
           {/* Backdrop with nice dark blur */}
           <motion.div
             initial={{ opacity: 0 }}
@@ -78,6 +83,7 @@ export default function DailyReviewModal({
             {/* Close button */}
             <button
               onClick={onClose}
+              aria-label="Zamknij"
               className="absolute top-4 right-4 p-1.5 rounded-full bg-slate-850 hover:bg-slate-800 text-slate-400 hover:text-white transition-all active:scale-95"
             >
               <X className="w-4 h-4" />
@@ -169,7 +175,7 @@ export default function DailyReviewModal({
               </button>
             </div>
           </motion.div>
-        </div>
+        </Modal>
       )}
     </AnimatePresence>
   );

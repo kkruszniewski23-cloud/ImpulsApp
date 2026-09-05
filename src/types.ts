@@ -3,11 +3,16 @@ export interface UserPreferences {
   nickname?: string;
   nicknameLowercase?: string;
   email: string;
+  // audit H12: avatarUrl/photoURL/photoUrl are kept in sync at every write
+  // site (see App.tsx's handleUpdateAvatar and account-creation flows) --
+  // three names for one fact, kept around because some read sites (Google
+  // /Apple auth objects, older Firestore docs) use one or the other, not
+  // because they can diverge. profilePicture and avatar were a fourth and
+  // fifth name for the same thing that nothing ever wrote; removed rather
+  // than left as dead read-fallbacks.
   avatarUrl?: string;
   photoURL?: string;
   photoUrl?: string;
-  profilePicture?: string;
-  avatar?: string;
   password?: string;
   // Transient: only carries the registration-time consent checkbox
   // (audit E5) from Onboarding.tsx to the account-creation write in
@@ -168,7 +173,11 @@ export interface InAppNotification {
   recipientId: string;
   senderId?: string;
   senderName: string;
-  type: "like" | "comment" | "report";
+  // audit H12: real writes (App.tsx's friend-request/accept flow) also use
+  // "friend_request"/"friend_accept" -- this union didn't list them, so
+  // nothing caught the gap (notifications are read straight off
+  // doc.data(), which TypeScript treats as `any`).
+  type: "like" | "comment" | "report" | "friend_request" | "friend_accept";
   postId: string;
   commentText?: string;
   postContentSnippet: string;
@@ -176,27 +185,25 @@ export interface InAppNotification {
   createdAt: string;
 }
 
+// audit H12: this used to describe a different shape than the "reports"
+// documents App.tsx actually writes (postId instead of reportedPostId;
+// missing reporterId/status/authorOfPostId) and nothing imported it --
+// AdminPanel.tsx, the only real reader of these documents, kept its own
+// accurate local `interface Report` instead. This is that shape, promoted
+// here as the single source of truth; AdminPanel.tsx now imports it.
 export interface Report {
   id: string;
-  postId: string;
+  reportedPostId: string;
+  reporterId: string;
   reportedBy: string;
   reporterName: string;
   reason: string;
   explanation: string;
+  status: string;
   postContent: string;
   postAuthor: string;
-  createdAt: string;
-}
-
-export interface AppState {
-  isRegistered: boolean;
-  user: UserPreferences | null;
-  stats: UserStats;
-  currentChallenge: Challenge | null;
-  history: Challenge[];
-  activeTab: "home" | "community" | "goals" | "profile";
-  feedFilter: "all" | "friends" | "private";
-  premiumPlan: "free" | "premium";
+  authorOfPostId: string;
+  createdAt: any;
 }
 
 export interface Habit {

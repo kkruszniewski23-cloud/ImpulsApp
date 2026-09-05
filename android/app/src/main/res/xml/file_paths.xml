@@ -1,5 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  Audit J6: path="." on both entries exposed the FileProvider's full backing
+  directory (external-path root is the shared external storage volume;
+  cache-path root is the app's entire cache dir) to any app the provider
+  ever hands a content:// URI to. No plugin in this project currently uses
+  this FileProvider (no camera/filesystem plugin is installed), so this had
+  zero live exposure, but scoping it to specific subdirectories now means
+  adding such a plugin later doesn't inherit an accidentally too-broad grant.
+-->
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <external-path name="my_images" path="." />
-    <cache-path name="my_cache_images" path="." />
+    <external-path name="my_images" path="Pictures" />
+    <cache-path name="my_cache_images" path="images" />
 </paths>

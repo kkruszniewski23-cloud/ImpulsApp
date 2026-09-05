@@ -42,6 +42,7 @@ export default function DuelAvatar({ src, name, borderColorClass = "border-indig
         alt={displayName}
         className="w-full h-full object-cover"
         referrerPolicy="no-referrer"
+        loading="lazy"
         onError={() => setHasError(true)}
       />
     </div>

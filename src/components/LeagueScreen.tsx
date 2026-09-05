@@ -2,7 +2,7 @@ import React, { useState, useEffect, memo } from "react";
 import { collection, query, where, orderBy, limit, onSnapshot, doc, updateDoc } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import { UserPreferences, UserStats } from "../types";
-import { Trophy, ArrowUpCircle, ArrowDownCircle, Sparkles, HelpCircle, Clock, Users } from "lucide-react";
+import { ArrowUpCircle, ArrowDownCircle, Sparkles, HelpCircle, Clock, Users } from "lucide-react";
 import { motion } from "motion/react";
 
 interface LeagueUser {
@@ -12,8 +12,6 @@ interface LeagueUser {
   avatarUrl?: string;
   photoURL?: string;
   photoUrl?: string;
-  profilePicture?: string;
-  avatar?: string;
   weeklyXp: number;
   leagueTier: string;
   leagueGroupId: string;
@@ -45,7 +43,7 @@ const TIER_META: Record<string, { name: string; gradient: string; border: string
   },
   GOLD: {
     name: "Złota Liga",
-    gradient: "from-amber-400 via-yellow-550 to-amber-600",
+    gradient: "from-amber-400 via-yellow-500 to-amber-600",
     border: "border-amber-500/40",
     bg: "bg-amber-500/15",
     text: "text-amber-400",
@@ -69,7 +67,7 @@ const TIER_META: Record<string, { name: string; gradient: string; border: string
   }
 };
 
-function LeagueScreen({ user, stats, onUpdateUserStats, onOpenNotifications }: LeagueScreenProps) {
+function LeagueScreen({ user, stats: _stats, onUpdateUserStats: _onUpdateUserStats, onOpenNotifications: _onOpenNotifications }: LeagueScreenProps) {
   const [leagueUsers, setLeagueUsers] = useState<LeagueUser[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [countdownStr, setCountdownStr] = useState<string>("");
@@ -144,9 +142,9 @@ function LeagueScreen({ user, stats, onUpdateUserStats, onOpenNotifications }: L
   useEffect(() => {
     if (!currentUserUid || !user) return;
 
-    let myTier = user.leagueTier || "BRONZE";
-    let myGroupId = user.leagueGroupId || `bronze_group_1`;
-    let myWeeklyXp = user.weeklyXp || 0;
+    const myTier = user.leagueTier || "BRONZE";
+    const myGroupId = user.leagueGroupId || `bronze_group_1`;
+    const myWeeklyXp = user.weeklyXp || 0;
 
     // Ensure the initial fields are set in Firestore if not already present
     if (!user.leagueTier || !user.leagueGroupId || user.weeklyXp === undefined) {
@@ -186,8 +184,6 @@ function LeagueScreen({ user, stats, onUpdateUserStats, onOpenNotifications }: L
             avatarUrl: data.avatarUrl || "",
             photoURL: data.photoURL || "",
             photoUrl: data.photoUrl || "",
-            profilePicture: data.profilePicture || "",
-            avatar: data.avatar || "",
             weeklyXp: data.weeklyXp || 0,
             leagueTier: data.leagueTier || myTier,
             leagueGroupId: data.leagueGroupId || myGroupId,
@@ -207,8 +203,6 @@ function LeagueScreen({ user, stats, onUpdateUserStats, onOpenNotifications }: L
             avatarUrl: user.avatarUrl || "",
             photoURL: anyUser.photoURL || "",
             photoUrl: anyUser.photoUrl || "",
-            profilePicture: anyUser.profilePicture || "",
-            avatar: anyUser.avatar || "",
             weeklyXp: myWeeklyXp,
             leagueTier: myTier,
             leagueGroupId: myGroupId,
@@ -239,8 +233,6 @@ function LeagueScreen({ user, stats, onUpdateUserStats, onOpenNotifications }: L
               avatarUrl: data.avatarUrl || "",
               photoURL: data.photoURL || "",
               photoUrl: data.photoUrl || "",
-              profilePicture: data.profilePicture || "",
-              avatar: data.avatar || "",
               weeklyXp: data.weeklyXp || 0,
               leagueTier: data.leagueTier || myTier,
               leagueGroupId: data.leagueGroupId || myGroupId,
@@ -267,7 +259,7 @@ function LeagueScreen({ user, stats, onUpdateUserStats, onOpenNotifications }: L
   // Helper functions for zoning
   const getRowStylesAndBanners = (rankIndex: number, isMe: boolean) => {
     let style = "bg-slate-950/60 border-slate-850/60 hover:bg-slate-950";
-    let icon = null;
+    let icon: React.ReactNode = null;
     let zone = "safe";
 
     // Top 5 (Promotion Zone)
@@ -407,11 +399,7 @@ function LeagueScreen({ user, stats, onUpdateUserStats, onOpenNotifications }: L
               const isMe = leagueUser.id === currentUserUid;
               const { style, icon } = getRowStylesAndBanners(index, isMe);
 
-              // Broaden the image field extraction
-              const avatarSource = leagueUser.photoURL || leagueUser.avatarUrl || leagueUser.photoUrl || leagueUser.profilePicture || leagueUser.avatar || null;
-
-              // Implement Debugging Console Logs
-              console.log('Avatar check for user:', leagueUser.name, 'URL found:', avatarSource);
+              const avatarSource = leagueUser.photoURL || leagueUser.avatarUrl || leagueUser.photoUrl || null;
 
               return (
                 <React.Fragment key={leagueUser.id}>
@@ -460,11 +448,12 @@ function LeagueScreen({ user, stats, onUpdateUserStats, onOpenNotifications }: L
                           : "bg-slate-900 text-slate-400 border-slate-800"
                       }`}>
                         {avatarSource && !avatarErrors[leagueUser.id] ? (
-                          <img 
-                            src={avatarSource} 
-                            alt="Avatar" 
-                            className="w-10 h-10 rounded-full object-cover" 
+                          <img
+                            src={avatarSource}
+                            alt="Avatar"
+                            className="w-10 h-10 rounded-full object-cover"
                             referrerPolicy="no-referrer"
+                            loading="lazy"
                             onError={() => {
                               console.warn("Avatar failed to load for user:", leagueUser.name, "URL:", avatarSource);
                               setAvatarErrors(prev => ({ ...prev, [leagueUser.id]: true }));

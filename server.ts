@@ -1,5 +1,6 @@
 import express from "express";
 import helmet from "helmet";
+import * as Sentry from "@sentry/node";
 import path from "path";
 import fs from "fs";
 import crypto from "crypto";
@@ -8,7 +9,7 @@ import { GoogleGenAI, Type } from "@google/genai";
 import dotenv from "dotenv";
 import nodemailer from "nodemailer";
 import { Resend } from "resend";
-import { initializeApp, getApps, applicationDefault, cert } from "firebase-admin/app";
+import { initializeApp, getApps, applicationDefault, cert, App } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import { getAuth } from "firebase-admin/auth";
 import { CATEGORY_DATA } from "./src/challengesData.js";
@@ -51,6 +52,21 @@ app.set("trust proxy", true);
 // below).
 function isProductionEnv() {
   return process.env.NODE_ENV === "production" || !!process.env.K_SERVICE;
+}
+
+// Error tracking (audit K7): before this, the only record of a server-side
+// exception was a console.error line nobody watches -- production errors
+// (a Gemini/Firestore/email-provider failure, a bug in a route) could go
+// unnoticed indefinitely. Inert unless SENTRY_DSN is set: there's no
+// shared/default DSN to fall back to, since creating the Sentry project is
+// an account-level decision only the app's owner can make, not something
+// this codebase can do for itself.
+if (process.env.SENTRY_DSN) {
+  Sentry.init({
+    dsn: process.env.SENTRY_DSN,
+    environment: isProductionEnv() ? "production" : "development",
+  });
+  console.log("Sentry error tracking initialized.");
 }
 
 // Baseline security headers (audit D8). contentSecurityPolicy and
@@ -119,6 +135,14 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: "256kb" }));
 app.use(express.urlencoded({ limit: "256kb", extended: true }));
 
+// Health check (audit K7). Cloud Run and any external uptime monitor need
+// a cheap, unauthenticated liveness endpoint that doesn't touch
+// Firestore/Gemini/email providers -- this only confirms the process is up
+// and serving requests, not that its dependencies are healthy.
+app.get("/api/health", (_req, res) => {
+  res.status(200).json({ status: "ok", uptime: process.uptime() });
+});
+
 // Cloud Run injects PORT and expects the container to listen on it -- a
 // hardcoded port ignores that and only works to have matched it by
 // coincidence (audit D7).
@@ -143,6 +167,7 @@ async function requireAuth(req: express.Request, res: express.Response, next: ex
     await getAuth(adminApp).verifyIdToken(token);
     next();
   } catch (err) {
+    console.error("[AUTH] Token verification failed:", err instanceof Error ? err.message : err);
     return res.status(401).json({ error: "Nieprawidłowy lub wygasły token uwierzytelniający." });
   }
 }
@@ -157,7 +182,7 @@ interface FeedPost {
   category?: string;
   likes: number;
   commentsCount: number;
-  comments: any[];
+  comments: unknown[];
   timeString: string;
   likedByCurrentUser?: boolean;
   visibility: "private" | "group" | "friends" | "public";
@@ -165,7 +190,7 @@ interface FeedPost {
 }
 
 // In-memory collections with Polish visibility-aware content (deleted existing groups/posts)
-let feedPosts: FeedPost[] = [];
+const feedPosts: FeedPost[] = [];
 
 // Fallback generator for beautiful challenges populated dynamically from CATEGORY_DATA
 const PolishLocalChallenges: Array<{
@@ -421,8 +446,8 @@ Zwróć odpowiedź w ścisłym formacie JSON zgodnym ze strukturą.`;
           completed: false
         });
       }
-    } catch (err: any) {
-      const errMsg = err?.message || String(err);
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
       // console.error (not .warn): the fallback below makes this failure
       // invisible to end users, which is the right UX, but it must still
       // show up at ERROR severity in Cloud Logging -- a transient rate
@@ -505,17 +530,19 @@ Wymagania:
         }
         return res.json({ aiInsight: cleanText });
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       // console.error, same reasoning as the challenge/generate catch above
       // (audit D16).
-      console.error(`[GEMINI] analytics/ai-insight failed, using procedural fallback (model: gemini-3.5-flash):`, err.message || err);
+      const errMsg = err instanceof Error ? err.message : String(err);
+      console.error(`[GEMINI] analytics/ai-insight failed, using procedural fallback (model: gemini-3.5-flash):`, errMsg);
     }
   }
 
   // Procedural Fallback (beautiful and dynamic)
   let aiInsight = `Wspaniale, że pracujesz nad sobą, ${safeName || "Krzysztof"}! Twój aktualny Indeks Rozwoju odzwierciedla Twoje zaangażowanie. Kontynuuj realizację nawyków, aby nasz system mógł dostarczyć Ci kolejnych mądrych wskazówek.`;
   if (habitsList.length > 0 || categories.length > 0) {
-    const highestCategory = categories.reduce((max: any, cat: any) => cat.percentage > max.percentage ? cat : max, categories[0] || { name: "Zdrowie & Nawyki" });
+    type CategoryBreakdownItem = { name: string; percentage: number };
+    const highestCategory = categories.reduce((max: CategoryBreakdownItem, cat: CategoryBreakdownItem) => cat.percentage > max.percentage ? cat : max, categories[0] || { name: "Zdrowie & Nawyki", percentage: 0 });
     if (streak && streak > 5) {
       aiInsight = `Twój Impuls osiągnął w tym tygodniu imponującą formę! Dyscyplina na wysokim poziomie to zasługa Twojej wspaniałej serii ${streak} dni. Najsilniejszą stroną Twojego profilu jest obszar: ${highestCategory.name}. Rekomendacja AI: Aby wzmocnić balans rozwoju, zaplanuj krótką sesję uważności lub oddechu w najbliższy weekend – pomoże to wyrównać poziom energii.`;
     } else {
@@ -544,7 +571,7 @@ interface CancellationFeedback {
   reason: string;
   cancelledAt: string;
 }
-let cancellationsList: CancellationFeedback[] = [];
+const cancellationsList: CancellationFeedback[] = [];
 
 app.post("/api/subscription/cancel", (req, res) => {
   const { email, userId, reason, cancelledAt } = req.body;
@@ -665,11 +692,6 @@ app.post("/api/send-code", async (req, res) => {
   const resendKey = process.env.RESEND_API_KEY;
   const smtpHost = process.env.SMTP_HOST;
 
-  const protocol = req.protocol === "https" || req.headers["x-forwarded-proto"] === "https" ? "https" : "http";
-  const host = req.get("host") || "ais-pre-kg5zhxm6q5wnija464kyzp-393995435940.europe-west2.run.app";
-  const baseUrl = process.env.APP_URL || `${protocol}://${host}`;
-  const logoUrl = `${baseUrl}/bolt-logo.png`;
-
   const emailHtml = `
     <div style="background-color: #F5F0E6; padding: 40px 10px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; text-align: center;">
       <div style="max-width: 480px; margin: 0 auto; background-color: #FAF6F0; border: 1.5px solid #C5A059; border-radius: 24px; padding: 40px 32px; text-align: center; box-shadow: 0 8px 30px rgba(197, 160, 89, 0.08);">
@@ -725,7 +747,7 @@ app.post("/api/send-code", async (req, res) => {
         html: emailHtml
       });
       return res.json({ success: true, method: "resend", message: "Kod weryfikacyjny został wysłany za pomocą usługi Resend! Sprawdź pocztę." });
-    } catch (resendError: any) {
+    } catch (resendError: unknown) {
       console.error("Resend error while sending verification code:", resendError);
       verificationCodes.delete(cleanEmail);
       return res.status(500).json({ error: "Nie udało się wysłać wiadomości e-mail. Spróbuj ponownie później." });
@@ -750,7 +772,7 @@ app.post("/api/send-code", async (req, res) => {
         html: emailHtml
       });
       return res.json({ success: true, method: "smtp", message: "Kod weryfikacyjny został wysłany na Twój adres e-mail (SMTP)!" });
-    } catch (smtpError: any) {
+    } catch (smtpError: unknown) {
       console.error("SMTP error while sending verification code:", smtpError);
       verificationCodes.delete(cleanEmail);
       return res.status(500).json({ error: "Nie udało się wysłać wiadomości e-mail. Spróbuj ponownie później." });
@@ -830,7 +852,7 @@ app.post("/api/verify-code", (req, res) => {
 });
 
 // Helper functions for Firebase Admin and Firestore custom database ID integration
-let adminApp: any = null;
+let adminApp: App | null = null;
 function getFirebaseAdmin() {
   if (!adminApp) {
     try {
@@ -864,8 +886,8 @@ function getFirebaseAdmin() {
       } else {
         console.warn("firebase-applet-config.json not found, skipping Admin SDK initialization.");
       }
-    } catch (err: any) {
-      console.warn("Could not initialize Firebase Admin via applicationDefault. Trying fallback...", err.message);
+    } catch (err: unknown) {
+      console.warn("Could not initialize Firebase Admin via applicationDefault. Trying fallback...", err instanceof Error ? err.message : err);
       try {
         const config = JSON.parse(fs.readFileSync(path.join(process.cwd(), "firebase-applet-config.json"), "utf8"));
         const appsList = getApps();
@@ -877,7 +899,7 @@ function getFirebaseAdmin() {
           });
         }
         console.log("Firebase Admin SDK initialized in project fallback mode.");
-      } catch (innerErr: any) {
+      } catch (innerErr: unknown) {
         console.error("Critical error: Failed to initialize Firebase Admin:", innerErr);
       }
     }
@@ -977,7 +999,7 @@ app.post("/api/password-reset", async (req, res) => {
   }
 
   let uid: string | null = null;
-  let userData: any = { nickname: cleanNickname, name: cleanNickname };
+  let userData: Record<string, unknown> = { nickname: cleanNickname, name: cleanNickname };
   let resetLink: string;
 
   try {
@@ -1020,7 +1042,7 @@ app.post("/api/password-reset", async (req, res) => {
     passwordResetLastSentByEmail.set(cleanEmail, nowTs);
     console.log(`[PASSWORD-RESET] Reset link generated for user ${uid}.`);
 
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("[PASSWORD-RESET] Error generating reset link:", err);
     return res.status(500).json({
       error: "Wystąpił błąd podczas przetwarzania żądania. Spróbuj ponownie później."
@@ -1030,11 +1052,6 @@ app.post("/api/password-reset", async (req, res) => {
   // 5. Send email using Resend
   const resendKey = process.env.RESEND_API_KEY;
   const senderEmail = "password@impulsapp.pl";
-
-  const protocol = req.protocol === "https" || req.headers["x-forwarded-proto"] === "https" ? "https" : "http";
-  const host = req.get("host") || "ais-pre-kg5zhxm6q5wnija464kyzp-393995435940.europe-west2.run.app";
-  const baseUrl = process.env.APP_URL || `${protocol}://${host}`;
-  const logoUrl = `${baseUrl}/bolt-logo.png`;
 
   const emailHtml = `
     <div style="background-color: #F5F0E6; padding: 40px 10px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; text-align: center;">
@@ -1094,7 +1111,7 @@ app.post("/api/password-reset", async (req, res) => {
         html: emailHtml
       });
       return genericSuccess();
-    } catch (sendError: any) {
+    } catch (sendError: unknown) {
       console.error("[PASSWORD-RESET] Error sending reset email via Resend:", sendError);
       return res.status(500).json({ error: "Nie udało się wysłać wiadomości e-mail. Spróbuj ponownie później." });
     }
@@ -1134,6 +1151,7 @@ async function startServer() {
   // sits after every route and the SPA catch-all above.
   app.use((err: unknown, req: express.Request, res: express.Response, _next: express.NextFunction) => {
     console.error("[UNHANDLED-ERROR]", req.method, req.path, err);
+    Sentry.captureException(err);
     if (res.headersSent) {
       return;
     }
@@ -1154,11 +1172,16 @@ async function startServer() {
 // to serve traffic from a process in an undefined state (audit D9).
 process.on("unhandledRejection", (reason) => {
   console.error("[UNHANDLED-REJECTION]", reason);
-  process.exit(1);
+  Sentry.captureException(reason);
+  // Give Sentry a brief window to actually deliver the event over the
+  // network before the process exits -- without this, the exit below can
+  // win the race and the event never leaves the process.
+  Sentry.close(2000).finally(() => process.exit(1));
 });
 process.on("uncaughtException", (err) => {
   console.error("[UNCAUGHT-EXCEPTION]", err);
-  process.exit(1);
+  Sentry.captureException(err);
+  Sentry.close(2000).finally(() => process.exit(1));
 });
 
 startServer().catch((err) => {

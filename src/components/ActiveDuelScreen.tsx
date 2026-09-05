@@ -1,9 +1,8 @@
 import React, { useState, useEffect } from "react";
+import Modal from "./Modal";
 import { 
   X, 
   Check, 
-  Camera, 
-  FileText, 
   ThumbsUp, 
   Award, 
   Clock, 
@@ -70,7 +69,6 @@ export default function ActiveDuelScreen({ duel, onClose, onOpenNotifications }:
       : 'HONOR';
 
   const isPlayer1 = duel.player1Id === currentUserId;
-  const isPlayer2 = duel.player2Id === currentUserId;
 
   // Initialize logs if missing
   const initLogs = (existingLogs?: DailyLog[], length: number = Math.max(durationDays, duel.currentDay || 1)): DailyLog[] => {
@@ -94,6 +92,11 @@ export default function ActiveDuelScreen({ duel, onClose, onOpenNotifications }:
   useEffect(() => {
     setPlayer1Logs(initLogs(duel.player1DailyLogs));
     setPlayer2Logs(initLogs(duel.player2DailyLogs));
+    // initLogs isn't memoized, but its only real inputs (durationDays,
+    // which is just duel.durationDays || 7, and duel.currentDay) are
+    // already listed below -- adding the function itself would only make
+    // this re-run on every render since its reference changes every time.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [duel.player1DailyLogs, duel.player2DailyLogs, duel.durationDays, duel.currentDay]);
 
   // Track currently selected day to view/action
@@ -281,7 +284,11 @@ export default function ActiveDuelScreen({ duel, onClose, onOpenNotifications }:
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/95 backdrop-blur-md p-4 overflow-y-auto font-sans">
+    <Modal
+      onClose={onClose}
+      ariaLabel="Szczegóły pojedynku"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/95 backdrop-blur-md p-4 overflow-y-auto font-sans"
+    >
       <div className="w-full max-w-md bg-slate-900 border-2 border-indigo-500/30 rounded-[32px] p-6 shadow-2xl space-y-6 my-auto relative overflow-hidden">
         
         {/* Ambient top glowing circles */}
@@ -834,6 +841,6 @@ export default function ActiveDuelScreen({ duel, onClose, onOpenNotifications }:
         </div>
       )}
 
-    </div>
+    </Modal>
   );
 }

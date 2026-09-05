@@ -49,7 +49,7 @@ export const feedback = {
       } else if (navigator.vibrate) {
         navigator.vibrate(10); // Very short vibrate on Android/Web
       }
-    } catch (e) {
+    } catch {
       // Fail silently
     }
   },
@@ -64,7 +64,7 @@ export const feedback = {
       } else if (navigator.vibrate) {
         navigator.vibrate(15);
       }
-    } catch (e) {
+    } catch {
       // Fail silently
     }
   },
@@ -79,7 +79,7 @@ export const feedback = {
       } else if (navigator.vibrate) {
         navigator.vibrate(30);
       }
-    } catch (e) {
+    } catch {
       // Fail silently
     }
   },
@@ -94,7 +94,7 @@ export const feedback = {
       } else if (navigator.vibrate) {
         navigator.vibrate(50);
       }
-    } catch (e) {
+    } catch {
       // Fail silently
     }
   },
@@ -109,7 +109,7 @@ export const feedback = {
       } else if (navigator.vibrate) {
         navigator.vibrate([20, 40, 20, 50, 40]); // Happy sequence
       }
-    } catch (e) {
+    } catch {
       // Fail silently
     }
   },
@@ -124,7 +124,7 @@ export const feedback = {
       } else if (navigator.vibrate) {
         navigator.vibrate([60, 50, 60]);
       }
-    } catch (e) {
+    } catch {
       // Fail silently
     }
   },
@@ -157,7 +157,7 @@ export const feedback = {
 
       osc.start(now);
       osc.stop(now + 0.1);
-    } catch (e) {
+    } catch {
       // Fail silently
     }
   },
@@ -193,7 +193,7 @@ export const feedback = {
         osc.start(now + idx * 0.1);
         osc.stop(now + idx * 0.1 + 0.8);
       });
-    } catch (e) {
+    } catch {
       // Fail silently
     }
   },
@@ -230,7 +230,7 @@ export const feedback = {
         osc.start(now + idx * 0.08);
         osc.stop(now + idx * 0.08 + 1.0);
       });
-    } catch (e) {
+    } catch {
       // Fail silently
     }
   },
@@ -265,7 +265,7 @@ export const feedback = {
 
       playBeep(now);
       playBeep(now + 0.25);
-    } catch (e) {
+    } catch {
       // Fail silently
     }
   },
@@ -297,7 +297,7 @@ export const feedback = {
         osc.start(now + idx * 0.06);
         osc.stop(now + idx * 0.06 + 0.5);
       });
-    } catch (e) {
+    } catch {
       // Fail silently
     }
   }

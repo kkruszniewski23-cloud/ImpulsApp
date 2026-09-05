@@ -27,6 +27,9 @@ import { markAppOpened } from "./utils/notificationsService";
 import { requestPushPermission, persistPushDenial } from "./utils/pushNotificationUtils";
 import { getWeekKey, getWarsawMonthKey, getWarsawDayKey, isGoldenDayForUser } from "./utils/dateUtils";
 import { UserPreferences, UserStats, Challenge, FeedPost, Badge, SmartGoal, GoalStep, DailyReflection, InAppNotification, Habit } from "./types";
+import { checkBadgeUnlocks } from "./domain/badges";
+import { applyMainXp } from "./domain/xp";
+import { buildSessionFromUserData } from "./domain/session";
 import { Flame, Users, Shield, Award, Bell, X, Laptop, Target, Trophy, Zap, RefreshCw } from "lucide-react";
 import { getApiUrl, isNativeApp } from "./utils/api";
 import { revenueCatService } from "./utils/revenueCatService";
@@ -359,7 +362,10 @@ export default function App() {
   const isPro = premiumPlan === "premium" || paymentPlan !== "none";
   const [dismissedPaywall, setDismissedPaywall] = useState<boolean>(false);
   const [trialStartDate, setTrialStartDate] = useState<string | null>(null);
-  const [subscriptionStartDate, setSubscriptionStartDate] = useState<string | null>(() => {
+  // Tracked (synced from Firestore/RevenueCat, persisted to localStorage) but
+  // not currently read anywhere -- kept for a future "member since" display
+  // rather than removed, since the write side already does the real work.
+  const [_subscriptionStartDate, setSubscriptionStartDate] = useState<string | null>(() => {
     return localStorage.getItem("dc_subscription_start_date") || null;
   });
   const [subscriptionCancelled, setSubscriptionCancelled] = useState<boolean>(() => {
@@ -672,64 +678,36 @@ export default function App() {
             }
 
             const piiData = await fetchPrivatePii(userId);
-            const loggedUser: UserPreferences = {
+            // audit H4/H1: single shared mapping (src/domain/session.ts) instead
+            // of a hand-copied object literal per login path -- see that file's
+            // comment for why this specific duplication was a real, shipped bug.
+            const { loggedUser, stats: hydratedStats } = buildSessionFromUserData({
+              userData,
+              piiData,
               name: userData.name || firebaseUser.displayName || "Użytkownik",
               nickname: userData.nickname || "",
               email: firebaseUser.email || "",
               avatarUrl: userData.avatarUrl || "",
-              interests: userData.interests || [],
-              goals: userData.goals || [],
-              ageRange: userData.ageRange || "25-34",
-              difficulty: userData.difficulty || "intermediate",
-              savedQuotes: userData.savedQuotes || [],
-              notifications_enabled: userData.notifications_enabled ?? false,
-              last_app_open_date: userData.last_app_open_date || null,
-              current_streak: userData.current_streak || 0,
-              notification_token: piiData.notification_token || "",
-              aiInsight: piiData.aiInsight || undefined,
-              created_at: userData.created_at || "",
+              createdAtFallback: "",
               monthlyXp: userMonthlyXp,
               lastXpUpdateMonth: userLastMonth,
               weeklyXp: userWeeklyXp,
               lastXpUpdateWeek: userLastWeek,
-              leagueTier: userData.leagueTier || "BRONZE",
-              leagueGroupId: userData.leagueGroupId || "bronze_group_1"
-            };
+              defaultBadges: DEFAULT_BADGES
+            });
             setUser(loggedUser);
             if (userData.friends && Array.isArray(userData.friends)) {
               setFriendsList(userData.friends);
             }
             isInitialFriendsLoaded.current = true;
-            setStats({
-              level: userData.level || 1,
-              xp: userData.xp || 0,
-              streak: userData.streak || 0,
-              completedCount: userData.completedCount || 0,
-              badges: userData.badges || DEFAULT_BADGES,
-              lastCompletedAt: userData.lastCompletedAt || null,
-              monthlyXp: userMonthlyXp,
-              lastXpUpdateMonth: userLastMonth,
-              weeklyXp: userWeeklyXp,
-              lastXpUpdateWeek: userLastWeek,
-              leagueTier: userData.leagueTier || "BRONZE",
-              leagueGroupId: userData.leagueGroupId || "bronze_group_1",
-              bodyXp: userData.bodyXp || 0,
-              mindXp: userData.mindXp || 0,
-              workXp: userData.workXp || 0,
-              bodyLevel: userData.bodyLevel || 1,
-              mindLevel: userData.mindLevel || 1,
-              workLevel: userData.workLevel || 1,
-              totalBodyXp: userData.totalBodyXp || userData.bodyXp || 0,
-              totalMindXp: userData.totalMindXp || userData.mindXp || 0,
-              totalWorkXp: userData.totalWorkXp || userData.workXp || 0
-            });
+            setStats(hydratedStats);
 
             // Sync local subscription status with RevenueCat results as the source of truth
-            let firestorePaymentPlan = rcProActive ? "lifetime" : "none";
-            let firestorePremiumPlan = rcProActive ? "premium" : "free";
-            let firestoreSubStart = userData.subscriptionStartDate || null;
-            let firestoreSubCancelled = userData.subscriptionCancelled || false;
-            let firestoreSubEnd = userData.subscriptionEndDate || null;
+            const firestorePaymentPlan = rcProActive ? "lifetime" : "none";
+            const firestorePremiumPlan = rcProActive ? "premium" : "free";
+            const firestoreSubStart = userData.subscriptionStartDate || null;
+            const firestoreSubCancelled = userData.subscriptionCancelled || false;
+            const firestoreSubEnd = userData.subscriptionEndDate || null;
 
             // Load persistent subscription details from Firestore / RevenueCat source of truth
             setPaymentPlan(firestorePaymentPlan);
@@ -791,7 +769,13 @@ export default function App() {
     });
 
     return () => unsubscribeAuth();
-  }, []);
+    // checkDailyChallengeAndGenerateIfNeeded isn't memoized, but it takes
+    // every piece of state it needs as parameters and only touches stable
+    // setters + auth.currentUser internally -- it has no outer-scope
+    // closure to go stale, so the mount-time reference this effect
+    // captures behaves identically to a fresh one on every call.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [triggerAlert]);
 
   // Listen to Firestore real-time collections
   useEffect(() => {
@@ -965,6 +949,13 @@ export default function App() {
     // recomputeFriendState). Depending on that specifically instead lets the
     // effect still react to the case it needs to (nickname becoming
     // available/changing) without re-running on unrelated stat changes.
+    // fetchFeedPage/triggerAlert/stats.* below are read inside this same
+    // effect but are exactly the audit F7 tradeoff above: fetchFeedPage
+    // depends on `user` itself (would reintroduce the churn this fix
+    // removed), and stats.isRestDayActive/restDayDate are only a fallback
+    // for an undefined Firestore field, not a value this effect needs to
+    // stay current on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isRegistered, user?.nickname]);
 
   // Listen to user goals & reflections
@@ -1132,7 +1123,7 @@ export default function App() {
         window.removeEventListener("mobile_push_notification_received", handlePushNotification);
       }
     };
-  }, []);
+  }, [triggerAlert]);
 
   // Load local backups on startup (as fallbacks or setup cache)
   useEffect(() => {
@@ -1257,6 +1248,10 @@ export default function App() {
 
     // Clean up APIs
     fetchFeed();
+    // checkDailyChallengeAndGenerateIfNeeded takes its state as parameters
+    // and has no outer closure to go stale -- see the identical note on the
+    // onAuthStateChanged effect above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Save to local storage when state updates
@@ -1331,7 +1326,7 @@ export default function App() {
         triggerAlert("Twój opłacony abonament wygasł. Dostęp do funkcji premium został odebrany.");
       }
     }
-  }, [paymentPlan, subscriptionCancelled, subscriptionEndDate]);
+  }, [paymentPlan, subscriptionCancelled, subscriptionEndDate, triggerAlert]);
 
   // Sync premiumPlan state to active trial start date + actual paid sub
   useEffect(() => {
@@ -1346,158 +1341,44 @@ export default function App() {
         setPremiumPlan("free");
       }
     }
+    // getTrialDaysLeft isn't memoized, but its only external input is
+    // trialStartDate (already listed below) -- each render's closure reads
+    // the same trialStartDate this effect already re-runs on, so adding the
+    // function itself would only make this fire on every render (its
+    // reference changes every time) without changing what it computes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trialStartDate, paymentPlan, isRegistered]);
 
-  // Unified automatic badge monitoring and rewarding hook
+  // Unified automatic badge monitoring and rewarding hook. The unlock-rule
+  // evaluation and XP/level math themselves are pure functions in
+  // src/domain/{badges,xp}.ts (audit H1) -- this effect just supplies the
+  // current snapshot and owns the side effects (state, Firestore, alerts).
   useEffect(() => {
     if (!isRegistered || !user) return;
 
     const currentBadges = stats.badges || DEFAULT_BADGES;
-    let extraXpEarned = 0;
-    const newlyUnlockedTitles: string[] = [];
-
-    // Helper statistics calculations for badge evaluation
     const activeNick = (user?.nickname || user?.name?.replace(/\s+/g, "").toLowerCase() || auth.currentUser?.email?.split("@")[0] || "uzytkownik").trim().toLowerCase();
-    
-    const reactionsGivenCount = feedPosts?.reduce((acc: number, post) => {
-      if (post.authorId === auth.currentUser?.uid) return acc;
-      const reactions = post.reactions || {};
-      const hasReacted = Object.values(reactions).some(arr => 
-        Array.isArray(arr) && arr.map(x => typeof x === "string" ? x.trim().toLowerCase() : "").includes(activeNick)
-      );
-      return acc + (hasReacted ? 1 : 0);
-    }, 0) || 0;
 
-    const commentsGivenCount = feedPosts?.reduce((acc: number, post) => {
-      const comments = post.comments || [];
-      const userComments = comments.filter(c => c.authorName === user?.name);
-      return acc + userComments.length;
-    }, 0) || 0;
-
-    const reactionsReceivedCount = feedPosts?.reduce((acc: number, post) => {
-      if (post.authorId !== auth.currentUser?.uid) return acc;
-      const reactions = post.reactions || {};
-      const totalReactionsOnPost = Object.values(reactions).reduce((pAcc: number, arr) => {
-        return pAcc + (Array.isArray(arr) ? arr.length : 0);
-      }, 0) as number;
-      return acc + totalReactionsOnPost;
-    }, 0) || 0;
-
-    const cumulativeXp = (stats.level - 1) * 200 + stats.xp;
-
-    const updatedBadges = currentBadges.map(badge => {
-      // If user logs in first time or has missing badges from the new system, we should map them appropriately.
-      // If badge with this ID doesn't exist in currentBadges, we skip it or sync.
-      const matchInDefaults = DEFAULT_BADGES.find(b => b.id === badge.id);
-      let badgeToUse = { ...badge };
-      if (matchInDefaults) {
-        badgeToUse.title = matchInDefaults.title;
-        badgeToUse.description = matchInDefaults.description;
-        badgeToUse.tier = matchInDefaults.tier;
-        badgeToUse.icon = matchInDefaults.icon;
-        badgeToUse.xpBonus = matchInDefaults.xpBonus;
-      }
-
-      if (badgeToUse.unlockedAt) return badgeToUse; // Already unlocked
-
-      let unlockCondition = false;
-      
-      // BRONZE
-      if (badgeToUse.id === "b_szybki_start") {
-        const isSameDay = (d1: string | Date, d2: string | Date) => new Date(d1).toDateString() === new Date(d2).toDateString();
-        const createdDateStr = user?.created_at || (history.length > 0 ? history[history.length - 1].completedAt : null);
-        unlockCondition = !!(createdDateStr && history.some(h => h.completed && h.completedAt && isSameDay(h.completedAt, createdDateStr)));
-      }
-      else if (badgeToUse.id === "b_odkrywca" && stats.streak >= 3) unlockCondition = true;
-      else if (badgeToUse.id === "b_srodek_tygodnia" && history.some(h => h.completed && h.completedAt && new Date(h.completedAt).getDay() === 3)) unlockCondition = true;
-      else if (badgeToUse.id === "b_punktualny" && history.some(h => h.completed && h.completedAt && new Date(h.completedAt).getHours() === 12)) unlockCondition = true;
-      else if (badgeToUse.id === "b_pierwsze_slowo" && commentsGivenCount >= 1) unlockCondition = true;
-      
-      // SILVER
-      else if (badgeToUse.id === "s_przed_switem" && history.some(h => h.completed && h.completedAt && new Date(h.completedAt).getHours() < 6)) unlockCondition = true;
-      else if (badgeToUse.id === "s_stabilny_krok" && stats.streak >= 14) unlockCondition = true;
-      else if (badgeToUse.id === "s_wielki_powrot" && stats.streak >= 1 && stats.completedCount >= 8) unlockCondition = true;
-      else if (badgeToUse.id === "s_fotoreporter" && feedPosts?.some(p => p.authorId === auth.currentUser?.uid && p.mediaUrl && p.mediaType === "image")) unlockCondition = true;
-      else if (badgeToUse.id === "s_lodolamacz") {
-        const reactedAuthors = new Set<string>();
-        feedPosts?.forEach(post => {
-          if (post.authorId !== auth.currentUser?.uid && post.authorId) {
-            const reactions = post.reactions || {};
-            const hasReacted = Object.values(reactions).some(arr => 
-              Array.isArray(arr) && arr.map(x => typeof x === "string" ? x.trim().toLowerCase() : "").includes(activeNick)
-            );
-            if (hasReacted) reactedAuthors.add(post.authorId);
-          }
-        });
-        if (reactedAuthors.size >= 5) unlockCondition = true;
-      }
-
-      // GOLD
-      else if (badgeToUse.id === "g_sila_nawykow" && stats.streak >= 60) unlockCondition = true;
-      else if (badgeToUse.id === "g_nocny_cien") {
-        const lateNightCount = history.filter(h => {
-          if (!h.completed || !h.completedAt) return false;
-          const hours = new Date(h.completedAt).getHours();
-          return hours >= 22 || hours < 2;
-        }).length;
-        if (lateNightCount >= 10) unlockCondition = true;
-      }
-      else if (badgeToUse.id === "g_lowca_wyzwan" && stats.completedCount >= 50) unlockCondition = true;
-      else if (badgeToUse.id === "g_hojny_darczynca" && reactionsGivenCount >= 100) unlockCondition = true;
-      else if (badgeToUse.id === "g_goracy_wpis" && feedPosts?.some(p => {
-        if (p.authorId !== auth.currentUser?.uid) return false;
-        const reactionsCount = Object.values(p.reactions || {}).reduce((sum: number, arr) => sum + (Array.isArray(arr) ? arr.length : 0), 0) as number;
-        const commentsCount = (p.commentsCount || p.comments?.length || 0) as number;
-        return (reactionsCount + commentsCount) > 20;
-      })) unlockCondition = true;
-
-      // PLATINUM
-      else if (badgeToUse.id === "p_pol_roku_skupienia" && stats.streak >= 180) unlockCondition = true;
-      else if (badgeToUse.id === "p_weteran_xp" && cumulativeXp >= 50000) unlockCondition = true;
-      else if (badgeToUse.id === "p_maratonczyk" && stats.completedCount >= 200) unlockCondition = true;
-      else if (badgeToUse.id === "p_ulubieniec_tlumow" && feedPosts?.some(p => {
-        if (p.authorId !== auth.currentUser?.uid) return false;
-        const reactionsCount = Object.values(p.reactions || {}).reduce((sum: number, arr) => sum + (Array.isArray(arr) ? arr.length : 0), 0) as number;
-        return reactionsCount >= 100;
-      })) unlockCondition = true;
-      else if (badgeToUse.id === "p_zawsze_na_czas" && stats.streak >= 30) unlockCondition = true;
-
-      // DIAMOND
-      else if (badgeToUse.id === "d_wladca_czasu" && stats.streak >= 500) unlockCondition = true;
-      else if (badgeToUse.id === "d_gora_olimp" && cumulativeXp >= 250000) unlockCondition = true;
-      else if (badgeToUse.id === "d_panteon_impulsu" && stats.completedCount >= 500) unlockCondition = true;
-      else if (badgeToUse.id === "d_serce_spolecznosci" && reactionsGivenCount >= 5000) unlockCondition = true;
-      else if (badgeToUse.id === "d_wielki_wplyw" && reactionsReceivedCount >= 5000) unlockCondition = true;
-
-      if (unlockCondition) {
-        extraXpEarned += (badgeToUse.xpBonus || 100);
-        newlyUnlockedTitles.push(`${badgeToUse.title} (+${badgeToUse.xpBonus || 100} XP)`);
-        return { ...badgeToUse, unlockedAt: new Date().toISOString() };
-      }
-
-      return badgeToUse;
+    const { finalBadges, newlyUnlockedTitles, extraXpEarned, badgeSetChanged } = checkBadgeUnlocks({
+      currentBadges,
+      defaultBadges: DEFAULT_BADGES,
+      // Narrowed field-by-field (not a bare `stats` reference) so this
+      // effect's dependency array below can keep listing the individual
+      // fields it actually cares about, same as before this extraction
+      // (audit H2) -- a bare `stats` here would make eslint's
+      // exhaustive-deps ask for the whole object, re-running this effect
+      // on every stats field change instead of just these four.
+      stats: { streak: stats.streak, completedCount: stats.completedCount, level: stats.level, xp: stats.xp },
+      history,
+      feedPosts,
+      currentUserId: auth.currentUser?.uid,
+      activeNick,
+      userCreatedAt: user?.created_at,
+      userName: user?.name
     });
 
-    // Handle case where some badges are missing in user's profile state entirely (e.g. legacy structure)
-    let finalBadges = [...updatedBadges];
-    DEFAULT_BADGES.forEach(defaultBadge => {
-      const hasBadge = finalBadges.some(b => b.id === defaultBadge.id);
-      if (!hasBadge) {
-        finalBadges.push(defaultBadge);
-      }
-    });
-
-    if (newlyUnlockedTitles.length > 0 || finalBadges.length !== currentBadges.length) {
-      let totalXp = stats.xp + extraXpEarned;
-      let newLevel = stats.level;
-      const XP_PER_LEVEL = 200;
-      let leveledUp = false;
-      
-      while (totalXp >= XP_PER_LEVEL) {
-        totalXp -= XP_PER_LEVEL;
-        newLevel += 1;
-        leveledUp = true;
-      }
+    if (newlyUnlockedTitles.length > 0 || badgeSetChanged) {
+      const { xp: totalXp, level: newLevel, leveledUp } = applyMainXp(stats.xp, stats.level, extraXpEarned);
 
       if (leveledUp) {
         const targetLevel = newLevel;
@@ -1537,6 +1418,12 @@ export default function App() {
     // build over authors, just to re-check badge unlock conditions that
     // hadn't changed. Only user?.nickname/name/created_at are actually read
     // in this effect's body; narrowed to those instead of the whole object.
+    // stats.badges and triggerAlert are the same tradeoff: this effect is
+    // what WRITES stats.badges (via setStats above), so depending on it too
+    // would re-run the whole unlock check every time it just finished
+    // running; triggerAlert is stable but adding it alongside a still-
+    // intentionally-excluded `user`/`stats.badges` would only be partial.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     isRegistered,
     user?.nickname,
@@ -2527,63 +2414,29 @@ export default function App() {
       if (userDoc.exists()) {
         const userData = userDoc.data();
         const piiData = await fetchPrivatePii(userId);
-        const loggedUser: UserPreferences = {
+        // audit H4/H1: monthly/weekly rollover-reset isn't duplicated here
+        // (only onAuthStateChanged does that check) since it self-corrects
+        // moments later regardless -- see src/domain/session.ts.
+        const { loggedUser, stats: hydratedStats } = buildSessionFromUserData({
+          userData,
+          piiData,
           name: userData.name || firebaseUser.displayName || "Użytkownik",
           nickname: userData.nickname || "",
           email: firebaseUser.email || "",
           avatarUrl: userData.avatarUrl || firebaseUser.photoURL || "",
-          interests: userData.interests || [],
-          goals: userData.goals || [],
-          ageRange: userData.ageRange || "25-34",
-          difficulty: userData.difficulty || "intermediate",
-          savedQuotes: userData.savedQuotes || [],
-          notifications_enabled: userData.notifications_enabled ?? false,
-          last_app_open_date: userData.last_app_open_date || null,
-          current_streak: userData.current_streak || 0,
-          notification_token: piiData.notification_token || "",
-          aiInsight: piiData.aiInsight || undefined,
-          created_at: userData.created_at || "",
-          // audit H4: this block used to omit these entirely -- Ciało/Umysł/
-          // Praca attribute levels and league tier showed as 1/0/BRONZE right
-          // after this specific login path, until onAuthStateChanged's own
-          // (complete) hydration caught up. Monthly/weekly rollover-reset
-          // logic isn't duplicated here (only onAuthStateChanged does that
-          // check) since it self-corrects moments later regardless.
+          createdAtFallback: "",
           monthlyXp: userData.monthlyXp || 0,
           lastXpUpdateMonth: userData.lastXpUpdateMonth || "",
           weeklyXp: userData.weeklyXp || 0,
           lastXpUpdateWeek: userData.lastXpUpdateWeek || "",
-          leagueTier: userData.leagueTier || "BRONZE",
-          leagueGroupId: userData.leagueGroupId || "bronze_group_1"
-        };
+          defaultBadges: DEFAULT_BADGES
+        });
         setUser(loggedUser);
         if (userData.friends && Array.isArray(userData.friends)) {
           setFriendsList(userData.friends);
         }
         isInitialFriendsLoaded.current = true;
-        setStats({
-          level: userData.level || 1,
-          xp: userData.xp || 0,
-          streak: userData.streak || 0,
-          completedCount: userData.completedCount || 0,
-          badges: userData.badges || DEFAULT_BADGES,
-          lastCompletedAt: userData.lastCompletedAt || null,
-          monthlyXp: userData.monthlyXp || 0,
-          lastXpUpdateMonth: userData.lastXpUpdateMonth || "",
-          weeklyXp: userData.weeklyXp || 0,
-          lastXpUpdateWeek: userData.lastXpUpdateWeek || "",
-          leagueTier: userData.leagueTier || "BRONZE",
-          leagueGroupId: userData.leagueGroupId || "bronze_group_1",
-          bodyXp: userData.bodyXp || 0,
-          mindXp: userData.mindXp || 0,
-          workXp: userData.workXp || 0,
-          bodyLevel: userData.bodyLevel || 1,
-          mindLevel: userData.mindLevel || 1,
-          workLevel: userData.workLevel || 1,
-          totalBodyXp: userData.totalBodyXp || userData.bodyXp || 0,
-          totalMindXp: userData.totalMindXp || userData.mindXp || 0,
-          totalWorkXp: userData.totalWorkXp || userData.workXp || 0
-        });
+        setStats(hydratedStats);
         setIsEmailConfirmed(true);
 
         // Run RevenueCat subscription gating flow natively!
@@ -2670,63 +2523,28 @@ export default function App() {
       if (userDoc.exists()) {
         const userData = userDoc.data();
         const piiData = await fetchPrivatePii(userId);
-        const loggedUser: UserPreferences = {
+        // audit H4/H1: see the same fix (and its rationale) on the Google
+        // sign-in handler above -- src/domain/session.ts.
+        const { loggedUser, stats: hydratedStats } = buildSessionFromUserData({
+          userData,
+          piiData,
           name: userData.name || firebaseUser.displayName || "Użytkownik Apple",
           nickname: userData.nickname || "",
           email: firebaseUser.email || "",
           avatarUrl: userData.avatarUrl || firebaseUser.photoURL || "",
-          interests: userData.interests || [],
-          goals: userData.goals || [],
-          ageRange: userData.ageRange || "25-34",
-          difficulty: userData.difficulty || "intermediate",
-          savedQuotes: userData.savedQuotes || [],
-          notifications_enabled: userData.notifications_enabled ?? false,
-          last_app_open_date: userData.last_app_open_date || null,
-          current_streak: userData.current_streak || 0,
-          notification_token: piiData.notification_token || "",
-          aiInsight: piiData.aiInsight || undefined,
-          created_at: userData.created_at || "",
-          // audit H4: this block used to omit these entirely -- Ciało/Umysł/
-          // Praca attribute levels and league tier showed as 1/0/BRONZE right
-          // after this specific login path, until onAuthStateChanged's own
-          // (complete) hydration caught up. Monthly/weekly rollover-reset
-          // logic isn't duplicated here (only onAuthStateChanged does that
-          // check) since it self-corrects moments later regardless.
+          createdAtFallback: "",
           monthlyXp: userData.monthlyXp || 0,
           lastXpUpdateMonth: userData.lastXpUpdateMonth || "",
           weeklyXp: userData.weeklyXp || 0,
           lastXpUpdateWeek: userData.lastXpUpdateWeek || "",
-          leagueTier: userData.leagueTier || "BRONZE",
-          leagueGroupId: userData.leagueGroupId || "bronze_group_1"
-        };
+          defaultBadges: DEFAULT_BADGES
+        });
         setUser(loggedUser);
         if (userData.friends && Array.isArray(userData.friends)) {
           setFriendsList(userData.friends);
         }
         isInitialFriendsLoaded.current = true;
-        setStats({
-          level: userData.level || 1,
-          xp: userData.xp || 0,
-          streak: userData.streak || 0,
-          completedCount: userData.completedCount || 0,
-          badges: userData.badges || DEFAULT_BADGES,
-          lastCompletedAt: userData.lastCompletedAt || null,
-          monthlyXp: userData.monthlyXp || 0,
-          lastXpUpdateMonth: userData.lastXpUpdateMonth || "",
-          weeklyXp: userData.weeklyXp || 0,
-          lastXpUpdateWeek: userData.lastXpUpdateWeek || "",
-          leagueTier: userData.leagueTier || "BRONZE",
-          leagueGroupId: userData.leagueGroupId || "bronze_group_1",
-          bodyXp: userData.bodyXp || 0,
-          mindXp: userData.mindXp || 0,
-          workXp: userData.workXp || 0,
-          bodyLevel: userData.bodyLevel || 1,
-          mindLevel: userData.mindLevel || 1,
-          workLevel: userData.workLevel || 1,
-          totalBodyXp: userData.totalBodyXp || userData.bodyXp || 0,
-          totalMindXp: userData.totalMindXp || userData.mindXp || 0,
-          totalWorkXp: userData.totalWorkXp || userData.workXp || 0
-        });
+        setStats(hydratedStats);
         setIsEmailConfirmed(true);
 
         // Run RevenueCat subscription gating flow natively!
@@ -2794,58 +2612,28 @@ export default function App() {
       if (userDoc.exists()) {
         const userData = userDoc.data();
         const piiData = await fetchPrivatePii(mockUserId);
-        const loggedUser: UserPreferences = {
+        // audit H4/H1: see the same fix (and its rationale) on the Google
+        // sign-in handler above -- src/domain/session.ts.
+        const { loggedUser, stats: hydratedStats } = buildSessionFromUserData({
+          userData,
+          piiData,
           name: userData.name || name,
           nickname: userData.nickname || email.split("@")[0],
           email: email,
           avatarUrl: userData.avatarUrl || avatarUrl,
-          interests: userData.interests || [],
-          goals: userData.goals || [],
-          ageRange: userData.ageRange || "25-34",
-          difficulty: userData.difficulty || "intermediate",
-          savedQuotes: userData.savedQuotes || [],
-          notifications_enabled: userData.notifications_enabled ?? false,
-          last_app_open_date: userData.last_app_open_date || null,
-          current_streak: userData.current_streak || 0,
-          notification_token: piiData.notification_token || "",
-          aiInsight: piiData.aiInsight || undefined,
-          created_at: userData.created_at || new Date().toISOString(),
-          // audit H4: see the same fix on the Google/Apple sign-in handlers above.
+          createdAtFallback: new Date().toISOString(),
           monthlyXp: userData.monthlyXp || 0,
           lastXpUpdateMonth: userData.lastXpUpdateMonth || "",
           weeklyXp: userData.weeklyXp || 0,
           lastXpUpdateWeek: userData.lastXpUpdateWeek || "",
-          leagueTier: userData.leagueTier || "BRONZE",
-          leagueGroupId: userData.leagueGroupId || "bronze_group_1"
-        };
+          defaultBadges: DEFAULT_BADGES
+        });
         setUser(loggedUser);
         if (userData.friends && Array.isArray(userData.friends)) {
           setFriendsList(userData.friends);
         }
         isInitialFriendsLoaded.current = true;
-        setStats({
-          level: userData.level || 1,
-          xp: userData.xp || 0,
-          streak: userData.streak || 0,
-          completedCount: userData.completedCount || 0,
-          badges: userData.badges || DEFAULT_BADGES,
-          lastCompletedAt: userData.lastCompletedAt || null,
-          monthlyXp: userData.monthlyXp || 0,
-          lastXpUpdateMonth: userData.lastXpUpdateMonth || "",
-          weeklyXp: userData.weeklyXp || 0,
-          lastXpUpdateWeek: userData.lastXpUpdateWeek || "",
-          leagueTier: userData.leagueTier || "BRONZE",
-          leagueGroupId: userData.leagueGroupId || "bronze_group_1",
-          bodyXp: userData.bodyXp || 0,
-          mindXp: userData.mindXp || 0,
-          workXp: userData.workXp || 0,
-          bodyLevel: userData.bodyLevel || 1,
-          mindLevel: userData.mindLevel || 1,
-          workLevel: userData.workLevel || 1,
-          totalBodyXp: userData.totalBodyXp || userData.bodyXp || 0,
-          totalMindXp: userData.totalMindXp || userData.mindXp || 0,
-          totalWorkXp: userData.totalWorkXp || userData.workXp || 0
-        });
+        setStats(hydratedStats);
         setIsEmailConfirmed(true);
         setIsRegistered(true);
         setShowLogin(false);
@@ -2954,17 +2742,15 @@ export default function App() {
           limit(500)
         ));
         
-        let foundRealReq = false;
         for (const docSnap of snap.docs) {
           const d = docSnap.data();
           const sNick = (d.senderNickname || "").trim().toLowerCase();
           const rId = d.receiverId;
-          
+
           if (sNick === cleanNick && rId === auth.currentUser.uid) {
             await updateDoc(doc(db, "friend_requests", docSnap.id), {
               status: "accepted"
             });
-            foundRealReq = true;
 
             // Notify the sender that we accepted their request
             if (d.senderId) {
@@ -2983,24 +2769,27 @@ export default function App() {
           }
         }
 
-        // Also add them to the local friends list representation
+        // Also add them to the local friends list representation. The
+        // dedup check used to compare against the outer `friendsList`
+        // closure instead of the updater's own `prev` -- harmless the vast
+        // majority of the time, but if this handler ever ran twice for the
+        // same request (StrictMode's dev-only double-invoke of state
+        // updaters, a double-tap on the accept button, etc.) both calls saw
+        // the same stale closure and both appended, leaving the account
+        // with a duplicate entry in its own friends list.
         setReceivedRequests(prev => prev.filter(r => r !== cleanNick));
-        if (!friendsList.includes(cleanName)) {
-          setFriendsList(prev => [...prev, cleanName]);
-          triggerAlert(`Zaakceptowano zaproszenie! Teraz ty i @${cleanNick} jesteście znajomymi. 🎉`);
-        }
+        setFriendsList(prev => prev.includes(cleanName) ? prev : [...prev, cleanName]);
+        triggerAlert(`Zaakceptowano zaproszenie! Teraz ty i @${cleanNick} jesteście znajomymi. 🎉`);
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, `friend_requests`);
       }
     } else {
       // Standard local fallback for non-authenticated sessions
       setReceivedRequests(prev => prev.filter(r => r !== cleanNick));
-      if (!friendsList.includes(cleanName)) {
-        setFriendsList(prev => [...prev, cleanName]);
-        triggerAlert(`Zaakceptowano zaproszenie! Teraz ty i @${cleanNick} jesteście znajomymi. 🎉`);
-      }
+      setFriendsList(prev => prev.includes(cleanName) ? prev : [...prev, cleanName]);
+      triggerAlert(`Zaakceptowano zaproszenie! Teraz ty i @${cleanNick} jesteście znajomymi. 🎉`);
     }
-  }, [friendsList, triggerAlert, user, createNotification]);
+  }, [triggerAlert, user, createNotification]);
 
   const handleRemoveFriend = useCallback(async (nickname: string) => {
     const cleanNick = nickname.trim().toLowerCase();
@@ -3018,6 +2807,10 @@ export default function App() {
           getDocs(query(collection(db, "friend_requests"), where("senderId", "==", auth.currentUser.uid), limit(500))),
           getDocs(query(collection(db, "friend_requests"), where("receiverId", "==", auth.currentUser.uid), limit(500)))
         ]);
+        // audit I5: matching docs used to be updated one sequential await per
+        // doc -- a batch commits them all in a single round-trip instead.
+        const batch = writeBatch(db);
+        let hasMatches = false;
         for (const docSnap of [...sentSnap.docs, ...receivedSnap.docs]) {
           const d = docSnap.data();
           const sNick = (d.senderNickname || "").trim().toLowerCase();
@@ -3029,10 +2822,14 @@ export default function App() {
             (sId === auth.currentUser.uid && rNick === cleanNick) ||
             (rId === auth.currentUser.uid && sNick === cleanNick)
           ) {
-            await updateDoc(doc(db, "friend_requests", docSnap.id), {
+            batch.update(doc(db, "friend_requests", docSnap.id), {
               status: "rejected" // Soft remove
             });
+            hasMatches = true;
           }
+        }
+        if (hasMatches) {
+          await batch.commit();
         }
       } catch (error) {
         console.error("Failed removing friend record from DB:", error);
@@ -3079,7 +2876,7 @@ export default function App() {
   }, [user, triggerAlert]);
 
   // Community Feed events
-  const handleReactToPost = useCallback(async (postId: string, reactionType: string, authorId?: string) => {
+  const handleReactToPost = useCallback(async (postId: string, reactionType: string, _authorId?: string) => {
     const currentUser = auth.currentUser;
     if (!currentUser) return;
 
@@ -4272,58 +4069,28 @@ export default function App() {
       if (userDoc.exists()) {
         const userData = userDoc.data();
         const piiData = await fetchPrivatePii(userId);
-        const loggedUser: UserPreferences = {
+        // audit H4/H1: see the same fix (and its rationale) on the Google
+        // sign-in handler above -- src/domain/session.ts.
+        const { loggedUser, stats: hydratedStats } = buildSessionFromUserData({
+          userData,
+          piiData,
           name: userData.name || credentials.user.displayName || "Krzysztof",
           nickname: userData.nickname || "",
           email: credentials.user.email || "",
           avatarUrl: userData.avatarUrl || "",
-          interests: userData.interests || [],
-          goals: userData.goals || [],
-          ageRange: userData.ageRange || "25-34",
-          difficulty: userData.difficulty || "intermediate",
-          savedQuotes: userData.savedQuotes || [],
-          notifications_enabled: userData.notifications_enabled ?? false,
-          last_app_open_date: userData.last_app_open_date || null,
-          current_streak: userData.current_streak || 0,
-          notification_token: piiData.notification_token || "",
-          aiInsight: piiData.aiInsight || undefined,
-          created_at: userData.created_at || "",
-          // audit H4: see the same fix on the Google/Apple sign-in handlers above.
+          createdAtFallback: "",
           monthlyXp: userData.monthlyXp || 0,
           lastXpUpdateMonth: userData.lastXpUpdateMonth || "",
           weeklyXp: userData.weeklyXp || 0,
           lastXpUpdateWeek: userData.lastXpUpdateWeek || "",
-          leagueTier: userData.leagueTier || "BRONZE",
-          leagueGroupId: userData.leagueGroupId || "bronze_group_1"
-        };
+          defaultBadges: DEFAULT_BADGES
+        });
         setUser(loggedUser);
         if (userData.friends && Array.isArray(userData.friends)) {
           setFriendsList(userData.friends);
         }
         isInitialFriendsLoaded.current = true;
-        setStats({
-          level: userData.level || 1,
-          xp: userData.xp || 0,
-          streak: userData.streak || 0,
-          completedCount: userData.completedCount || 0,
-          badges: userData.badges || DEFAULT_BADGES,
-          lastCompletedAt: userData.lastCompletedAt || null,
-          monthlyXp: userData.monthlyXp || 0,
-          lastXpUpdateMonth: userData.lastXpUpdateMonth || "",
-          weeklyXp: userData.weeklyXp || 0,
-          lastXpUpdateWeek: userData.lastXpUpdateWeek || "",
-          leagueTier: userData.leagueTier || "BRONZE",
-          leagueGroupId: userData.leagueGroupId || "bronze_group_1",
-          bodyXp: userData.bodyXp || 0,
-          mindXp: userData.mindXp || 0,
-          workXp: userData.workXp || 0,
-          bodyLevel: userData.bodyLevel || 1,
-          mindLevel: userData.mindLevel || 1,
-          workLevel: userData.workLevel || 1,
-          totalBodyXp: userData.totalBodyXp || userData.bodyXp || 0,
-          totalMindXp: userData.totalMindXp || userData.mindXp || 0,
-          totalWorkXp: userData.totalWorkXp || userData.workXp || 0
-        });
+        setStats(hydratedStats);
 
         // Run RevenueCat subscription gating flow natively!
         // This blocks/presents the paywall BEFORE we let the user into the app.
@@ -4408,7 +4175,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-105 flex flex-col md:flex-row items-center justify-center font-sans">
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col md:flex-row items-center justify-center font-sans">
       
       {/* Side marketing text panel for wide desktop screens */}
       <div className="hidden lg:flex flex-col max-w-sm p-8 mr-8 space-y-4 font-sans">
@@ -4417,7 +4184,7 @@ export default function App() {
           <span className="text-xs font-bold text-yellow-500 uppercase tracking-wider">Aplikacja Impuls</span>
         </div>
         <h1 className="text-4xl font-extrabold tracking-tight text-white leading-tight">
-          Rozvijaj się z wyzwaniami <span className="bg-clip-text text-transparent bg-gradient-to-r from-indigo-400 via-purple-400 to-cyan-405 font-black uppercase tracking-wide">Impuls</span>
+          Rozvijaj się z wyzwaniami <span className="bg-clip-text text-transparent bg-gradient-to-r from-indigo-400 via-purple-400 to-cyan-400 font-black uppercase tracking-wide">Impuls</span>
         </h1>
         <p className="text-sm text-slate-400 leading-relaxed font-sans">
           Zbuduj potężne, trwałe nawyki każdego dnia w oparciu o spersonalizowany plan rozwoju. Rywalizuj, udostępniaj wpisy odpowiedzialności i pnij się w rankingach społeczności rówieśniczej.
@@ -4680,6 +4447,7 @@ export default function App() {
                       onUpdateAvatar={handleUpdateAvatar}
                       onToggleSaveQuote={handleToggleSaveQuote}
                       subscriptionCancelled={subscriptionCancelled}
+                      subscriptionEndDate={subscriptionEndDate}
                       onResubscribe={handleResubscribe}
                       onDeleteAccount={handleDeleteAccount}
                       onExportData={handleExportData}
@@ -4691,7 +4459,7 @@ export default function App() {
                       initialSubTab={profileInitialSubTab}
                     />
                   )}
-                  {activeTab === "admin" && (auth.currentUser?.email === 'krzychuproplay@gmail.com' || auth.currentUser?.email === 'k.kruszniewski23@gmail.com') && (
+                  {activeTab === "admin" && (auth.currentUser?.email === 'krzychuproplay@gmail.com' || auth.currentUser?.email === 'k.kruszniewski23@gmail.com' || auth.currentUser?.email === 'piotreksowul@gmail.com') && (
                     <AdminPanel onOpenNotifications={triggerAlert} />
                   )}
                 </Suspense>
@@ -4774,7 +4542,7 @@ export default function App() {
                     </button>
 
                     {/* Admin Panel Tab */}
-                    {(auth.currentUser?.email === 'krzychuproplay@gmail.com' || auth.currentUser?.email === 'k.kruszniewski23@gmail.com') && (
+                    {(auth.currentUser?.email === 'krzychuproplay@gmail.com' || auth.currentUser?.email === 'k.kruszniewski23@gmail.com' || auth.currentUser?.email === 'piotreksowul@gmail.com') && (
                       <button
                         id="tab-admin"
                         onClick={() => setActiveTab("admin")}
@@ -4782,7 +4550,7 @@ export default function App() {
                           activeTab === "admin" ? "text-red-400" : "hover:text-slate-200"
                         }`}
                       >
-                        <Shield className={`w-5 h-5 ${activeTab === "admin" ? "text-red-400 fill-red-450/20" : ""}`} />
+                        <Shield className={`w-5 h-5 ${activeTab === "admin" ? "text-red-400 fill-red-400/20" : ""}`} />
                         <span className="text-[10px] font-bold">Admin</span>
                       </button>
                     )}
@@ -4800,14 +4568,14 @@ export default function App() {
                      }
                    }}
                    className={`absolute top-4 right-4 z-40 w-10 h-10 rounded-full border flex items-center justify-center transition-all cursor-pointer shadow-lg hover:scale-105 active:scale-95 ${
-                     typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted" && (user?.notification_token || user?.fcmToken)
+                     typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted" && user?.notification_token
                        ? "bg-slate-900/95 border-emerald-500/50 text-emerald-400 shadow-lg shadow-emerald-500/10"
                        : "bg-slate-900/90 border-slate-800 text-slate-300 hover:text-white"
                    }`}
                    title="Powiadomienia"
                  >
                    <Bell className={`w-5 h-5 ${
-                     typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted" && (user?.notification_token || user?.fcmToken)
+                     typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted" && user?.notification_token
                        ? "text-emerald-400"
                        : "text-indigo-400"
                    }`} />
@@ -4956,7 +4724,7 @@ export default function App() {
                             setShowShareReflectionModal(false);
                             setLastFinishedChallenge(null);
                           }}
-                          className="w-full py-3 rounded-full bg-indigo-600 hover:bg-indigo-550 text-white font-bold text-xs tracking-wider uppercase cursor-pointer transition-all shadow-md text-center"
+                          className="w-full py-3 rounded-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs tracking-wider uppercase cursor-pointer transition-all shadow-md text-center"
                         >
                           Opublikuj i podziel się wpisem 🚀
                         </button>

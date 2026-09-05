@@ -1,15 +1,15 @@
 import React, { useState, useEffect, memo } from "react";
 import { UserPreferences, UserStats, Badge, Challenge, Habit } from "../types";
 import { auth, storage, db } from "../firebase";
-import { doc, updateDoc, setDoc, collection, query, where, limit, getDocs, or } from "firebase/firestore";
+import { doc, updateDoc, setDoc, collection, query, where, limit, getDocs } from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
-import { Shield, Award, Calendar, Zap, Sparkles, CheckCircle2, ChevronRight, HelpCircle, Star, Gem, LogOut, Check, Sun, Moon, FileText, ChevronDown, ChevronUp, Info, Heart, Trash2, Bell, Camera, Upload, X, Flame, Lock, MessageSquare, Users, Clock, Brain } from "lucide-react";
+import { Shield, Award, Calendar, Zap, Sparkles, CheckCircle2, HelpCircle, Star, Gem, LogOut, Check, Moon, FileText, ChevronDown, ChevronUp, Info, Heart, Trash2, Bell, Camera, Flame, Lock, MessageSquare, Users, Clock, Brain } from "lucide-react";
 import { CachedImage } from "./CachedImage";
-import ActivityHeatmap from "./ActivityHeatmap";
 import AnalyticsDashboard, { AnalyticsData } from "./AnalyticsDashboard";
 import { Purchases } from "@revenuecat/purchases-capacitor";
 import { RevenueCatUI } from "@revenuecat/purchases-capacitor-ui";
 import { isNativeApp } from "../utils/api";
+import Modal from "./Modal";
 
 interface ProfileViewProps {
   user: UserPreferences;
@@ -30,6 +30,7 @@ interface ProfileViewProps {
   onUpdateAvatar?: (avatarUrl: string) => void;
   onToggleSaveQuote?: (text: string, author: string) => void;
   subscriptionCancelled?: boolean;
+  subscriptionEndDate?: string | null;
   onResubscribe?: () => void;
   onDeleteAccount?: (reason: string, details: string, password?: string) => Promise<void>;
   onExportData?: () => Promise<void>;
@@ -50,17 +51,24 @@ function ProfileView({
   onUpgradeToPremium, 
   onLogout, 
   onOpenNotifications, 
-  paymentPlan = "monthly", 
+  paymentPlan = "monthly",
   onCancelSubscription,
-  activeTheme = "dark",
-  onToggleTheme,
-  trialDaysLeft = 3,
-  trialStartDate,
+  // Received from App.tsx but not wired to any UI in this component yet --
+  // dark/light theme toggling, the trial countdown, and post-cancellation
+  // resubscribe all have working handlers upstream with nowhere to surface
+  // them here. Kept as accepted (renamed, unused) props rather than
+  // dropped from the interface, since App.tsx already passes them and the
+  // eventual UI slot for each is a design decision, not a lint fix.
+  activeTheme: _activeTheme = "dark",
+  onToggleTheme: _onToggleTheme,
+  trialDaysLeft: _trialDaysLeft = 3,
+  trialStartDate: _trialStartDate,
   onUpdateDifficulty,
   onUpdateAvatar,
   onToggleSaveQuote,
   subscriptionCancelled = false,
-  onResubscribe,
+  subscriptionEndDate = null,
+  onResubscribe: _onResubscribe,
   onDeleteAccount,
   onExportData,
   notificationsEnabled = false,
@@ -94,8 +102,17 @@ function ProfileView({
   // change, and the same shape of "derived value tracked as independent
   // state" that caused a real bug in App.tsx. Computed directly instead.
   const isPro = premiumPlan === "premium";
-  const [planName, setPlanName] = useState<string>("Impuls PRO - 1 Miesiąc");
-  const [renewalDate, setRenewalDate] = useState<string>("2026-08-22");
+  // Found while clearing lint debt: planName/renewalDate used to be their
+  // own useState with hardcoded seed values ("Impuls PRO - 1 Miesiąc" /
+  // "2026-08-22") that nothing ever updated -- every subscriber saw that
+  // exact fake plan name and renewal date regardless of what they'd
+  // actually bought. Derived from the real paymentPlan/subscriptionEndDate
+  // props instead (subscriptionEndDate added to this component's props;
+  // App.tsx already tracks it, it just wasn't threaded through here).
+  const planName = paymentPlan === "lifetime" ? "Impuls PRO - Dożywotni" : "Impuls PRO - Miesięczny";
+  const renewalDateDisplay = subscriptionEndDate
+    ? new Date(subscriptionEndDate).toLocaleDateString("pl-PL")
+    : null;
   const [isCanceledAtPeriodEnd, setIsCanceledAtPeriodEnd] = useState<boolean>(subscriptionCancelled || false);
 
   // Analytics states
@@ -109,8 +126,8 @@ function ProfileView({
       setIsAnalyticsLoading(true);
       
       const uid = auth.currentUser?.uid;
-      let completedTasks: any[] = [];
-      let reflections: any[] = [];
+      const completedTasks: any[] = [];
+      const reflections: any[] = [];
       let duels: any[] = [];
 
       if (uid) {
@@ -611,20 +628,31 @@ function ProfileView({
   };
 
   const handleCancelSub = async () => {
-    setIsCanceledAtPeriodEnd(true);
     if (onCancelSubscription) {
+      setIsCanceledAtPeriodEnd(true);
       onCancelSubscription("Anulowanie subskrypcji w panelu użytkownika.");
-    } else if (auth.currentUser) {
+      onOpenNotifications("Subskrypcja nie zostanie odnowiona.");
+      return;
+    }
+    if (auth.currentUser) {
+      // audit H9: this used to set isCanceledAtPeriodEnd and show the success
+      // message unconditionally, even when updateDoc below failed -- the
+      // subscription then silently "came back" on the next refresh with no
+      // indication anything had gone wrong. Roll back the optimistic state
+      // and say so on failure, like the equivalent App.tsx fix.
+      setIsCanceledAtPeriodEnd(true);
       try {
         await updateDoc(doc(db, "users", auth.currentUser.uid), {
           subscriptionCancelled: true,
           updatedAt: new Date().toISOString()
         });
+        onOpenNotifications("Subskrypcja nie zostanie odnowiona.");
       } catch (e) {
         console.error("Failed to update Firestore subscription status:", e);
+        setIsCanceledAtPeriodEnd(false);
+        onOpenNotifications("Nie udało się anulować subskrypcji. Spróbuj ponownie.");
       }
     }
-    onOpenNotifications("Subskrypcja nie zostanie odnowiona.");
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -641,6 +669,15 @@ function ProfileView({
     const reader = new FileReader();
     reader.onload = (event) => {
       const img = new Image();
+      // Found while live-testing: a corrupt or otherwise-undecodable image
+      // (bad file, truncated upload, mislabeled non-image) never fires
+      // img.onload, and with no onerror handler here isUploading stayed
+      // true forever -- the spinner never went away and the only way out
+      // was a page reload.
+      img.onerror = () => {
+        setIsUploading(false);
+        onOpenNotifications("Nie udało się odczytać wybranego obrazu. Spróbuj innego pliku.");
+      };
       img.onload = () => {
         const canvas = document.createElement("canvas");
         const size = Math.min(img.width, img.height);
@@ -756,27 +793,6 @@ function ProfileView({
   const XP_PER_LEVEL = 200;
   const xpProgressPercent = Math.min(100, (stats.xp / XP_PER_LEVEL) * 100);
 
-  // Generate last 30 days for streak activity heatmap
-  const heatmapDays = Array.from({ length: 30 }, (_, idx) => {
-    const d = new Date();
-    d.setDate(d.getDate() - (29 - idx));
-    return d;
-  });
-
-  const completedDates = new Set<string>();
-  if (history && history.length > 0) {
-    history.forEach(item => {
-      if (item.completed && item.completedAt) {
-        try {
-          const dateStr = new Date(item.completedAt).toDateString();
-          completedDates.add(dateStr);
-        } catch (e) {
-          console.error("Error parsing completed date:", e);
-        }
-      }
-    });
-  }
-
   return (
     <div className={`flex flex-col flex-1 overflow-y-auto scrollbar-none h-full transition-colors duration-300 ${
       profileSubTab === "analytics" ? "bg-[#FDFBF7] text-stone-800" : "bg-slate-950 text-slate-100"
@@ -887,9 +903,16 @@ function ProfileView({
         <div className="flex-1 w-full text-center md:text-left">
           <div className="flex flex-col md:flex-row md:items-center gap-2 mb-1 justify-center md:justify-start">
             <h3 className="text-xl font-extrabold text-[#004d30] leading-tight">{user.name}</h3>
-            <span className="inline-block mx-auto md:mx-0 text-[10px] bg-[#00704A] text-white px-3 py-1 rounded-full uppercase tracking-wider font-extrabold font-mono shadow shadow-[#00704A]/20">
-              ⚡ IMPULS PREMIUM
-            </span>
+            {/* Found while live-testing: this badge used to render for every
+                user regardless of plan, directly above a subscription card
+                that correctly says "Masz darmowe konto" for the same free
+                user -- self-contradictory and misleading. Gated on isPro to
+                match the card below. */}
+            {isPro && (
+              <span className="inline-block mx-auto md:mx-0 text-[10px] bg-[#00704A] text-white px-3 py-1 rounded-full uppercase tracking-wider font-extrabold font-mono shadow shadow-[#00704A]/20">
+                ⚡ IMPULS PREMIUM
+              </span>
+            )}
           </div>
           
           {user.nickname && (
@@ -958,7 +981,11 @@ function ProfileView({
                 <div className="flex items-center gap-1.5 mt-0.5 justify-end">
                   <span className={`inline-block w-2.5 h-2.5 rounded-full ${isCanceledAtPeriodEnd ? "bg-amber-500" : "bg-emerald-500"}`} />
                   <p className="text-xs font-bold text-white">
-                    {isCanceledAtPeriodEnd ? `Wygasa (${renewalDate})` : `Aktywna (Odnawia się ${renewalDate})`}
+                    {paymentPlan === "lifetime"
+                      ? "Aktywna (Dożywotnia)"
+                      : isCanceledAtPeriodEnd
+                        ? (renewalDateDisplay ? `Wygasa (${renewalDateDisplay})` : "Wygasa wkrótce")
+                        : (renewalDateDisplay ? `Aktywna (Odnawia się ${renewalDateDisplay})` : "Aktywna")}
                   </p>
                 </div>
               </div>
@@ -1069,7 +1096,7 @@ function ProfileView({
                       : "text-slate-700"
                   }`} />
                 </div>
-                <span className={`text-[8px] font-mono font-bold ${isLit ? "text-orange-400" : "text-slate-650 text-slate-500"}`}>
+                <span className={`text-[8px] font-mono font-bold ${isLit ? "text-orange-400" : "text-slate-500"}`}>
                   Dzień {dayNum}
                 </span>
               </div>
@@ -1434,11 +1461,17 @@ function ProfileView({
 
       {/* Privacy Policy Modal overlay */}
       {showPrivacyModal && (
-        <div id="privacy-policy-modal" className="fixed inset-0 z-50 flex items-center justify-center p-5 bg-black/85 backdrop-blur-xs transition-opacity animate-in fade-in duration-250 select-none">
+        <Modal
+          id="privacy-policy-modal"
+          onClose={() => setShowPrivacyModal(false)}
+          ariaLabel="Polityka Prywatności aplikacji Impuls"
+          className="fixed inset-0 z-50 flex items-center justify-center p-5 bg-black/85 backdrop-blur-xs transition-opacity animate-in fade-in duration-250 select-none"
+        >
           <div className="w-full max-w-sm rounded-[24px] bg-slate-900 border border-slate-800 p-6 flex flex-col shadow-2xl relative h-[500px] overflow-hidden">
-            
+
             <button
               onClick={() => setShowPrivacyModal(false)}
+              aria-label="Zamknij"
               className="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-950 hover:bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
             >
               ✓
@@ -1479,12 +1512,17 @@ function ProfileView({
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Badge details dialog modal overlay */}
       {selectedBadge && (
-        <div id="badge-modal" className="fixed inset-0 z-50 flex items-center justify-center p-5 bg-black/80 backdrop-blur-xs transition-opacity">
+        <Modal
+          id="badge-modal"
+          onClose={() => setSelectedBadge(null)}
+          ariaLabel="Szczegóły odznaki"
+          className="fixed inset-0 z-50 flex items-center justify-center p-5 bg-black/80 backdrop-blur-xs transition-opacity"
+        >
           <div className="w-full max-w-sm rounded-[24px] bg-slate-900 border border-slate-800 p-6 flex flex-col items-center text-center shadow-2xl relative">
             
             <div className={`w-20 h-20 rounded-full bg-gradient-to-b ${getTierColor(selectedBadge.tier)} flex items-center justify-center text-4xl mb-4 border-4 shadow-xl`}>
@@ -1521,12 +1559,17 @@ function ProfileView({
               Zamknij
             </button>
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Cancellation confirmation modal overlay */}
       {showCancelModal && (
-        <div id="cancel-subscription-modal" className="fixed inset-0 z-50 flex items-center justify-center p-5 bg-black/85 backdrop-blur-xs transition-opacity animate-in fade-in duration-250 select-none">
+        <Modal
+          id="cancel-subscription-modal"
+          onClose={() => setShowCancelModal(false)}
+          ariaLabel="Potwierdzenie anulowania subskrypcji"
+          className="fixed inset-0 z-50 flex items-center justify-center p-5 bg-black/85 backdrop-blur-xs transition-opacity animate-in fade-in duration-250 select-none"
+        >
           <div className="w-full max-w-sm rounded-[24px] bg-slate-900 border border-slate-800 p-6 flex flex-col shadow-2xl relative">
             <h3 className="text-base font-bold text-white mb-2 text-center text-rose-500">
               Odpuszczasz walkę o marzenia?
@@ -1568,7 +1611,7 @@ function ProfileView({
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Sekcja Sesji (Wylogowanie) */}
@@ -1634,7 +1677,7 @@ function ProfileView({
             setDeleteStep(1);
             setShowDeleteModal(true);
           }}
-          className="w-full py-2.5 rounded-xl border border-red-500/30 hover:border-red-500 hover:bg-red-550/10 text-red-500 hover:text-red-400 text-xs font-bold text-center cursor-pointer transition-all uppercase"
+          className="w-full py-2.5 rounded-xl border border-red-500/30 hover:border-red-500 hover:bg-red-500/10 text-red-500 hover:text-red-400 text-xs font-bold text-center cursor-pointer transition-all uppercase"
         >
           Usuń konto
         </button>
@@ -1642,12 +1685,21 @@ function ProfileView({
 
       {/* Delete Account Modal */}
       {showDeleteModal && (
-        <div id="delete-account-modal" className="fixed inset-0 z-50 flex items-center justify-center p-5 bg-black/85 backdrop-blur-xs transition-opacity animate-in fade-in duration-250">
+        <Modal
+          id="delete-account-modal"
+          // Same guard as the disabled X button below: don't let Escape
+          // dismiss this mid-deletion, while the account-deletion request
+          // is actually in flight.
+          onClose={() => { if (!isDeleting) setShowDeleteModal(false); }}
+          ariaLabel="Usuwanie konta"
+          className="fixed inset-0 z-50 flex items-center justify-center p-5 bg-black/85 backdrop-blur-xs transition-opacity animate-in fade-in duration-250"
+        >
           <div className="w-full max-w-md rounded-[24px] bg-slate-900 border border-slate-800 p-6 flex flex-col shadow-2xl relative max-h-[90vh] overflow-y-auto scrollbar-none font-sans">
-            
+
             <button
               onClick={() => setShowDeleteModal(false)}
               disabled={isDeleting}
+              aria-label="Zamknij"
               className="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-950 hover:bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
             >
               ✕
@@ -1830,7 +1882,7 @@ function ProfileView({
               </div>
             )}
           </div>
-        </div>
+        </Modal>
       )}
       </div>
       )}

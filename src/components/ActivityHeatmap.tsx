@@ -2,8 +2,8 @@ import React, { useState, useEffect } from "react";
 import { collection, query, where, getDocs } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import { Challenge, UserStats } from "../types";
-import { Calendar, Flame, Zap, Award, Sparkles, Check, Info, ChevronRight, HelpCircle } from "lucide-react";
-import { motion } from "motion/react";
+import { Calendar, Sparkles, Check, Info } from "lucide-react";
+import {} from "motion/react";
 
 interface ActivityHeatmapProps {
   history?: Challenge[];
@@ -21,7 +21,7 @@ interface CompletedDayInfo {
   category?: string;
 }
 
-export default function ActivityHeatmap({ history = [], stats }: ActivityHeatmapProps) {
+export default function ActivityHeatmap({ history = [], stats: _stats }: ActivityHeatmapProps) {
   const [daysCount, setDaysCount] = useState<30 | 60>(60);
   const [activityData, setActivityData] = useState<Map<string, CompletedDayInfo>>(new Map());
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -389,7 +389,7 @@ export default function ActivityHeatmap({ history = [], stats }: ActivityHeatmap
                     let colorClass = "bg-slate-850/40 border border-slate-800/40 hover:bg-slate-700/60";
                     if (isCompleted) {
                       colorClass = isGolden
-                        ? "bg-gradient-to-br from-amber-400 to-yellow-500 border border-amber-300 shadow-sm shadow-amber-400/20 hover:from-amber-300 hover:to-yellow-450 scale-105"
+                        ? "bg-gradient-to-br from-amber-400 to-yellow-500 border border-amber-300 shadow-sm shadow-amber-400/20 hover:from-amber-300 hover:to-yellow-400 scale-105"
                         : "bg-emerald-500 border border-emerald-400 shadow-sm shadow-emerald-500/15 hover:bg-emerald-400 scale-105";
                     }
 

@@ -1,8 +1,9 @@
 import React, { useState, useMemo, useEffect, memo } from "react";
 import { FeedPost, UserPreferences, UserStats } from "../types";
-import { MessageSquare, Heart, Share2, PenSquare, X, Send, Award, Flame, MessageCircle, AlertCircle, Lock, Users, Globe, Search, Plus, UserPlus, UserMinus, Flag, Sparkles, UserCheck, RefreshCw, Crown } from "lucide-react";
+import { MessageSquare, Heart, Share2, X, Send, Award, MessageCircle, AlertCircle, Lock, Users, Search, UserPlus, Flag, Sparkles, UserCheck, RefreshCw, Crown } from "lucide-react";
 import { CachedImage } from "./CachedImage";
 import { feedback } from "../utils/feedbackUtils";
+import Modal from "./Modal";
 
 export function formatRelativeTimePolish(dateInput: string | Date | undefined, fallback: string = "przed chwilą"): string {
   if (!dateInput) return fallback;
@@ -222,9 +223,9 @@ const CommentSection = ({
 };
 
 function Community({
-  posts, 
-  user, 
-  stats, 
+  posts,
+  user,
+  stats: _stats,
   allRegisteredUsers = [],
   onReactToPost, 
   onAddComment, 
@@ -330,11 +331,15 @@ function Community({
     }
   }, [initialSubTab]);
 
-  // Automatically refresh publications on sub-tab switch and mount
+  // Automatically refresh publications on sub-tab switch and mount.
   useEffect(() => {
     if (onRefresh) {
       onRefresh(false);
     }
+    // onRefresh (App.tsx's handleRefreshCommunity) isn't memoized there, so
+    // adding it here would re-trigger a Firestore refetch on every parent
+    // re-render instead of just on tab switches.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSubTab]);
 
   const handleTabChange = (tabId: "publications" | "friends" | "private") => {
@@ -645,7 +650,7 @@ function Community({
                   <p className="text-[10px] uppercase font-bold text-slate-500 tracking-wider font-mono">
                     Wyniki z bazy danych
                   </p>
-                  <span className="text-[9px] text-slate-550 font-mono">
+                  <span className="text-[9px] text-slate-500 font-mono">
                     {dbSearchResults.length > 0 
                       ? `Znaleziono: ${dbSearchResults.length}` 
                       : isDBSearchLoading ? "Wyszukiwanie..." : "Brak wyników"}
@@ -679,7 +684,9 @@ function Community({
                             <button type="button" onClick={() => onViewUserProfile?.(u.nickname || u.name)} className="text-xs font-bold text-slate-200 cursor-pointer hover:text-indigo-400 flex items-center gap-1 flex-wrap bg-transparent border-0 p-0 text-left">
                               {u.name}
                               {u.isPremium && (
-                                <Crown className="w-3 h-3 text-amber-400 fill-amber-400 shrink-0" title="Użytkownik Premium (VIP)" />
+                                <span className="shrink-0" title="Użytkownik Premium (VIP)">
+                                  <Crown className="w-3 h-3 text-amber-400 fill-amber-400" />
+                                </span>
                               )}
                               <span className="text-slate-400 font-normal">@{u.nickname}</span>
                             </button>
@@ -710,7 +717,7 @@ function Community({
                             <button
                               type="button"
                               onClick={() => onAcceptFriendRequest?.(u.nickname || "")}
-                              className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-555 text-white rounded-lg text-[9px] font-bold cursor-pointer transition-all"
+                              className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-[9px] font-bold cursor-pointer transition-all"
                             >
                               Zaakceptuj
                             </button>
@@ -787,7 +794,7 @@ function Community({
                               <button
                                 type="button"
                                 onClick={() => onAcceptFriendRequest?.(u.nickname || "")}
-                                className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-555 text-white rounded-lg text-[9px] font-bold cursor-pointer transition-all"
+                                className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-[9px] font-bold cursor-pointer transition-all"
                               >
                                 Zaakceptuj
                               </button>
@@ -847,7 +854,7 @@ function Community({
                   return (
                     <div key={`${reqNickname}-${index}`} className="flex items-center justify-between p-3.5 bg-slate-950 border border-slate-800 rounded-xl hover:border-indigo-500/20 transition-all">
                       <div className="flex items-center gap-2.5">
-                        <div className="w-9 h-9 rounded-full overflow-hidden bg-indigo-905/30 text-indigo-300 font-bold border border-indigo-500/20 flex items-center justify-center text-xs">
+                        <div className="w-9 h-9 rounded-full overflow-hidden bg-indigo-900/30 text-indigo-300 font-bold border border-indigo-500/20 flex items-center justify-center text-xs">
                           {reqAvatarUrl ? (
                             <CachedImage 
                               src={reqAvatarUrl} 
@@ -926,7 +933,9 @@ function Community({
                         <button type="button" onClick={() => onViewUserProfile?.(recUser.nickname)} className="text-xs font-bold text-white cursor-pointer hover:text-indigo-400 flex items-center gap-1 flex-wrap bg-transparent border-0 p-0 text-left">
                           {recUser.name}
                           {(matchedRecUser?.isPremium || (recUser as any).isPremium) && (
-                            <Crown className="w-3 h-3 text-amber-400 fill-amber-400 shrink-0" title="Użytkownik Premium (VIP)" />
+                            <span className="shrink-0" title="Użytkownik Premium (VIP)">
+                              <Crown className="w-3 h-3 text-amber-400 fill-amber-400" />
+                            </span>
                           )}
                           <span className="text-indigo-400">@{recUser.nickname}</span>
                         </button>
@@ -996,7 +1005,7 @@ function Community({
                         onClick={() => onViewUserProfile?.(dbProfile.nickname || dbProfile.name)}
                         className="flex items-center gap-2.5 min-w-0 cursor-pointer group/friend bg-transparent border-0 p-0 text-left"
                       >
-                        <div className="w-8 h-8 rounded-full overflow-hidden bg-gradient-to-tr from-indigo-550/30 to-slate-850 text-indigo-300 font-bold border border-indigo-500/10 text-xs flex items-center justify-center shrink-0">
+                        <div className="w-8 h-8 rounded-full overflow-hidden bg-gradient-to-tr from-indigo-500/30 to-slate-850 text-indigo-300 font-bold border border-indigo-500/10 text-xs flex items-center justify-center shrink-0">
                           {dbProfile.avatarUrl ? (
                             <CachedImage 
                               src={dbProfile.avatarUrl} 
@@ -1011,7 +1020,9 @@ function Community({
                           <p className="text-xs font-bold text-white truncate group-hover/friend:text-indigo-400 transition-colors flex items-center gap-1">
                             {dbProfile.name}
                             {dbProfile.isPremium && (
-                              <Crown className="w-3 h-3 text-amber-400 fill-amber-400 shrink-0" title="Użytkownik Premium (VIP)" />
+                              <span className="shrink-0" title="Użytkownik Premium (VIP)">
+                                <Crown className="w-3 h-3 text-amber-400 fill-amber-400" />
+                              </span>
                             )}
                           </p>
                           <span className="text-[9px] font-mono font-bold text-slate-500">Poziom {dbProfile.level}</span>
@@ -1160,11 +1171,12 @@ function Community({
                       <span className="text-[10px] text-slate-500 font-normal">(Tymczasowy plik na serwerze wygasł po restarcie systemu)</span>
                     </div>
                   ) : (
-                    <img 
-                      src={post.mediaUrl} 
-                      alt="Dowód wykonania zadania" 
-                      className="max-h-80 w-full object-contain" 
-                      referrerPolicy="no-referrer" 
+                    <img
+                      src={post.mediaUrl}
+                      alt="Dowód wykonania zadania"
+                      className="max-h-80 w-full object-contain"
+                      referrerPolicy="no-referrer"
+                      loading="lazy"
                       onError={() => {
                         setBrokenImages(prev => ({ ...prev, [post.id]: true }));
                       }}
@@ -1214,7 +1226,7 @@ function Community({
                               {rx.label}
                               <span className="text-[9px] text-indigo-400/80 font-bold font-mono">({rx.xpLabel} XP)</span>
                             </span>
-                            <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-md bg-slate-900 border border-slate-850 text-slate-350">{count}</span>
+                            <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-md bg-slate-900 border border-slate-850 text-slate-400">{count}</span>
                           </button>
                         );
                       })}
@@ -1320,11 +1332,17 @@ function Community({
 
       {/* Posting Dialog Modal */}
       {showPostModal && (
-        <div id="post-creator-modal" className="fixed inset-0 z-40 bg-black/80 backdrop-blur-xs flex items-center justify-center p-5 select-none animate-fade-in transition-opacity">
+        <Modal
+          id="post-creator-modal"
+          onClose={() => setShowPostModal(false)}
+          ariaLabel="Nowy post"
+          className="fixed inset-0 z-40 bg-black/80 backdrop-blur-xs flex items-center justify-center p-5 select-none animate-fade-in transition-opacity"
+        >
           <div className="w-full max-w-sm rounded-[24px] bg-slate-900 border border-slate-800 p-5 shadow-2xl relative">
             <button
               id="close-post-modal"
               onClick={() => setShowPostModal(false)}
+              aria-label="Zamknij"
               className="absolute top-4 right-4 text-slate-400 hover:text-white cursor-pointer"
             >
               <X className="w-5 h-5" />
@@ -1404,7 +1422,7 @@ function Community({
                   onChange={(e) => setNewPostText(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-800/80 rounded-xl p-3.5 text-xs text-white focus:outline-none focus:border-indigo-500 placeholder-slate-600 resize-none h-28"
                 />
-                <div className="text-[10px] text-slate-505 text-slate-500 text-right mt-1 font-mono">
+                <div className="text-[10px] text-slate-500 text-right mt-1 font-mono">
                   {newPostText.length}/500 znaków
                 </div>
               </div>
@@ -1425,12 +1443,16 @@ function Community({
               </div>
             </form>
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Report Post Modal */}
       {showReportPostModal && targetReportPostId && (
-        <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-in fade-in duration-200">
+        <Modal
+          onClose={() => setShowReportPostModal(false)}
+          ariaLabel="Zgłoś post"
+          className="fixed inset-0 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-in fade-in duration-200"
+        >
           <div className="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-[28px] shadow-2xl p-6 relative overflow-hidden animate-in zoom-in-95 duration-200">
             <div className="absolute top-0 right-0 w-32 h-32 bg-red-500/5 rounded-full blur-2xl pointer-events-none" />
 
@@ -1445,6 +1467,7 @@ function Community({
               <button
                 type="button"
                 onClick={() => setShowReportPostModal(false)}
+                aria-label="Zamknij"
                 className="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
               >
                 <X className="w-4 h-4" />
@@ -1474,7 +1497,7 @@ function Community({
                     key={option}
                     className={`flex items-center justify-between p-3 rounded-xl border transition-all cursor-pointer ${
                       reportReason === option
-                        ? "bg-red-500/10 border-red-550/40 border-red-500 text-white"
+                        ? "bg-red-500/10 border-red-500 text-white"
                         : "bg-slate-950/50 border-slate-800/80 text-slate-400 hover:bg-slate-950 hover:border-slate-700 hover:text-slate-200"
                     }`}
                   >
@@ -1522,7 +1545,7 @@ function Community({
               </div>
             </form>
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Footer watermark */}

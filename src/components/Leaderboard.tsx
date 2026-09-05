@@ -1,5 +1,5 @@
 import React, { useState, useEffect, memo } from "react";
-import { Award, Shield, Users, Trophy, Zap, Target, Star } from "lucide-react";
+import { Users, Trophy } from "lucide-react";
 import { auth } from "../firebase";
 import { CachedImage } from "./CachedImage";
 import { getWarsawMonthKey } from "../utils/dateUtils";
@@ -24,7 +24,7 @@ interface LeaderboardProps {
   onOpenNotifications?: (text: string) => void;
 }
 
-function Leaderboard({ allRegisteredUsers = [], onViewUserProfile, onOpenNotifications }: LeaderboardProps) {
+function Leaderboard({ allRegisteredUsers = [], onViewUserProfile, onOpenNotifications: _onOpenNotifications }: LeaderboardProps) {
   const [activeTab, setActiveTab] = useState<"global" | "friends">("global");
   const [period, setPeriod] = useState<"all" | "monthly">("all");
 
@@ -102,7 +102,7 @@ function Leaderboard({ allRegisteredUsers = [], onViewUserProfile, onOpenNotific
         );
       case 2:
         return (
-          <div className="w-6 h-6 rounded-full bg-gradient-to-r from-slate-300 via-slate-200 to-slate-400 flex items-center justify-center text-[10px] font-black text-slate-950 shadow-md shadow-slate-350/10 border border-slate-100">
+          <div className="w-6 h-6 rounded-full bg-gradient-to-r from-slate-300 via-slate-200 to-slate-400 flex items-center justify-center text-[10px] font-black text-slate-950 shadow-md shadow-slate-400/10 border border-slate-100">
             🥈
           </div>
         );
@@ -130,7 +130,7 @@ function Leaderboard({ allRegisteredUsers = [], onViewUserProfile, onOpenNotific
       {/* Widget Header */}
       <div className="flex items-center justify-between flex-wrap gap-2 pb-2.5 border-b border-slate-850/60">
         <div className="flex items-center gap-2">
-          <div className="w-9 h-9 rounded-xl bg-indigo-550/10 flex items-center justify-center text-indigo-400">
+          <div className="w-9 h-9 rounded-xl bg-indigo-500/10 flex items-center justify-center text-indigo-400">
             <Trophy className="w-5 h-5 animate-bounce" />
           </div>
           <div>
@@ -190,7 +190,7 @@ function Leaderboard({ allRegisteredUsers = [], onViewUserProfile, onOpenNotific
           className={`py-2 rounded-lg text-[10px] uppercase font-bold tracking-wider text-center cursor-pointer transition-all flex items-center justify-center gap-1.5 ${
             activeTab === "global"
               ? "bg-indigo-600 text-white font-extrabold shadow-sm"
-              : "text-slate-450 text-slate-400 hover:text-white"
+              : "text-slate-400 hover:text-white"
           }`}
         >
           <Trophy className="w-3.5 h-3.5" />
@@ -205,7 +205,7 @@ function Leaderboard({ allRegisteredUsers = [], onViewUserProfile, onOpenNotific
           className={`py-2 rounded-lg text-[10px] uppercase font-bold tracking-wider text-center cursor-pointer transition-all flex items-center justify-center gap-1.5 ${
             activeTab === "friends"
               ? "bg-indigo-600 text-white font-extrabold shadow-sm"
-              : "text-slate-450 text-slate-400 hover:text-white"
+              : "text-slate-400 hover:text-white"
           }`}
         >
           <Users className="w-3.5 h-3.5" />
@@ -236,7 +236,7 @@ function Leaderboard({ allRegisteredUsers = [], onViewUserProfile, onOpenNotific
             className={`px-3 py-1 rounded-md text-[9px] uppercase font-extrabold tracking-wider transition-all cursor-pointer ${
               period === "monthly"
                 ? "bg-indigo-600 text-white shadow-sm font-black"
-                : "text-slate-450 text-slate-400 hover:text-white"
+                : "text-slate-400 hover:text-white"
             }`}
           >
             Miesięczny
@@ -248,9 +248,9 @@ function Leaderboard({ allRegisteredUsers = [], onViewUserProfile, onOpenNotific
       <div className="flex flex-col gap-2.5 max-h-[480px] overflow-y-auto pr-1">
         {visibleList.length === 0 ? (
           <div className="flex-1 flex flex-col items-center justify-center py-8 text-center bg-slate-950/40 border border-slate-850/50 rounded-2xl p-4">
-            <Trophy className="w-6 h-6 text-slate-650 mb-2 opacity-50" />
+            <Trophy className="w-6 h-6 text-slate-600 mb-2 opacity-50" />
             <p className="text-xs text-slate-400 font-sans font-semibold">Tabela jest pusta</p>
-            <p className="text-[10px] text-slate-550 text-slate-500 mt-1 max-w-[200px] leading-relaxed">
+            <p className="text-[10px] text-slate-500 mt-1 max-w-[200px] leading-relaxed">
               {activeTab === "friends" 
                 ? "Dodaj znajomych w aplikacji, aby zobaczyć ich pozycję oraz postępy w nauce!" 
                 : "Brak pomyślnych wyników do załadowania."}
@@ -333,8 +333,8 @@ function Leaderboard({ allRegisteredUsers = [], onViewUserProfile, onOpenNotific
                     <span className="text-[9px] font-mono font-bold text-slate-500 uppercase tracking-wide">
                       @{leaderUser.nickname}
                     </span>
-                    <span className="text-slate-650 text-slate-600 text-[9px]">•</span>
-                    <span className="text-[9px] text-slate-405 text-slate-400 bg-slate-900 border border-slate-850 px-1.5 py-0.5 rounded font-medium">
+                    <span className="text-slate-600 text-[9px]">•</span>
+                    <span className="text-[9px] text-slate-400 bg-slate-900 border border-slate-850 px-1.5 py-0.5 rounded font-medium">
                       {leaderUser.category}
                     </span>
                   </div>

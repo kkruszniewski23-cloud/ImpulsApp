@@ -1,6 +1,6 @@
 import React from "react";
 import { motion } from "motion/react";
-import { Dumbbell, Brain, Briefcase, AlertCircle, TrendingUp, CheckCircle } from "lucide-react";
+import { Dumbbell, Brain, Briefcase, TrendingUp, CheckCircle } from "lucide-react";
 import { UserStats } from "../types";
 import { calculateLevelData } from "../utils/levelUtils";
 

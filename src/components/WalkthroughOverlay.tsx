@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useWalkthrough } from "./WalkthroughContext";
 import { motion, AnimatePresence } from "motion/react";
-import { Sparkles, HelpCircle, X } from "lucide-react";
+import { Sparkles, X } from "lucide-react";
 
 interface Coords {
   top: number;
@@ -135,7 +135,7 @@ export const WalkthroughOverlay: React.FC = () => {
           </div>
 
           {/* Message */}
-          <p className="text-xs text-slate-350 leading-relaxed mb-4">
+          <p className="text-xs text-slate-300 leading-relaxed mb-4">
             {step.message}
           </p>
 

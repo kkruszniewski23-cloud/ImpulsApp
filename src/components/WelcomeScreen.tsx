@@ -131,7 +131,7 @@ function WelcomeScreen({
         <button
           id="start-login-trigger"
           onClick={onGoToLogin}
-          className="w-full py-2 md:py-3 rounded-full border border-slate-800 bg-slate-900 text-slate-300 font-bold text-[11px] md:text-xs tracking-wider uppercase text-center hover:bg-slate-805 hover:bg-slate-800 hover:text-white transition-all cursor-pointer font-sans"
+          className="w-full py-2 md:py-3 rounded-full border border-slate-800 bg-slate-900 text-slate-300 font-bold text-[11px] md:text-xs tracking-wider uppercase text-center hover:bg-slate-800 hover:text-white transition-all cursor-pointer font-sans"
         >
           Mam już konto — zaloguj się
         </button>

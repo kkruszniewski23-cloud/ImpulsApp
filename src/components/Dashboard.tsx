@@ -3,14 +3,14 @@ import { motion } from "motion/react";
 import confetti from "canvas-confetti";
 import { Challenge, UserPreferences, UserStats, Habit } from "../types";
 import { getQuoteOfTheDay } from "../utils/quotes";
-import Leaderboard from "./Leaderboard";
 import PomodoroTimer, { getRequiredMinutesForChallenge } from "./PomodoroTimer";
 import HabitCard from "./HabitCard";
 import StreakCounterWidget from "./StreakCounterWidget";
 import DailyReviewModal from "./DailyReviewModal";
-import { Flame, Zap, CheckCircle2, RefreshCw, Calendar, Quote, Sparkles, BookOpen, Clock, Heart, Users, TrendingUp, Cpu, Palette, Dumbbell, Target, Lock, Share2, Check, AlertCircle, Upload, Film, Image as ImageIcon, Trash2, X, Globe, Moon, Brain } from "lucide-react";
+import Modal from "./Modal";
+import { Flame, Zap, CheckCircle2, RefreshCw, Calendar, Quote, Sparkles, BookOpen, Clock, Heart, Users, Target, Lock, Check, Upload, Film, Image as ImageIcon, Trash2, X, Moon, Brain } from "lucide-react";
 import { db, auth, OperationType, handleFirestoreError } from "../firebase";
-import { collection, query, where, getDocs, doc, setDoc } from "firebase/firestore";
+import { collection, query, where, doc, setDoc, onSnapshot, limit } from "firebase/firestore";
 
 interface ReflectionPanelProps {
   challenge: Challenge;
@@ -20,7 +20,7 @@ interface ReflectionPanelProps {
   allReflections: any[];
 }
 
-function ReflectionPanel({ challenge, existing, onSubmit, onOpenNotifications, allReflections }: ReflectionPanelProps) {
+function ReflectionPanel({ challenge: _challenge, existing, onSubmit, onOpenNotifications, allReflections }: ReflectionPanelProps) {
   const [content, setContent] = useState("");
   const [sharePartner, setSharePartner] = useState(false);
   const [shareCoach, setShareCoach] = useState(true);
@@ -157,7 +157,7 @@ function ReflectionPanel({ challenge, existing, onSubmit, onOpenNotifications, a
               Moja historia refleksji ({allReflections.filter(r => r.id !== existing?.id).length}):
             </h5>
             {allReflections.filter(r => r.id !== existing?.id).length === 0 ? (
-              <p className="text-[11px] text-slate-550 italic text-center py-4 bg-slate-950 border border-slate-900 rounded-xl text-slate-400">
+              <p className="text-[11px] italic text-center py-4 bg-slate-950 border border-slate-900 rounded-xl text-slate-400">
                 Brak wcześniejszych wpisów.
               </p>
             ) : (
@@ -170,14 +170,14 @@ function ReflectionPanel({ challenge, existing, onSubmit, onOpenNotifications, a
                       <span className="text-[10px] font-bold text-indigo-400 font-sans leading-tight line-clamp-1">
                         {r.challengeTitle}
                       </span>
-                      <span className="text-[9px] text-slate-550 font-mono shrink-0 text-slate-400">
+                      <span className="text-[9px] font-mono shrink-0 text-slate-400">
                         {new Date(r.createdAt).toLocaleDateString("pl-PL", { day: "numeric", month: "short" })}
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-300 leading-relaxed italic font-sans text-left">
                       "{r.content}"
                     </p>
-                    <div className="flex flex-wrap gap-1.5 mt-1 text-[8px] text-slate-550 font-medium">
+                    <div className="flex flex-wrap gap-1.5 mt-1 text-[8px] text-slate-400 font-medium">
                       <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-850 flex items-center gap-0.5 text-slate-400">
                         <Lock className="w-2.5 h-2.5 text-indigo-400" /> Prywatny
                       </span>
@@ -337,13 +337,12 @@ function Dashboard({
   onAcceptFriendRequest,
   onRejectFriendRequest,
   onViewUserProfile,
-  feedPosts = [],
+  feedPosts: _feedPosts = [],
   onAddXp,
   onUpdateStats,
   onNavigateToTab,
   onFocusMinutesUpdated
 }: DashboardProps) {
-  const [completeCompleted, setCompleteCompleted] = useState(false);
   const [selectedCat, setSelectedCat] = useState<string>("Dowolna");
   const [isReviewOpen, setIsReviewOpen] = useState(false);
 
@@ -439,90 +438,89 @@ function Dashboard({
     return () => clearInterval(interval);
   }, []);
 
-  const formatCountdown = (totalSecs: number) => {
-    const h = Math.floor(totalSecs / 3600);
-    const m = Math.floor((totalSecs % 3600) / 60);
-    const s = totalSecs % 60;
-    return `${h.toString().padStart(2, "0")}:${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
-  };
-
   // Dynamic count of friends (or users) who completed the challenge today
   const [realCompletedCount, setRealCompletedCount] = useState<number | null>(null);
   const [isLoadingCompletions, setIsLoadingCompletions] = useState<boolean>(true);
 
   React.useEffect(() => {
-    let isMounted = true;
-    const fetchCompletions = async () => {
-      if (!auth.currentUser) {
-        return;
-      }
-      try {
-        const startOfToday = new Date();
-        startOfToday.setHours(0, 0, 0, 0);
-        const startISO = startOfToday.toISOString();
+    if (!auth.currentUser) {
+      return;
+    }
 
-        const endOfToday = new Date();
-        endOfToday.setHours(23, 59, 59, 999);
-        const endISO = endOfToday.toISOString();
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const startISO = startOfToday.toISOString();
 
-        const q = query(
-          collection(db, "posts"),
-          where("createdAt", ">=", startISO),
-          where("createdAt", "<=", endISO)
-        );
+    const endOfToday = new Date();
+    endOfToday.setHours(23, 59, 59, 999);
+    const endISO = endOfToday.toISOString();
 
-        const querySnapshot = await getDocs(q);
-        if (!isMounted) return;
+    // Found while live-testing the I2 fix below: this query had no limit()
+    // at all, and firestore.rules' posts list rule requires
+    // request.query.limit <= 100 -- an unset limit compares as
+    // "null <= 100", which Firestore's rules engine rejects outright as a
+    // type mismatch, not merely as over-limit. It also had no where() on
+    // visibility/authorId/audience, which the same rule also requires (it
+    // can only allow a list query through when it can prove every possible
+    // result satisfies the rule from the query's own filters -- seeing
+    // matching field values on returned documents isn't enough). Both gaps
+    // meant this call has always failed with permission-denied in
+    // production, not just against these emulator rules, silently leaving
+    // "X people completed today" stuck at 0. Filtering to public posts
+    // satisfies the rule structurally; the friends-only case still
+    // undercounts (a friends-only post from a friend won't match this
+    // query), which would need per-friend-uid queries to fix properly.
+    const q = query(
+      collection(db, "posts"),
+      where("createdAt", ">=", startISO),
+      where("createdAt", "<=", endISO),
+      where("visibility", "==", "public"),
+      limit(100)
+    );
 
-        const uniqueAuthorIds = new Set<string>();
-        const friendsList = (user?.friends || []).map(f => f.toLowerCase().trim());
+    // audit I2: this used to re-run a full getDocs() of every post created
+    // today -- media payloads included -- on a blind 15s setInterval, whether
+    // or not anything had actually changed. A real-time listener only ever
+    // transfers the initial snapshot plus actual deltas, so a quiet day (the
+    // common case) costs nothing between changes instead of one full re-fetch
+    // every 15 seconds. (fetchCompletions itself doesn't read feedPosts --
+    // it queries "posts" directly by date range -- but feedPosts used to be
+    // in this effect's dependency list anyway, and a fresh array reference on
+    // nearly every parent render kept tearing this down and restarting it far
+    // more often than every 15s, each restart firing its own immediate query.)
+    const unsubscribe = onSnapshot(q, (querySnapshot) => {
+      const uniqueAuthorIds = new Set<string>();
+      const friendsList = (user?.friends || []).map(f => f.toLowerCase().trim());
 
-        querySnapshot.forEach((docSnap) => {
-          const data = docSnap.data();
-          const authorId = data.authorId;
-          const authorNickname = data.authorNickname || "";
+      querySnapshot.forEach((docSnap) => {
+        const data = docSnap.data();
+        const authorId = data.authorId;
+        const authorNickname = data.authorNickname || "";
 
-          // Filter by friends list if it exists and is not empty, otherwise fallback to global unique users who completed today
-          if (friendsList.length > 0) {
-            const isFriend = friendsList.some(
-              (friendNick) => friendNick === authorNickname.toLowerCase().trim()
-            );
-            if (isFriend && authorId) {
-              uniqueAuthorIds.add(authorId);
-            }
-          } else {
-            if (authorId) {
-              uniqueAuthorIds.add(authorId);
-            }
+        // Filter by friends list if it exists and is not empty, otherwise fallback to global unique users who completed today
+        if (friendsList.length > 0) {
+          const isFriend = friendsList.some(
+            (friendNick) => friendNick === authorNickname.toLowerCase().trim()
+          );
+          if (isFriend && authorId) {
+            uniqueAuthorIds.add(authorId);
           }
-        });
-
-        if (isMounted) {
-          setRealCompletedCount(uniqueAuthorIds.size);
-          setIsLoadingCompletions(false);
+        } else {
+          if (authorId) {
+            uniqueAuthorIds.add(authorId);
+          }
         }
-      } catch (err) {
-        console.error("Failed to query real completions count:", err);
-        if (isMounted) {
-          setRealCompletedCount(0);
-          setIsLoadingCompletions(false);
-        }
-      }
-    };
+      });
 
-    fetchCompletions();
+      setRealCompletedCount(uniqueAuthorIds.size);
+      setIsLoadingCompletions(false);
+    }, (err) => {
+      console.error("Failed to query real completions count:", err);
+      setRealCompletedCount(0);
+      setIsLoadingCompletions(false);
+    });
 
-    // Periodically refresh the data to stay live
-    const interval = setInterval(fetchCompletions, 15000);
-    return () => {
-      isMounted = false;
-      clearInterval(interval);
-    };
-    // audit I2: fetchCompletions doesn't read feedPosts at all -- it queries
-    // "posts" directly by date range. feedPosts was in this dependency list
-    // anyway, and a fresh array reference on nearly every parent render kept
-    // tearing down and restarting this effect (and its interval) far more
-    // often than every 15s, each restart firing its own immediate query.
+    return () => unsubscribe();
   }, [user?.friends]);
   
   // States for requiring photo/video task confirmation
@@ -583,15 +581,6 @@ function Dashboard({
       };
     }
   }, [currentChallenge]);
-
-  const presetPhotos = [
-    { title: "Trening i pot 🏃‍♂️💦", url: "https://images.unsplash.com/photo-1517838277536-f5f99be501cd?w=500", type: "image" as const },
-    { title: "Książki i skupienie 📚💻", url: "https://images.unsplash.com/photo-1501504905252-473c47e087f8?w=500", type: "image" as const },
-    { title: "Zdrowa dieta 🥗🥑", url: "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=500", type: "image" as const },
-    { title: "Spokój i medytacja 🧘‍♀️🌳", url: "https://images.unsplash.com/photo-1506126613408-eca07ce68773?w=500", type: "image" as const },
-    { title: "Wspinaczka/Wyzwanie 🧗‍♂️🔥", url: "https://images.unsplash.com/photo-1476480862126-209bfaa8edc8?w=500", type: "image" as const },
-    { title: "Przykładowe wideo (Sport) 🎥⚽", url: "https://static.videezy.com/system/resources/previews/000/055/159/original/V_01__1_.mp4", type: "video" as const }
-  ];
 
   // Dynamic SVG components based on challenge category
   const renderCategoryIllustration = (category: string) => {
@@ -986,7 +975,7 @@ function Dashboard({
                       id={`reject-friend-dash-${reqNickname}`}
                       type="button"
                       onClick={() => onRejectFriendRequest?.(reqUser.nickname || "")}
-                      className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-755 text-slate-350 hover:text-white rounded-lg text-[10px] font-bold cursor-pointer transition-all shrink-0"
+                      className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white rounded-lg text-[10px] font-bold cursor-pointer transition-all shrink-0"
                     >
                       Odrzuć
                     </button>
@@ -1073,7 +1062,7 @@ function Dashboard({
                     <div className={`p-3.5 border rounded-2xl text-xs flex items-center gap-2 mb-4 font-sans ${
                       currentChallenge.isGolden
                         ? "bg-yellow-500/10 border-yellow-500/20 text-yellow-300"
-                        : "bg-indigo-505/10 bg-indigo-500/10 border border-indigo-500/20 text-indigo-300"
+                        : "bg-indigo-500/10 border border-indigo-500/20 text-indigo-300"
                     }`}>
                       <Target className={`w-4.5 h-4.5 rotate-45 shrink-0 animate-pulse ${
                         currentChallenge.isGolden ? "text-yellow-400" : "text-indigo-400"
@@ -1335,7 +1324,7 @@ function Dashboard({
               {!currentChallenge.completed && drawnChallengesThisDay.length < 3 && (
                 <div className="space-y-3 pt-2 border-t border-slate-800/40">
                   <div className="flex items-center justify-between gap-2 px-1">
-                    <span className="text-[11px] text-slate-450 font-medium text-slate-400">Kategoria kolejnego wyzwania:</span>
+                    <span className="text-[11px] font-medium text-slate-400">Kategoria kolejnego wyzwania:</span>
                     <select
                       value={selectedCat}
                       onChange={(e) => setSelectedCat(e.target.value)}
@@ -1432,7 +1421,7 @@ function Dashboard({
                             <Check className="w-3 h-3" /> Aktywne
                           </span>
                         ) : (
-                          <span className="text-[10px] uppercase font-bold text-slate-500 hover:text-slate-350 transition-all border border-slate-850 px-2.5 py-1 rounded-full">
+                          <span className="text-[10px] uppercase font-bold text-slate-500 hover:text-slate-400 transition-all border border-slate-850 px-2.5 py-1 rounded-full">
                             Wybierz
                           </span>
                         )}
@@ -1490,9 +1479,13 @@ function Dashboard({
 
       {/* Photo / Video Proof Required Modal */}
       {showProofModal && currentChallenge && (
-        <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in select-none">
+        <Modal
+          onClose={() => !isPublishing && setShowProofModal(false)}
+          ariaLabel="Wymagany dowód wykonania"
+          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in select-none"
+        >
           <div className="w-full max-w-md rounded-[28px] bg-slate-900 border border-slate-800 p-6 shadow-2xl relative flex flex-col max-h-[90vh]">
-            
+
             {/* Header bar */}
             <div className="flex justify-between items-start mb-4">
               <div>
@@ -1507,6 +1500,7 @@ function Dashboard({
               <button
                 onClick={() => !isPublishing && setShowProofModal(false)}
                 disabled={isPublishing}
+                aria-label="Zamknij"
                 className={`p-1 rounded-lg bg-slate-950 text-slate-400 hover:text-white ${isPublishing ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}
               >
                 <X className="w-5 h-5" />
@@ -1690,7 +1684,7 @@ function Dashboard({
                 }}
                 className={`w-1/2 py-3 rounded-full text-xs font-bold uppercase transition-all tracking-wider text-center flex items-center justify-center gap-1.5 ${
                   uploadedMediaUrl && !isPublishing
-                    ? "bg-indigo-600 hover:bg-indigo-550 text-white cursor-pointer shadow shadow-indigo-600/30" 
+                    ? "bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer shadow shadow-indigo-600/30" 
                     : "bg-slate-800 text-slate-500 cursor-not-allowed"
                 }`}
               >
@@ -1706,12 +1700,16 @@ function Dashboard({
             </div>
 
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Congratulations celebratory overlay */}
       {showCongrats && (
-        <div className="fixed inset-0 z-[11000] flex items-center justify-center p-4 backdrop-blur-md bg-slate-950/80 select-none">
+        <Modal
+          onClose={() => setShowCongrats(false)}
+          ariaLabel="Gratulacje"
+          className="fixed inset-0 z-[11000] flex items-center justify-center p-4 backdrop-blur-md bg-slate-950/80 select-none"
+        >
           <div className="relative w-full max-w-sm bg-slate-900 border border-slate-800 rounded-[32px] p-6 shadow-2xl shadow-indigo-500/10 text-center space-y-5 overflow-hidden animate-none">
             
             {/* Ambient decorative gradient glowing background */}
@@ -1841,14 +1839,14 @@ function Dashboard({
                     origin: { y: 0.6 }
                   });
                 }}
-                className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-550 text-white font-bold text-xs uppercase tracking-wider rounded-full shadow-lg shadow-indigo-600/20 hover:shadow-indigo-600/30 transition-all cursor-pointer text-center flex items-center justify-center gap-1.5"
+                className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs uppercase tracking-wider rounded-full shadow-lg shadow-indigo-600/20 hover:shadow-indigo-600/30 transition-all cursor-pointer text-center flex items-center justify-center gap-1.5"
               >
                 <span>Super, lecimy dalej!</span>
                 <Zap className="w-3.5 h-3.5 fill-current" />
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Pomodoro Focus Timer Panel */}

@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { UserPreferences } from "../types";
-import { Briefcase, TrendingUp, DollarSign, Dumbbell, Clock, Heart, Users, Cpu, Palette, Flame, BookOpen, Key, ChevronRight, User, Mail, Phone, Lock, Eye, EyeOff, Loader, AlertCircle, CheckCircle2 } from "lucide-react";
-import { db } from "../firebase";
-import { collection, query, where, getDocs } from "firebase/firestore";
+import { Briefcase, TrendingUp, DollarSign, Dumbbell, Clock, Heart, Users, Cpu, Palette, Flame, BookOpen, ChevronRight, User, Mail, Lock, Eye, EyeOff, Loader, AlertCircle, CheckCircle2 } from "lucide-react";
+import { functions } from "../firebase";
+import { httpsCallable } from "firebase/functions";
 
 interface OnboardingProps {
   onComplete: (prefs: UserPreferences) => void;
@@ -32,15 +32,21 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
   const [nicknameError, setNicknameError] = useState("");
   const [nicknameSuccess, setNicknameSuccess] = useState("");
 
+  // Found while live-testing registration: this used to query /users
+  // directly, but firestore.rules requires isSignedIn() to list that
+  // collection, and this check necessarily runs before the account (and its
+  // auth session) exists -- every call has always failed with
+  // permission-denied in production, so nickname uniqueness was never
+  // actually enforced pre-signup. A callable running server-side under the
+  // Admin SDK works for a not-yet-authenticated caller.
   const checkNicknameUnique = async (nick: string) => {
     const normalizedNickname = nick.trim().toLowerCase();
     if (!normalizedNickname || normalizedNickname.length < 3) {
       return true;
     }
-    const usersRef = collection(db, "users");
-    const q = query(usersRef, where("nicknameLowercase", "==", normalizedNickname));
-    const querySnapshot = await getDocs(q);
-    return querySnapshot.empty;
+    const callCheckNickname = httpsCallable(functions, "checkNicknameAvailable");
+    const result = await callCheckNickname({ nickname: normalizedNickname });
+    return (result.data as { available: boolean }).available;
   };
 
   useEffect(() => {
@@ -89,7 +95,7 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
   const hasMinLength = password.length >= 8;
   const hasUppercase = /[A-Z]/.test(password);
   const hasDigit = /[0-9]/.test(password);
-  const hasSpecialChar = /[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(password);
+  const hasSpecialChar = /[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?]/.test(password);
   const passwordsMatch = password === confirmPassword && password.length > 0;
   
   const isPasswordValid = hasMinLength && hasUppercase && hasDigit && hasSpecialChar && passwordsMatch;
@@ -142,8 +148,6 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
       setSelectedGoals([...selectedGoals, goal]);
     }
   };
-
-  const currentYear = new Date().getFullYear();
 
   return (
     <div className="flex flex-col h-full bg-slate-950 text-white">
