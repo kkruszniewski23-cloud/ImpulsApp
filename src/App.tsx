@@ -29,6 +29,7 @@ import { getWeekKey, getWarsawMonthKey, getWarsawDayKey, isGoldenDayForUser } fr
 import { UserPreferences, UserStats, Challenge, FeedPost, Badge, SmartGoal, GoalStep, DailyReflection, InAppNotification, Habit } from "./types";
 import { checkBadgeUnlocks } from "./domain/badges";
 import { applyMainXp } from "./domain/xp";
+import { buildSessionFromUserData } from "./domain/session";
 import { Flame, Users, Shield, Award, Bell, X, Laptop, Target, Trophy, Zap, RefreshCw } from "lucide-react";
 import { getApiUrl, isNativeApp } from "./utils/api";
 import { revenueCatService } from "./utils/revenueCatService";
@@ -674,57 +675,29 @@ export default function App() {
             }
 
             const piiData = await fetchPrivatePii(userId);
-            const loggedUser: UserPreferences = {
+            // audit H4/H1: single shared mapping (src/domain/session.ts) instead
+            // of a hand-copied object literal per login path -- see that file's
+            // comment for why this specific duplication was a real, shipped bug.
+            const { loggedUser, stats: hydratedStats } = buildSessionFromUserData({
+              userData,
+              piiData,
               name: userData.name || firebaseUser.displayName || "Użytkownik",
               nickname: userData.nickname || "",
               email: firebaseUser.email || "",
               avatarUrl: userData.avatarUrl || "",
-              interests: userData.interests || [],
-              goals: userData.goals || [],
-              ageRange: userData.ageRange || "25-34",
-              difficulty: userData.difficulty || "intermediate",
-              savedQuotes: userData.savedQuotes || [],
-              notifications_enabled: userData.notifications_enabled ?? false,
-              last_app_open_date: userData.last_app_open_date || null,
-              current_streak: userData.current_streak || 0,
-              notification_token: piiData.notification_token || "",
-              aiInsight: piiData.aiInsight || undefined,
-              created_at: userData.created_at || "",
+              createdAtFallback: "",
               monthlyXp: userMonthlyXp,
               lastXpUpdateMonth: userLastMonth,
               weeklyXp: userWeeklyXp,
               lastXpUpdateWeek: userLastWeek,
-              leagueTier: userData.leagueTier || "BRONZE",
-              leagueGroupId: userData.leagueGroupId || "bronze_group_1"
-            };
+              defaultBadges: DEFAULT_BADGES
+            });
             setUser(loggedUser);
             if (userData.friends && Array.isArray(userData.friends)) {
               setFriendsList(userData.friends);
             }
             isInitialFriendsLoaded.current = true;
-            setStats({
-              level: userData.level || 1,
-              xp: userData.xp || 0,
-              streak: userData.streak || 0,
-              completedCount: userData.completedCount || 0,
-              badges: userData.badges || DEFAULT_BADGES,
-              lastCompletedAt: userData.lastCompletedAt || null,
-              monthlyXp: userMonthlyXp,
-              lastXpUpdateMonth: userLastMonth,
-              weeklyXp: userWeeklyXp,
-              lastXpUpdateWeek: userLastWeek,
-              leagueTier: userData.leagueTier || "BRONZE",
-              leagueGroupId: userData.leagueGroupId || "bronze_group_1",
-              bodyXp: userData.bodyXp || 0,
-              mindXp: userData.mindXp || 0,
-              workXp: userData.workXp || 0,
-              bodyLevel: userData.bodyLevel || 1,
-              mindLevel: userData.mindLevel || 1,
-              workLevel: userData.workLevel || 1,
-              totalBodyXp: userData.totalBodyXp || userData.bodyXp || 0,
-              totalMindXp: userData.totalMindXp || userData.mindXp || 0,
-              totalWorkXp: userData.totalWorkXp || userData.workXp || 0
-            });
+            setStats(hydratedStats);
 
             // Sync local subscription status with RevenueCat results as the source of truth
             let firestorePaymentPlan = rcProActive ? "lifetime" : "none";
@@ -2409,63 +2382,29 @@ export default function App() {
       if (userDoc.exists()) {
         const userData = userDoc.data();
         const piiData = await fetchPrivatePii(userId);
-        const loggedUser: UserPreferences = {
+        // audit H4/H1: monthly/weekly rollover-reset isn't duplicated here
+        // (only onAuthStateChanged does that check) since it self-corrects
+        // moments later regardless -- see src/domain/session.ts.
+        const { loggedUser, stats: hydratedStats } = buildSessionFromUserData({
+          userData,
+          piiData,
           name: userData.name || firebaseUser.displayName || "Użytkownik",
           nickname: userData.nickname || "",
           email: firebaseUser.email || "",
           avatarUrl: userData.avatarUrl || firebaseUser.photoURL || "",
-          interests: userData.interests || [],
-          goals: userData.goals || [],
-          ageRange: userData.ageRange || "25-34",
-          difficulty: userData.difficulty || "intermediate",
-          savedQuotes: userData.savedQuotes || [],
-          notifications_enabled: userData.notifications_enabled ?? false,
-          last_app_open_date: userData.last_app_open_date || null,
-          current_streak: userData.current_streak || 0,
-          notification_token: piiData.notification_token || "",
-          aiInsight: piiData.aiInsight || undefined,
-          created_at: userData.created_at || "",
-          // audit H4: this block used to omit these entirely -- Ciało/Umysł/
-          // Praca attribute levels and league tier showed as 1/0/BRONZE right
-          // after this specific login path, until onAuthStateChanged's own
-          // (complete) hydration caught up. Monthly/weekly rollover-reset
-          // logic isn't duplicated here (only onAuthStateChanged does that
-          // check) since it self-corrects moments later regardless.
+          createdAtFallback: "",
           monthlyXp: userData.monthlyXp || 0,
           lastXpUpdateMonth: userData.lastXpUpdateMonth || "",
           weeklyXp: userData.weeklyXp || 0,
           lastXpUpdateWeek: userData.lastXpUpdateWeek || "",
-          leagueTier: userData.leagueTier || "BRONZE",
-          leagueGroupId: userData.leagueGroupId || "bronze_group_1"
-        };
+          defaultBadges: DEFAULT_BADGES
+        });
         setUser(loggedUser);
         if (userData.friends && Array.isArray(userData.friends)) {
           setFriendsList(userData.friends);
         }
         isInitialFriendsLoaded.current = true;
-        setStats({
-          level: userData.level || 1,
-          xp: userData.xp || 0,
-          streak: userData.streak || 0,
-          completedCount: userData.completedCount || 0,
-          badges: userData.badges || DEFAULT_BADGES,
-          lastCompletedAt: userData.lastCompletedAt || null,
-          monthlyXp: userData.monthlyXp || 0,
-          lastXpUpdateMonth: userData.lastXpUpdateMonth || "",
-          weeklyXp: userData.weeklyXp || 0,
-          lastXpUpdateWeek: userData.lastXpUpdateWeek || "",
-          leagueTier: userData.leagueTier || "BRONZE",
-          leagueGroupId: userData.leagueGroupId || "bronze_group_1",
-          bodyXp: userData.bodyXp || 0,
-          mindXp: userData.mindXp || 0,
-          workXp: userData.workXp || 0,
-          bodyLevel: userData.bodyLevel || 1,
-          mindLevel: userData.mindLevel || 1,
-          workLevel: userData.workLevel || 1,
-          totalBodyXp: userData.totalBodyXp || userData.bodyXp || 0,
-          totalMindXp: userData.totalMindXp || userData.mindXp || 0,
-          totalWorkXp: userData.totalWorkXp || userData.workXp || 0
-        });
+        setStats(hydratedStats);
         setIsEmailConfirmed(true);
 
         // Run RevenueCat subscription gating flow natively!
@@ -2552,63 +2491,28 @@ export default function App() {
       if (userDoc.exists()) {
         const userData = userDoc.data();
         const piiData = await fetchPrivatePii(userId);
-        const loggedUser: UserPreferences = {
+        // audit H4/H1: see the same fix (and its rationale) on the Google
+        // sign-in handler above -- src/domain/session.ts.
+        const { loggedUser, stats: hydratedStats } = buildSessionFromUserData({
+          userData,
+          piiData,
           name: userData.name || firebaseUser.displayName || "Użytkownik Apple",
           nickname: userData.nickname || "",
           email: firebaseUser.email || "",
           avatarUrl: userData.avatarUrl || firebaseUser.photoURL || "",
-          interests: userData.interests || [],
-          goals: userData.goals || [],
-          ageRange: userData.ageRange || "25-34",
-          difficulty: userData.difficulty || "intermediate",
-          savedQuotes: userData.savedQuotes || [],
-          notifications_enabled: userData.notifications_enabled ?? false,
-          last_app_open_date: userData.last_app_open_date || null,
-          current_streak: userData.current_streak || 0,
-          notification_token: piiData.notification_token || "",
-          aiInsight: piiData.aiInsight || undefined,
-          created_at: userData.created_at || "",
-          // audit H4: this block used to omit these entirely -- Ciało/Umysł/
-          // Praca attribute levels and league tier showed as 1/0/BRONZE right
-          // after this specific login path, until onAuthStateChanged's own
-          // (complete) hydration caught up. Monthly/weekly rollover-reset
-          // logic isn't duplicated here (only onAuthStateChanged does that
-          // check) since it self-corrects moments later regardless.
+          createdAtFallback: "",
           monthlyXp: userData.monthlyXp || 0,
           lastXpUpdateMonth: userData.lastXpUpdateMonth || "",
           weeklyXp: userData.weeklyXp || 0,
           lastXpUpdateWeek: userData.lastXpUpdateWeek || "",
-          leagueTier: userData.leagueTier || "BRONZE",
-          leagueGroupId: userData.leagueGroupId || "bronze_group_1"
-        };
+          defaultBadges: DEFAULT_BADGES
+        });
         setUser(loggedUser);
         if (userData.friends && Array.isArray(userData.friends)) {
           setFriendsList(userData.friends);
         }
         isInitialFriendsLoaded.current = true;
-        setStats({
-          level: userData.level || 1,
-          xp: userData.xp || 0,
-          streak: userData.streak || 0,
-          completedCount: userData.completedCount || 0,
-          badges: userData.badges || DEFAULT_BADGES,
-          lastCompletedAt: userData.lastCompletedAt || null,
-          monthlyXp: userData.monthlyXp || 0,
-          lastXpUpdateMonth: userData.lastXpUpdateMonth || "",
-          weeklyXp: userData.weeklyXp || 0,
-          lastXpUpdateWeek: userData.lastXpUpdateWeek || "",
-          leagueTier: userData.leagueTier || "BRONZE",
-          leagueGroupId: userData.leagueGroupId || "bronze_group_1",
-          bodyXp: userData.bodyXp || 0,
-          mindXp: userData.mindXp || 0,
-          workXp: userData.workXp || 0,
-          bodyLevel: userData.bodyLevel || 1,
-          mindLevel: userData.mindLevel || 1,
-          workLevel: userData.workLevel || 1,
-          totalBodyXp: userData.totalBodyXp || userData.bodyXp || 0,
-          totalMindXp: userData.totalMindXp || userData.mindXp || 0,
-          totalWorkXp: userData.totalWorkXp || userData.workXp || 0
-        });
+        setStats(hydratedStats);
         setIsEmailConfirmed(true);
 
         // Run RevenueCat subscription gating flow natively!
@@ -2676,58 +2580,28 @@ export default function App() {
       if (userDoc.exists()) {
         const userData = userDoc.data();
         const piiData = await fetchPrivatePii(mockUserId);
-        const loggedUser: UserPreferences = {
+        // audit H4/H1: see the same fix (and its rationale) on the Google
+        // sign-in handler above -- src/domain/session.ts.
+        const { loggedUser, stats: hydratedStats } = buildSessionFromUserData({
+          userData,
+          piiData,
           name: userData.name || name,
           nickname: userData.nickname || email.split("@")[0],
           email: email,
           avatarUrl: userData.avatarUrl || avatarUrl,
-          interests: userData.interests || [],
-          goals: userData.goals || [],
-          ageRange: userData.ageRange || "25-34",
-          difficulty: userData.difficulty || "intermediate",
-          savedQuotes: userData.savedQuotes || [],
-          notifications_enabled: userData.notifications_enabled ?? false,
-          last_app_open_date: userData.last_app_open_date || null,
-          current_streak: userData.current_streak || 0,
-          notification_token: piiData.notification_token || "",
-          aiInsight: piiData.aiInsight || undefined,
-          created_at: userData.created_at || new Date().toISOString(),
-          // audit H4: see the same fix on the Google/Apple sign-in handlers above.
+          createdAtFallback: new Date().toISOString(),
           monthlyXp: userData.monthlyXp || 0,
           lastXpUpdateMonth: userData.lastXpUpdateMonth || "",
           weeklyXp: userData.weeklyXp || 0,
           lastXpUpdateWeek: userData.lastXpUpdateWeek || "",
-          leagueTier: userData.leagueTier || "BRONZE",
-          leagueGroupId: userData.leagueGroupId || "bronze_group_1"
-        };
+          defaultBadges: DEFAULT_BADGES
+        });
         setUser(loggedUser);
         if (userData.friends && Array.isArray(userData.friends)) {
           setFriendsList(userData.friends);
         }
         isInitialFriendsLoaded.current = true;
-        setStats({
-          level: userData.level || 1,
-          xp: userData.xp || 0,
-          streak: userData.streak || 0,
-          completedCount: userData.completedCount || 0,
-          badges: userData.badges || DEFAULT_BADGES,
-          lastCompletedAt: userData.lastCompletedAt || null,
-          monthlyXp: userData.monthlyXp || 0,
-          lastXpUpdateMonth: userData.lastXpUpdateMonth || "",
-          weeklyXp: userData.weeklyXp || 0,
-          lastXpUpdateWeek: userData.lastXpUpdateWeek || "",
-          leagueTier: userData.leagueTier || "BRONZE",
-          leagueGroupId: userData.leagueGroupId || "bronze_group_1",
-          bodyXp: userData.bodyXp || 0,
-          mindXp: userData.mindXp || 0,
-          workXp: userData.workXp || 0,
-          bodyLevel: userData.bodyLevel || 1,
-          mindLevel: userData.mindLevel || 1,
-          workLevel: userData.workLevel || 1,
-          totalBodyXp: userData.totalBodyXp || userData.bodyXp || 0,
-          totalMindXp: userData.totalMindXp || userData.mindXp || 0,
-          totalWorkXp: userData.totalWorkXp || userData.workXp || 0
-        });
+        setStats(hydratedStats);
         setIsEmailConfirmed(true);
         setIsRegistered(true);
         setShowLogin(false);
@@ -4154,58 +4028,28 @@ export default function App() {
       if (userDoc.exists()) {
         const userData = userDoc.data();
         const piiData = await fetchPrivatePii(userId);
-        const loggedUser: UserPreferences = {
+        // audit H4/H1: see the same fix (and its rationale) on the Google
+        // sign-in handler above -- src/domain/session.ts.
+        const { loggedUser, stats: hydratedStats } = buildSessionFromUserData({
+          userData,
+          piiData,
           name: userData.name || credentials.user.displayName || "Krzysztof",
           nickname: userData.nickname || "",
           email: credentials.user.email || "",
           avatarUrl: userData.avatarUrl || "",
-          interests: userData.interests || [],
-          goals: userData.goals || [],
-          ageRange: userData.ageRange || "25-34",
-          difficulty: userData.difficulty || "intermediate",
-          savedQuotes: userData.savedQuotes || [],
-          notifications_enabled: userData.notifications_enabled ?? false,
-          last_app_open_date: userData.last_app_open_date || null,
-          current_streak: userData.current_streak || 0,
-          notification_token: piiData.notification_token || "",
-          aiInsight: piiData.aiInsight || undefined,
-          created_at: userData.created_at || "",
-          // audit H4: see the same fix on the Google/Apple sign-in handlers above.
+          createdAtFallback: "",
           monthlyXp: userData.monthlyXp || 0,
           lastXpUpdateMonth: userData.lastXpUpdateMonth || "",
           weeklyXp: userData.weeklyXp || 0,
           lastXpUpdateWeek: userData.lastXpUpdateWeek || "",
-          leagueTier: userData.leagueTier || "BRONZE",
-          leagueGroupId: userData.leagueGroupId || "bronze_group_1"
-        };
+          defaultBadges: DEFAULT_BADGES
+        });
         setUser(loggedUser);
         if (userData.friends && Array.isArray(userData.friends)) {
           setFriendsList(userData.friends);
         }
         isInitialFriendsLoaded.current = true;
-        setStats({
-          level: userData.level || 1,
-          xp: userData.xp || 0,
-          streak: userData.streak || 0,
-          completedCount: userData.completedCount || 0,
-          badges: userData.badges || DEFAULT_BADGES,
-          lastCompletedAt: userData.lastCompletedAt || null,
-          monthlyXp: userData.monthlyXp || 0,
-          lastXpUpdateMonth: userData.lastXpUpdateMonth || "",
-          weeklyXp: userData.weeklyXp || 0,
-          lastXpUpdateWeek: userData.lastXpUpdateWeek || "",
-          leagueTier: userData.leagueTier || "BRONZE",
-          leagueGroupId: userData.leagueGroupId || "bronze_group_1",
-          bodyXp: userData.bodyXp || 0,
-          mindXp: userData.mindXp || 0,
-          workXp: userData.workXp || 0,
-          bodyLevel: userData.bodyLevel || 1,
-          mindLevel: userData.mindLevel || 1,
-          workLevel: userData.workLevel || 1,
-          totalBodyXp: userData.totalBodyXp || userData.bodyXp || 0,
-          totalMindXp: userData.totalMindXp || userData.mindXp || 0,
-          totalWorkXp: userData.totalWorkXp || userData.workXp || 0
-        });
+        setStats(hydratedStats);
 
         // Run RevenueCat subscription gating flow natively!
         // This blocks/presents the paywall BEFORE we let the user into the app.
