@@ -653,6 +653,15 @@ function ProfileView({
     const reader = new FileReader();
     reader.onload = (event) => {
       const img = new Image();
+      // Found while live-testing: a corrupt or otherwise-undecodable image
+      // (bad file, truncated upload, mislabeled non-image) never fires
+      // img.onload, and with no onerror handler here isUploading stayed
+      // true forever -- the spinner never went away and the only way out
+      // was a page reload.
+      img.onerror = () => {
+        setIsUploading(false);
+        onOpenNotifications("Nie udało się odczytać wybranego obrazu. Spróbuj innego pliku.");
+      };
       img.onload = () => {
         const canvas = document.createElement("canvas");
         const size = Math.min(img.width, img.height);
@@ -899,9 +908,16 @@ function ProfileView({
         <div className="flex-1 w-full text-center md:text-left">
           <div className="flex flex-col md:flex-row md:items-center gap-2 mb-1 justify-center md:justify-start">
             <h3 className="text-xl font-extrabold text-[#004d30] leading-tight">{user.name}</h3>
-            <span className="inline-block mx-auto md:mx-0 text-[10px] bg-[#00704A] text-white px-3 py-1 rounded-full uppercase tracking-wider font-extrabold font-mono shadow shadow-[#00704A]/20">
-              ⚡ IMPULS PREMIUM
-            </span>
+            {/* Found while live-testing: this badge used to render for every
+                user regardless of plan, directly above a subscription card
+                that correctly says "Masz darmowe konto" for the same free
+                user -- self-contradictory and misleading. Gated on isPro to
+                match the card below. */}
+            {isPro && (
+              <span className="inline-block mx-auto md:mx-0 text-[10px] bg-[#00704A] text-white px-3 py-1 rounded-full uppercase tracking-wider font-extrabold font-mono shadow shadow-[#00704A]/20">
+                ⚡ IMPULS PREMIUM
+              </span>
+            )}
           </div>
           
           {user.nickname && (
