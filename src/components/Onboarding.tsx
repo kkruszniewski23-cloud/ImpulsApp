@@ -324,7 +324,7 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
           <form onSubmit={(e) => { e.preventDefault(); }} className="space-y-4 flex-1">
             {/* Name */}
             <div>
-              <label id="lbl-name" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
+              <label htmlFor="input-name" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
                 Twoje imię
               </label>
               <div className="relative">
@@ -343,7 +343,7 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
 
             {/* Nickname */}
             <div>
-              <label id="lbl-nickname" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5 flex items-center justify-between">
+              <label htmlFor="input-nickname" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5 flex items-center justify-between">
                 <span>Twój pseudonim (nick)</span>
                 <span className="text-[10px] text-slate-500 lowercase font-mono">tylko litery, cyfry i podkreślenia</span>
               </label>
@@ -382,7 +382,7 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
 
             {/* Email */}
             <div>
-              <label id="lbl-email" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
+              <label htmlFor="input-email" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
                 Adres email
               </label>
               <div className="relative">
@@ -401,7 +401,7 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
 
             {/* Password */}
             <div>
-              <label id="lbl-password" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5 flex justify-between">
+              <label htmlFor="input-password" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5 flex justify-between">
                 <span>Hasło</span>
                 <span className="text-[10px] text-slate-500 font-mono">Wymagana silna kombinacja</span>
               </label>
@@ -452,7 +452,7 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
 
             {/* Confirm Password */}
             <div>
-              <label id="lbl-confirm-password" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5 flex justify-between">
+              <label htmlFor="input-confirm-password" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5 flex justify-between">
                 <span>Powtórz hasło</span>
                 {confirmPassword.length > 0 && !passwordsMatch && (
                   <span className="text-[10px] text-red-400 font-semibold font-mono">Hasła nie są identyczne</span>
@@ -491,10 +491,15 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
 
             {/* Age Segment */}
             <div>
-              <label id="lbl-age" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
+              {/* audit H5: this labels a group of buttons, not one input --
+                  <label> semantically implies a single associated control,
+                  so a heading + aria-labelledby on the group is the correct
+                  pairing instead of htmlFor (which would have nothing valid
+                  to point to). */}
+              <div id="lbl-age" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
                 Przedział wiekowy
-              </label>
-              <div className="grid grid-cols-3 gap-2">
+              </div>
+              <div role="group" aria-labelledby="lbl-age" className="grid grid-cols-3 gap-2">
                 {["Poniżej 18", "18-24", "25-34", "35-44", "45-54", "55+"].map((age) => (
                   <button
                     key={age}
@@ -515,13 +520,13 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
 
             {/* Difficulty Level with Details */}
             <div>
-              <label id="lbl-diff" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">
+              <div id="lbl-diff" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">
                 Poziom trudności wyzwań
-              </label>
+              </div>
               <div className="p-3 bg-indigo-500/10 border border-indigo-500/20 rounded-xl mb-3 text-[11px] text-indigo-300 leading-normal">
                 ⚡ <strong>System premiowania XP:</strong> Wybrana trudność wpływa bezpośrednio na wielkość zdobywanego doświadczenia (XP). Wyższy poziom trudności daje większą stawkę punktową za wyzwania, przyspieszając zdobywanie kolejnych, nieograniczonych poziomów!
               </div>
-              <div className="space-y-2">
+              <div role="group" aria-labelledby="lbl-diff" className="space-y-2">
                 {[
                   { key: "beginner", name: "Łatwy", desc: "Budowanie podstaw — łagodne codzienne nawyki", reward: "Zysk: ok. 50 XP" },
                   { key: "intermediate", name: "Średni", desc: "Stały rozwój — potrzebne prawdziwe zaangażowanie", reward: "Zysk: ok. 75 XP" },

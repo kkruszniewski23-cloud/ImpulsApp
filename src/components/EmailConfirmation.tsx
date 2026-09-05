@@ -199,7 +199,7 @@ export default function EmailConfirmation({ email, onConfirmSuccess, onBackToReg
 
         <form onSubmit={handleSubmit} className="space-y-4 max-w-sm mx-auto">
           <div>
-            <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2 text-center font-mono">
+            <label htmlFor="input-verification-code" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2 text-center font-mono">
               Wpisz 6-cyfrowy kod autoryzacji
             </label>
             <input
@@ -367,10 +367,11 @@ export default function EmailConfirmation({ email, onConfirmSuccess, onBackToReg
 
             {/* Manual input */}
             <div className="space-y-1.5 mb-5">
-              <label className="block text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
+              <label htmlFor="dev-custom-server-url" className="block text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
                 Własny adres URL (np. IP komputera)
               </label>
               <input
+                id="dev-custom-server-url"
                 type="text"
                 placeholder="http://192.168.1.100:3000"
                 value={configUrl}

@@ -100,7 +100,7 @@ export default function ForgotPasswordModal({ isOpen, onClose, triggerAlert }: F
           )}
 
           <div>
-            <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5 font-mono">
+            <label htmlFor="forgot-password-email" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5 font-mono">
               Adres e-mail
             </label>
             <div className="relative">
@@ -108,6 +108,7 @@ export default function ForgotPasswordModal({ isOpen, onClose, triggerAlert }: F
                 <Mail className="w-4 h-4" />
               </div>
               <input
+                id="forgot-password-email"
                 type="email"
                 required
                 disabled={isLoading}
@@ -120,7 +121,7 @@ export default function ForgotPasswordModal({ isOpen, onClose, triggerAlert }: F
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5 font-mono">
+            <label htmlFor="forgot-password-nickname" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5 font-mono">
               Pseudonim (Nickname)
             </label>
             <div className="relative">
@@ -128,6 +129,7 @@ export default function ForgotPasswordModal({ isOpen, onClose, triggerAlert }: F
                 <User className="w-4 h-4" />
               </div>
               <input
+                id="forgot-password-nickname"
                 type="text"
                 required
                 disabled={isLoading}
