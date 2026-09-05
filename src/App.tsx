@@ -1171,9 +1171,6 @@ export default function App() {
       }
       if (savedPremium) {
         setPremiumPlan(savedPremium as "free" | "premium");
-        if (savedPremium === "premium") {
-          setIsPro(true);
-        }
       }
       if (savedGoals) {
         setGoals(JSON.parse(savedGoals));
@@ -1191,9 +1188,19 @@ export default function App() {
       }
       if (savedPaymentPlan) {
         setPaymentPlan(savedPaymentPlan as "none" | "monthly" | "lifetime");
-        if (savedPaymentPlan !== "none") {
-          setIsPro(true);
-        }
+      }
+      // audit H6: this used to set isPro=true independently from each of
+      // savedPremium/savedPaymentPlan above, each with no corresponding
+      // false-branch -- if one signal said "premium" but the other (stale,
+      // e.g. an expired subscription whose cached paymentPlan never got
+      // updated) said otherwise, isPro could end up true when neither
+      // individual value actually still justified it. Computed once, from
+      // both restored values together, matching the same
+      // premiumPlan==='premium' || paymentPlan!=='none' rule used once the
+      // real Firestore/RevenueCat data loads a moment later.
+      if (savedPremium || savedPaymentPlan) {
+        const restoredIsPro = savedPremium === "premium" || (!!savedPaymentPlan && savedPaymentPlan !== "none");
+        setIsPro(restoredIsPro);
       }
 
       // Sprawdź czy nadszedł nowy dzień dla odtworzonego stanu offline
