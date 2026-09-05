@@ -88,7 +88,12 @@ export default function ProfileView({
   }, [initialSubTab]);
 
   // Subscription state variables
-  const [isPro, setIsPro] = useState<boolean>(premiumPlan === "premium");
+  // audit H6: was its own useState synced from the premiumPlan prop via a
+  // separate effect -- correct in this file (the effect's dependency array
+  // was right), but still an extra render tick of lag on every premiumPlan
+  // change, and the same shape of "derived value tracked as independent
+  // state" that caused a real bug in App.tsx. Computed directly instead.
+  const isPro = premiumPlan === "premium";
   const [planName, setPlanName] = useState<string>("Impuls PRO - 1 Miesiąc");
   const [renewalDate, setRenewalDate] = useState<string>("2026-08-22");
   const [isCanceledAtPeriodEnd, setIsCanceledAtPeriodEnd] = useState<boolean>(subscriptionCancelled || false);
@@ -571,10 +576,6 @@ export default function ProfileView({
   };
 
   // Sync state variables with props
-  React.useEffect(() => {
-    setIsPro(premiumPlan === "premium");
-  }, [premiumPlan]);
-
   React.useEffect(() => {
     setIsCanceledAtPeriodEnd(subscriptionCancelled || false);
   }, [subscriptionCancelled]);

@@ -344,7 +344,14 @@ export default function App() {
   // Premium subscription state
   const [premiumPlan, setPremiumPlan] = useState<"free" | "premium">("free");
   const [paymentPlan, setPaymentPlan] = useState<"none" | "monthly" | "lifetime">("none");
-  const [isPro, setIsPro] = useState<boolean>(false);
+  // audit H6: isPro used to be its own piece of state, manually kept in sync
+  // with premiumPlan/paymentPlan at 13 separate call sites -- every one of
+  // them happened to agree in practice, but that was never structurally
+  // guaranteed, and the audit's own example (paymentPlan: "lifetime" but
+  // premiumPlan: "free", or vice versa) is exactly the shape of bug a
+  // fourth independently-set boolean invites. Deriving it removes the
+  // possibility of drift entirely: there's nothing left to fall out of sync.
+  const isPro = premiumPlan === "premium" || paymentPlan !== "none";
   const [dismissedPaywall, setDismissedPaywall] = useState<boolean>(false);
   const [trialStartDate, setTrialStartDate] = useState<string | null>(null);
   const [subscriptionStartDate, setSubscriptionStartDate] = useState<string | null>(() => {
@@ -590,13 +597,11 @@ export default function App() {
             // (Admin SDK) now, so there's nothing for the client to sync back --
             // firestore.rules rejects a client write to those fields outright.
             if (rcProActive) {
-              setIsPro(true);
               setPaymentPlan("lifetime");
               setPremiumPlan("premium");
               localStorage.setItem("dc_payment_plan", "lifetime");
               localStorage.setItem("dc_premium", "premium");
             } else {
-              setIsPro(false);
               setPaymentPlan("none");
               setPremiumPlan("free");
               localStorage.setItem("dc_payment_plan", "none");
@@ -707,8 +712,6 @@ export default function App() {
             let firestoreSubEnd = userData.subscriptionEndDate || null;
 
             // Load persistent subscription details from Firestore / RevenueCat source of truth
-            const hasPro = firestorePremiumPlan === "premium" || firestorePaymentPlan !== "none";
-            setIsPro(hasPro);
             setPaymentPlan(firestorePaymentPlan);
             setPremiumPlan(firestorePremiumPlan);
             setSubscriptionStartDate(firestoreSubStart);
@@ -757,7 +760,13 @@ export default function App() {
         setIsRegistered(false);
         setIsEmailConfirmed(false);
         setTrialStartDate(null);
-        setIsPro(false);
+        // audit H6: this reset isPro directly but never touched premiumPlan/
+        // paymentPlan, so a session ending any way other than through
+        // handleLogout (which does reset both) left them stale -- now that
+        // isPro is derived from these two, that gap would have meant a
+        // signed-out user still reading as "pro" from leftover state.
+        setPremiumPlan("free");
+        setPaymentPlan("none");
       }
     });
 
@@ -814,7 +823,6 @@ export default function App() {
       }));
       setPremiumPlan(d.premiumPlan || "free");
       setPaymentPlan(d.paymentPlan || "none");
-      setIsPro(d.premiumPlan === "premium");
       setSubscriptionStartDate(d.subscriptionStartDate || null);
       setSubscriptionCancelled(d.subscriptionCancelled || false);
       setSubscriptionEndDate(d.subscriptionEndDate || null);
@@ -1214,19 +1222,12 @@ export default function App() {
       if (savedPaymentPlan) {
         setPaymentPlan(savedPaymentPlan as "none" | "monthly" | "lifetime");
       }
-      // audit H6: this used to set isPro=true independently from each of
-      // savedPremium/savedPaymentPlan above, each with no corresponding
-      // false-branch -- if one signal said "premium" but the other (stale,
-      // e.g. an expired subscription whose cached paymentPlan never got
-      // updated) said otherwise, isPro could end up true when neither
-      // individual value actually still justified it. Computed once, from
-      // both restored values together, matching the same
-      // premiumPlan==='premium' || paymentPlan!=='none' rule used once the
-      // real Firestore/RevenueCat data loads a moment later.
-      if (savedPremium || savedPaymentPlan) {
-        const restoredIsPro = savedPremium === "premium" || (!!savedPaymentPlan && savedPaymentPlan !== "none");
-        setIsPro(restoredIsPro);
-      }
+      // audit H6: isPro is now derived straight from premiumPlan/paymentPlan
+      // (see its declaration above), so it automatically follows from the
+      // two restores just above -- nothing further to do here. This used to
+      // need its own separate restoration logic (and, before last night's
+      // fix, had a real bug where two independent conditions could each set
+      // isPro=true with no corresponding false-branch).
 
       // Sprawdź czy nadszedł nowy dzień dla odtworzonego stanu offline
       if (isConfirmed && parsedUser) {
@@ -2315,7 +2316,6 @@ export default function App() {
         });
         setPaymentPlan("none");
         setPremiumPlan("free");
-        setIsPro(false);
         localStorage.setItem("dc_payment_plan", "none");
         localStorage.setItem("dc_premium", "free");
         setIsEmailConfirmed(true);
@@ -2401,7 +2401,6 @@ export default function App() {
 
       const finalPaymentPlan = rcProActive ? "lifetime" : "none";
       const finalPremiumPlan = rcProActive ? "premium" : "free";
-      setIsPro(rcProActive);
       setPaymentPlan(finalPaymentPlan);
       setPremiumPlan(finalPremiumPlan);
       localStorage.setItem("dc_payment_plan", finalPaymentPlan);
@@ -2517,7 +2516,6 @@ export default function App() {
         const rcProActive = await revenueCatService.runAuthFlow(userId);
         const finalPaymentPlan = rcProActive ? "lifetime" : "none";
         const finalPremiumPlan = rcProActive ? "premium" : "free";
-        setIsPro(rcProActive);
         setPaymentPlan(finalPaymentPlan);
         setPremiumPlan(finalPremiumPlan);
         localStorage.setItem("dc_payment_plan", finalPaymentPlan);
@@ -2661,7 +2659,6 @@ export default function App() {
         const rcProActive = await revenueCatService.runAuthFlow(userId);
         const finalPaymentPlan = rcProActive ? "lifetime" : "none";
         const finalPremiumPlan = rcProActive ? "premium" : "free";
-        setIsPro(rcProActive);
         setPaymentPlan(finalPaymentPlan);
         setPremiumPlan(finalPremiumPlan);
         localStorage.setItem("dc_payment_plan", finalPaymentPlan);
@@ -3933,7 +3930,7 @@ export default function App() {
   const handleSetIsPro = async (premiumStatus: boolean) => {
     // Optimistic local UI only -- the webhook-driven listener (3a) will
     // reconcile this with the real value from RevenueCat moments later.
-    setIsPro(premiumStatus);
+    // isPro follows automatically once premiumPlan is set below (audit H6).
     if (premiumStatus) {
       setPremiumPlan("premium");
 
@@ -3991,7 +3988,6 @@ export default function App() {
       setIsEmailConfirmed(false);
       setTempUser(null);
       setShowEmailVerify(false);
-      setIsPro(false);
       setDismissedPaywall(false);
       setStats({
         level: 1,
@@ -4305,7 +4301,6 @@ export default function App() {
         // Load and sync subscription details from RevenueCat as the source of truth
         const finalPaymentPlan = rcProActive ? "lifetime" : "none";
         const finalPremiumPlan = rcProActive ? "premium" : "free";
-        setIsPro(rcProActive);
         setPaymentPlan(finalPaymentPlan);
         setPremiumPlan(finalPremiumPlan);
         setSubscriptionStartDate(userData.subscriptionStartDate || null);
