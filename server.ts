@@ -665,11 +665,6 @@ app.post("/api/send-code", async (req, res) => {
   const resendKey = process.env.RESEND_API_KEY;
   const smtpHost = process.env.SMTP_HOST;
 
-  const protocol = req.protocol === "https" || req.headers["x-forwarded-proto"] === "https" ? "https" : "http";
-  const host = req.get("host") || "ais-pre-kg5zhxm6q5wnija464kyzp-393995435940.europe-west2.run.app";
-  const baseUrl = process.env.APP_URL || `${protocol}://${host}`;
-  const logoUrl = `${baseUrl}/bolt-logo.png`;
-
   const emailHtml = `
     <div style="background-color: #F5F0E6; padding: 40px 10px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; text-align: center;">
       <div style="max-width: 480px; margin: 0 auto; background-color: #FAF6F0; border: 1.5px solid #C5A059; border-radius: 24px; padding: 40px 32px; text-align: center; box-shadow: 0 8px 30px rgba(197, 160, 89, 0.08);">
@@ -1030,11 +1025,6 @@ app.post("/api/password-reset", async (req, res) => {
   // 5. Send email using Resend
   const resendKey = process.env.RESEND_API_KEY;
   const senderEmail = "password@impulsapp.pl";
-
-  const protocol = req.protocol === "https" || req.headers["x-forwarded-proto"] === "https" ? "https" : "http";
-  const host = req.get("host") || "ais-pre-kg5zhxm6q5wnija464kyzp-393995435940.europe-west2.run.app";
-  const baseUrl = process.env.APP_URL || `${protocol}://${host}`;
-  const logoUrl = `${baseUrl}/bolt-logo.png`;
 
   const emailHtml = `
     <div style="background-color: #F5F0E6; padding: 40px 10px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; text-align: center;">
