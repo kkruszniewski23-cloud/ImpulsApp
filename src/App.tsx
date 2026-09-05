@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, Suspense, lazy } from "react";
+import React, { useState, useEffect, useRef, useCallback, Suspense, lazy } from "react";
 import Onboarding from "./components/Onboarding";
 import { useWalkthrough } from "./components/WalkthroughContext";
 import { WalkthroughOverlay } from "./components/WalkthroughOverlay";
@@ -286,7 +286,8 @@ export default function App() {
   const [loginError, setLoginError] = useState<string | null>(null);
   const [unconfirmedEmailToVerify, setUnconfirmedEmailToVerify] = useState<string | null>(null);
   const [selectedProfileName, setSelectedProfileName] = useState<string | null>(null);
-  
+  const handleViewUserProfile = useCallback((name: string) => setSelectedProfileName(name), []);
+
   // User custom preferences and stats
   const [user, setUser] = useState<UserPreferences | null>(null);
   const isInitialFriendsLoaded = useRef(false);
@@ -1775,15 +1776,15 @@ export default function App() {
   };
 
   // Utility to fire local alert banners
-  const triggerAlert = (text: string) => {
+  const triggerAlert = useCallback((text: string) => {
     setAlertText(text);
     setTimeout(() => {
       setAlertText((prev) => (prev === text ? null : prev));
     }, 4000);
-  };
+  }, []);
 
   // Generate Personalized daily challenge using Gemini
-  const generateNewChallenge = async (
+  const generateNewChallenge = useCallback(async (
     customUser: UserPreferences,
     currentStreak: number,
     completedNum: number,
@@ -1863,9 +1864,9 @@ export default function App() {
     } finally {
       setGeneratingChallenge(false);
     }
-  };
+  }, [drawnChallengesThisDay, triggerAlert, history, reflections, isGoldenDay, xpMultiplier]);
 
-  const handleSelectDrawnChallenge = async (challenge: Challenge) => {
+  const handleSelectDrawnChallenge = useCallback(async (challenge: Challenge) => {
     const hasCompleted = currentChallenge?.completed || drawnChallengesThisDay.some(ch => ch.completed);
     if (hasCompleted) {
       triggerAlert("Wyzwanie zostało już pomyślnie ukończone! Nie możesz teraz wybrać innego zadania.");
@@ -1883,7 +1884,7 @@ export default function App() {
         console.error("Failed to update selected challenge in Firestore:", err);
       }
     }
-  };
+  }, [currentChallenge, drawnChallengesThisDay, triggerAlert]);
 
   // Check if we need to generate a new daily challenge (once per calendar day)
   const checkDailyChallengeAndGenerateIfNeeded = async (
@@ -2006,8 +2007,54 @@ export default function App() {
     }
   };
 
+  // Resolves the current friendsList (names/nicknames) to actual uids from
+  // registeredUsers. Shared by fanOutPostToTimelines and post creation (the
+  // latter needs it to compute the `audience` field -- audit C10).
+  const resolveFriendUserIds = useCallback((): string[] => {
+    return registeredUsers
+      .filter(u => u.id && u.id !== auth.currentUser?.uid && (
+        friendsList.some(f => f.toLowerCase().trim() === u.name?.toLowerCase().trim() || f.toLowerCase().trim() === u.nickname?.toLowerCase().trim())
+      ))
+      .map(u => u.id) as string[];
+  }, [registeredUsers, friendsList]);
+
+  const fanOutPostToTimelines = useCallback(async (postId: string, postData: any) => {
+    if (!auth.currentUser) return;
+    try {
+      const batch = writeBatch(db);
+
+      // 1. Write to current user's own timeline subcollection
+      const ownTimelineRef = doc(db, "users", auth.currentUser.uid, "timeline", postId);
+      batch.set(ownTimelineRef, {
+        postId: postId,
+        createdAt: postData.createdAt || new Date().toISOString(),
+        authorId: auth.currentUser.uid,
+        authorName: postData.authorName || user?.name || "Krzysztof"
+      });
+
+      // 2. Find all friends (mapped from friendsList to registeredUsers ids)
+      const friendsUserIds = resolveFriendUserIds();
+
+      // 3. Fan out to their timeline subcollections
+      for (const friendUid of friendsUserIds) {
+        const friendTimelineRef = doc(db, "users", friendUid, "timeline", postId);
+        batch.set(friendTimelineRef, {
+          postId: postId,
+          createdAt: postData.createdAt || new Date().toISOString(),
+          authorId: auth.currentUser.uid,
+          authorName: postData.authorName || user?.name || "Krzysztof"
+        });
+      }
+
+      await batch.commit();
+      console.log(`Successfully fanned out post ${postId} in batch to ${friendsUserIds.length + 1} timelines.`);
+    } catch (err) {
+      console.error("Failed executing batched fan-out of post:", err);
+    }
+  }, [user, resolveFriendUserIds]);
+
   // Complete challenge callback
-  const handleCompleteChallenge = async (
+  const handleCompleteChallenge = useCallback(async (
     mediaUrl: string,
     mediaType: "image" | "video",
     visibility: "private" | "friends" | "public" = "public"
@@ -2124,7 +2171,7 @@ export default function App() {
         triggerAlert("Błąd podczas zapisywania postępu. Spróbuj ponownie. ❌");
       }
     }
-  };
+  }, [currentChallenge, drawnChallengesThisDay, triggerAlert, fanOutPostToTimelines]);
 
   // Award XP helper (e.g. for focus / Pomodoro completion). Functional
   // update throughout (audit F10): this reads `stats`/`user` fresh from the
@@ -2133,7 +2180,7 @@ export default function App() {
   // unlock) used to both compute from the same stale `stats.xp` and the
   // second setStats() call would silently clobber the first's result --
   // "zapisują wartość absolutną" from a closure, one reward lost.
-  const handleAwardXp = async (amount: number) => {
+  const handleAwardXp = useCallback(async (amount: number) => {
     const currentMonthStr = getWarsawMonthKey();
     const currentWeekStr = getWeekKey();
     const XP_PER_LEVEL = 200;
@@ -2211,9 +2258,9 @@ export default function App() {
         console.error("Failed to sync focus XP to firestore:", error);
       }
     }
-  };
+  }, [user, triggerAlert]);
 
-  const handleUpdateUserStats = async (updated: Partial<UserStats>) => {
+  const handleUpdateUserStats = useCallback(async (updated: Partial<UserStats>) => {
     // Functional update (audit F9/F10): reading `stats` from the render
     // closure and writing an absolute merged object back loses whichever of
     // two concurrent stat updates lands second, if both happen before a
@@ -2233,10 +2280,21 @@ export default function App() {
         console.error("Failed to sync updated stats to firestore:", error);
       }
     }
-  };
+  }, []);
+
+  const handleNavigateToTab = useCallback((tab: "home" | "community" | "leaderboard" | "goals" | "profile" | "admin" | "duels", subtab?: "profile" | "analytics") => {
+    setActiveTab(tab);
+    if (subtab) {
+      setProfileInitialSubTab(subtab);
+    }
+  }, []);
+
+  const handleFocusMinutesUpdated = useCallback((newSpent: number) => {
+    setCurrentChallenge(prev => prev ? { ...prev, focusMinutesSpent: newSpent } : prev);
+  }, []);
 
   // Manual trigger for refresh challenge
-  const handleRefreshChallenge = (category?: string) => {
+  const handleRefreshChallenge = useCallback((category?: string) => {
     if (user) {
       if (currentChallenge && currentChallenge.completed) {
         triggerAlert("Ukończyłeś już dzisiejsze wyzwanie! Nowe wyzwanie wygeneruje się jutro. 💪");
@@ -2265,7 +2323,7 @@ export default function App() {
 
       generateNewChallenge(userToUse, stats.streak, stats.completedCount, drawnChallengesThisDay);
     }
-  };
+  }, [user, currentChallenge, drawnChallengesThisDay, triggerAlert, stats.streak, stats.completedCount, generateNewChallenge]);
 
   // Complete onboarding wizard
   const handleOnboardingComplete = async (preferences: UserPreferences) => {
@@ -2803,7 +2861,15 @@ export default function App() {
   };
 
   // Friend Requests & Relationship Panel Control handlers
-  const handleSendFriendRequest = async (nickname: string) => {
+  const createNotification = useCallback(async (data: Record<string, unknown>) => {
+    if (!auth.currentUser) return;
+    const batch = writeBatch(db);
+    batch.set(doc(collection(db, "notifications")), data);
+    batch.set(doc(db, "rate_limits", auth.currentUser.uid), { lastNotificationAt: serverTimestamp() }, { merge: true });
+    await batch.commit();
+  }, []);
+
+  const handleSendFriendRequest = useCallback(async (nickname: string) => {
     const cleanNick = nickname.trim().toLowerCase();
     const cleanName = nickname.trim();
     
@@ -2850,9 +2916,9 @@ export default function App() {
       // (audit F19). Report it honestly instead.
       triggerAlert(`❌ Nie znaleziono użytkownika o pseudonimie @${cleanNick}.`);
     }
-  };
+  }, [registeredUsers, user, triggerAlert, createNotification]);
 
-  const handleAcceptFriendRequest = async (nickname: string) => {
+  const handleAcceptFriendRequest = useCallback(async (nickname: string) => {
     const cleanNick = nickname.trim().toLowerCase();
     const cleanName = nickname.trim();
 
@@ -2917,9 +2983,9 @@ export default function App() {
         triggerAlert(`Zaakceptowano zaproszenie! Teraz ty i @${cleanNick} jesteście znajomymi. 🎉`);
       }
     }
-  };
+  }, [friendsList, triggerAlert, user, createNotification]);
 
-  const handleRemoveFriend = async (nickname: string) => {
+  const handleRemoveFriend = useCallback(async (nickname: string) => {
     const cleanNick = nickname.trim().toLowerCase();
     const cleanName = nickname.trim();
 
@@ -2958,9 +3024,9 @@ export default function App() {
 
     setFriendsList(prev => prev.filter(f => f.toLowerCase() !== cleanNick && f !== cleanName));
     triggerAlert(`Usunięto @${cleanNick} ze znajomych.`);
-  };
+  }, [triggerAlert]);
 
-  const handleToggleSaveQuote = async (text: string, author: string) => {
+  const handleToggleSaveQuote = useCallback(async (text: string, author: string) => {
     if (!user) {
       triggerAlert("Zaloguj się, aby zapisać cytat!");
       return;
@@ -2993,10 +3059,10 @@ export default function App() {
         console.error("Failed to sync saved quotes to Firestore:", err);
       }
     }
-  };
+  }, [user, triggerAlert]);
 
   // Community Feed events
-  const handleReactToPost = async (postId: string, reactionType: string, authorId?: string) => {
+  const handleReactToPost = useCallback(async (postId: string, reactionType: string, authorId?: string) => {
     const currentUser = auth.currentUser;
     if (!currentUser) return;
 
@@ -3065,9 +3131,9 @@ export default function App() {
     } catch (error) {
       console.error("Failed to process reaction and XP:", error);
     }
-  };
+  }, [user]);
 
-  const handleAddComment = async (postId: string, commentText: string) => {
+  const handleAddComment = useCallback(async (postId: string, commentText: string) => {
     // 1. Generate local comment object for instantaneous responsive feedback
     const timestampStr = new Date().toISOString();
     const newCommentLocal = {
@@ -3142,11 +3208,11 @@ export default function App() {
       console.error("Failed persisting comment to Firestore:", err);
       handleFirestoreError(err, OperationType.CREATE, `posts/${postId}/comments`);
     }
-  };
+  }, [user, createNotification]);
 
   // Creates a post doc while also stamping rate_limits/{uid}.lastPostAt in
   // the same batch (audit C16, same pattern as createNotification below).
-  const createPost = async (newPost: Record<string, unknown>): Promise<string> => {
+  const createPost = useCallback(async (newPost: Record<string, unknown>): Promise<string> => {
     if (!auth.currentUser) throw new Error("Not authenticated");
     const postRef = doc(collection(db, "posts"));
     const batch = writeBatch(db);
@@ -3154,7 +3220,7 @@ export default function App() {
     batch.set(doc(db, "rate_limits", auth.currentUser.uid), { lastPostAt: serverTimestamp() }, { merge: true });
     await batch.commit();
     return postRef.id;
-  };
+  }, []);
 
   // Creates a notification doc while also stamping rate_limits/{uid}.
   // lastNotificationAt == serverTimestamp() in the same batch -- firestore.
@@ -3163,61 +3229,7 @@ export default function App() {
   // resolves the serverTimestamp() sentinel to request.time when checking
   // it, so this single batched write both creates the notification and
   // proves (to the next call) that this account isn't spamming.
-  const createNotification = async (data: Record<string, unknown>) => {
-    if (!auth.currentUser) return;
-    const batch = writeBatch(db);
-    batch.set(doc(collection(db, "notifications")), data);
-    batch.set(doc(db, "rate_limits", auth.currentUser.uid), { lastNotificationAt: serverTimestamp() }, { merge: true });
-    await batch.commit();
-  };
-
-  // Resolves the current friendsList (names/nicknames) to actual uids from
-  // registeredUsers. Shared by fanOutPostToTimelines and post creation (the
-  // latter needs it to compute the `audience` field -- audit C10).
-  const resolveFriendUserIds = (): string[] => {
-    return registeredUsers
-      .filter(u => u.id && u.id !== auth.currentUser?.uid && (
-        friendsList.some(f => f.toLowerCase().trim() === u.name?.toLowerCase().trim() || f.toLowerCase().trim() === u.nickname?.toLowerCase().trim())
-      ))
-      .map(u => u.id) as string[];
-  };
-
-  const fanOutPostToTimelines = async (postId: string, postData: any) => {
-    if (!auth.currentUser) return;
-    try {
-      const batch = writeBatch(db);
-
-      // 1. Write to current user's own timeline subcollection
-      const ownTimelineRef = doc(db, "users", auth.currentUser.uid, "timeline", postId);
-      batch.set(ownTimelineRef, {
-        postId: postId,
-        createdAt: postData.createdAt || new Date().toISOString(),
-        authorId: auth.currentUser.uid,
-        authorName: postData.authorName || user?.name || "Krzysztof"
-      });
-
-      // 2. Find all friends (mapped from friendsList to registeredUsers ids)
-      const friendsUserIds = resolveFriendUserIds();
-
-      // 3. Fan out to their timeline subcollections
-      for (const friendUid of friendsUserIds) {
-        const friendTimelineRef = doc(db, "users", friendUid, "timeline", postId);
-        batch.set(friendTimelineRef, {
-          postId: postId,
-          createdAt: postData.createdAt || new Date().toISOString(),
-          authorId: auth.currentUser.uid,
-          authorName: postData.authorName || user?.name || "Krzysztof"
-        });
-      }
-
-      await batch.commit();
-      console.log(`Successfully fanned out post ${postId} in batch to ${friendsUserIds.length + 1} timelines.`);
-    } catch (err) {
-      console.error("Failed executing batched fan-out of post:", err);
-    }
-  };
-
-  const fetchFeedPage = async (isFirstPage: boolean = false) => {
+  const fetchFeedPage = useCallback(async (isFirstPage: boolean = false) => {
     if (!auth.currentUser) return;
     setIsLoadingFeedMore(true);
     try {
@@ -3312,9 +3324,11 @@ export default function App() {
     } finally {
       setIsLoadingFeedMore(false);
     }
-  };
+  }, [feedCursors, user]);
 
-  const handleAddPost = async (content: string, category: string, visibility: "private" | "friends" | "public") => {
+  const handleLoadMoreFeed = useCallback(() => fetchFeedPage(false), [fetchFeedPage]);
+
+  const handleAddPost = useCallback(async (content: string, category: string, visibility: "private" | "friends" | "public") => {
     if (!auth.currentUser) {
       triggerAlert("Musisz być zalogowany, aby dodać wpis! ❌");
       return;
@@ -3378,9 +3392,9 @@ export default function App() {
       setFeedPosts(prev => prev.filter(p => p.id !== localPostId));
       triggerAlert("❌ Nie udało się zapisać wpisu. Spróbuj ponownie.");
     }
-  };
+  }, [user, stats.level, resolveFriendUserIds, createPost, fanOutPostToTimelines, triggerAlert]);
 
-  const handleTogglePostVisibility = async (postId: string, nextVisibility: "private" | "friends" | "public") => {
+  const handleTogglePostVisibility = useCallback(async (postId: string, nextVisibility: "private" | "friends" | "public") => {
     // 1. Update local state immediately for instant responsive feedback
     setFeedPosts(prev => prev.map(post => {
       if (post.id === postId) {
@@ -3411,9 +3425,9 @@ export default function App() {
       console.error("Failed to update post visibility in Firestore:", err);
       triggerAlert("Wystąpił błąd podczas zapisywania widoczności w bazie danych.");
     }
-  };
+  }, [resolveFriendUserIds, triggerAlert]);
 
-  const handleReportPost = async (postId: string, reason: string, explanation: string) => {
+  const handleReportPost = useCallback(async (postId: string, reason: string, explanation: string) => {
     if (postId.startsWith("local_post_") || !auth.currentUser) {
       triggerAlert("Dziękujemy, zgłoszenie zostało przesłane do weryfikacji.");
       return;
@@ -3441,7 +3455,7 @@ export default function App() {
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, "reports");
     }
-  };
+  }, [user, triggerAlert]);
 
   const handleMarkNotificationRead = async (notificationId: string) => {
     try {
@@ -3617,7 +3631,7 @@ export default function App() {
   };
 
   // Habit Tracking and Progressive Overload Management
-  const handleCompleteHabit = async (habitId: string) => {
+  const handleCompleteHabit = useCallback(async (habitId: string) => {
     let completedHabitTitle = "";
     setHabits(prev => {
       const updated = prev.map(h => {
@@ -3656,9 +3670,9 @@ export default function App() {
         console.error("Error completing habit:", err);
       }
     }
-  };
+  }, [triggerAlert, handleAwardXp]);
 
-  const handleLevelUpHabit = async (habitId: string) => {
+  const handleLevelUpHabit = useCallback(async (habitId: string) => {
     let habitTitle = "";
     let nextLevel = 2;
     setHabits(prev => {
@@ -3699,9 +3713,9 @@ export default function App() {
         console.error("Error leveling up habit:", err);
       }
     }
-  };
+  }, [triggerAlert, handleAwardXp]);
 
-  const handleKeepCurrentHabit = async (habitId: string) => {
+  const handleKeepCurrentHabit = useCallback(async (habitId: string) => {
     let habitTitle = "";
     setHabits(prev => {
       const updated = prev.map(h => {
@@ -3734,9 +3748,9 @@ export default function App() {
         console.error("Error keeping current habit:", err);
       }
     }
-  };
+  }, [triggerAlert]);
 
-  const handleResetHabitStreak = async (habitId: string) => {
+  const handleResetHabitStreak = useCallback(async (habitId: string) => {
     setHabits(prev => {
       const updated = prev.map(h => {
         if (h.id === habitId) {
@@ -3765,9 +3779,9 @@ export default function App() {
         console.error("Error resetting habit streak:", err);
       }
     }
-  };
+  }, [triggerAlert]);
 
-  const handleTestStreakSet = async (habitId: string, streak: number) => {
+  const handleTestStreakSet = useCallback(async (habitId: string, streak: number) => {
     setHabits(prev => {
       const updated = prev.map(h => {
         if (h.id === habitId) {
@@ -3794,55 +3808,9 @@ export default function App() {
         console.error("Error setting test streak:", err);
       }
     }
-  };
+  }, [triggerAlert]);
 
-  const handleSubmitReflection = async (content: string, sharedWithPartner: boolean, sharedWithCoach: boolean) => {
-    if (!currentChallenge) return;
-    const refId = `reflection-${Date.now()}`;
-    const newReflection: DailyReflection = {
-      id: refId,
-      challengeId: currentChallenge.id,
-      challengeTitle: currentChallenge.title,
-      content,
-      sharedWithPartner,
-      sharedWithCoach,
-      createdAt: new Date().toISOString()
-    };
-    
-    // Update local state immediately for instant feedback and persistent session preservation
-    setReflections(prev => {
-      // Prevent duplicates
-      if (prev.some(r => r.id === refId || r.challengeId === currentChallenge.id)) return prev;
-      return [...prev, newReflection];
-    });
-
-    if (auth.currentUser) {
-      try {
-        await setDoc(doc(db, "reflections", refId), {
-          ...newReflection,
-          userId: auth.currentUser.uid
-        });
-
-        // If shared with partner, post it to the community feed too!
-        if (sharedWithPartner) {
-          await handlePublishAutomaticReflectionPost(currentChallenge.title, content);
-        }
-        triggerAlert("Pomyślnie zapisano dzisiejszą refleksję! 💭");
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, `reflections/${refId}`);
-      }
-    } else {
-      // Save locally only for fallback/guest status
-      const savedReflections = localStorage.getItem("dc_reflections");
-      const localRefs = savedReflections ? JSON.parse(savedReflections) : [];
-      if (!localRefs.some((r: any) => r.challengeId === currentChallenge.id)) {
-        localStorage.setItem("dc_reflections", JSON.stringify([...localRefs, newReflection]));
-      }
-      triggerAlert("Zapisano refleksję lokalnie w pamięci urządzenia! 💭");
-    }
-  };
-
-  const handlePublishAutomaticReflectionPost = async (title: string, content: string) => {
+  const handlePublishAutomaticReflectionPost = useCallback(async (title: string, content: string) => {
     if (!auth.currentUser) {
       console.warn("No authenticated user found for automatic reflection post.");
       return;
@@ -3884,7 +3852,53 @@ export default function App() {
     } catch (err) {
       console.error(err);
     }
-  };
+  }, [user, stats.level, resolveFriendUserIds, createPost, fanOutPostToTimelines]);
+
+  const handleSubmitReflection = useCallback(async (content: string, sharedWithPartner: boolean, sharedWithCoach: boolean) => {
+    if (!currentChallenge) return;
+    const refId = `reflection-${Date.now()}`;
+    const newReflection: DailyReflection = {
+      id: refId,
+      challengeId: currentChallenge.id,
+      challengeTitle: currentChallenge.title,
+      content,
+      sharedWithPartner,
+      sharedWithCoach,
+      createdAt: new Date().toISOString()
+    };
+
+    // Update local state immediately for instant feedback and persistent session preservation
+    setReflections(prev => {
+      // Prevent duplicates
+      if (prev.some(r => r.id === refId || r.challengeId === currentChallenge.id)) return prev;
+      return [...prev, newReflection];
+    });
+
+    if (auth.currentUser) {
+      try {
+        await setDoc(doc(db, "reflections", refId), {
+          ...newReflection,
+          userId: auth.currentUser.uid
+        });
+
+        // If shared with partner, post it to the community feed too!
+        if (sharedWithPartner) {
+          await handlePublishAutomaticReflectionPost(currentChallenge.title, content);
+        }
+        triggerAlert("Pomyślnie zapisano dzisiejszą refleksję! 💭");
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `reflections/${refId}`);
+      }
+    } else {
+      // Save locally only for fallback/guest status
+      const savedReflections = localStorage.getItem("dc_reflections");
+      const localRefs = savedReflections ? JSON.parse(savedReflections) : [];
+      if (!localRefs.some((r: any) => r.challengeId === currentChallenge.id)) {
+        localStorage.setItem("dc_reflections", JSON.stringify([...localRefs, newReflection]));
+      }
+      triggerAlert("Zapisano refleksję lokalnie w pamięci urządzenia! 💭");
+    }
+  }, [currentChallenge, triggerAlert, handlePublishAutomaticReflectionPost]);
 
   // Subscription status (premiumPlan/paymentPlan/subscriptionStartDate/
   // subscriptionCancelled/subscriptionEndDate) is now written ONLY by the
@@ -4766,19 +4780,12 @@ export default function App() {
                       allRegisteredUsers={registeredUsers}
                       onAcceptFriendRequest={handleAcceptFriendRequest}
                       onRejectFriendRequest={handleRemoveFriend}
-                      onViewUserProfile={(name) => setSelectedProfileName(name)}
+                      onViewUserProfile={handleViewUserProfile}
                       feedPosts={feedPosts}
                       onAddXp={handleAwardXp}
                       onUpdateStats={handleUpdateUserStats}
-                      onNavigateToTab={(tab, subtab) => {
-                        setActiveTab(tab);
-                        if (subtab) {
-                          setProfileInitialSubTab(subtab);
-                        }
-                      }}
-                      onFocusMinutesUpdated={(newSpent) => {
-                        setCurrentChallenge(prev => prev ? { ...prev, focusMinutesSpent: newSpent } : prev);
-                      }}
+                      onNavigateToTab={handleNavigateToTab}
+                      onFocusMinutesUpdated={handleFocusMinutesUpdated}
                     />
                   )}
                   {activeTab === "community" && (
@@ -4791,7 +4798,7 @@ export default function App() {
                       onAddComment={handleAddComment}
                       onAddPost={handleAddPost}
                       onOpenNotifications={triggerAlert}
-                      onViewUserProfile={(name) => setSelectedProfileName(name)}
+                      onViewUserProfile={handleViewUserProfile}
                       friends={friendsList}
                       sentRequests={sentRequests}
                       receivedRequests={receivedRequests}
@@ -4804,7 +4811,7 @@ export default function App() {
                       onChangeSubTab={setCommunitySubTab}
                       isRefreshing={isRefreshingCommunity}
                       onRefresh={handleRefreshCommunity}
-                      onLoadMore={() => fetchFeedPage(false)}
+                      onLoadMore={handleLoadMoreFeed}
                       hasMore={hasMoreFeed}
                       isLoadingMore={isLoadingFeedMore}
                       onTogglePostVisibility={handleTogglePostVisibility}
@@ -4857,7 +4864,7 @@ export default function App() {
                       ) : (
                         <Leaderboard
                           allRegisteredUsers={registeredUsers}
-                          onViewUserProfile={(name) => setSelectedProfileName(name)}
+                          onViewUserProfile={handleViewUserProfile}
                           onOpenNotifications={triggerAlert}
                         />
                       )}

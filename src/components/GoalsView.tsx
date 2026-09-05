@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, memo } from "react";
 import { SmartGoal, GoalStep, UserPreferences } from "../types";
 import { 
   Target, 
@@ -33,7 +33,7 @@ interface GoalsViewProps {
   onUpgradeToPremium?: () => void;
 }
 
-export default function GoalsView({ 
+function GoalsView({
   user, 
   goals, 
   onAddGoal, 
@@ -628,3 +628,5 @@ export default function GoalsView({
     </div>
   );
 }
+
+export default memo(GoalsView);

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, memo } from "react";
 import {
   Shield,
   Users,
@@ -97,7 +97,7 @@ interface DuelsScreenProps {
   onOpenNotifications: (text: string) => void;
 }
 
-export default function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
+function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
   const [loading, setLoading] = useState<boolean>(true);
   const [activeDuels, setActiveDuels] = useState<FirestoreDuel[]>([]);
   const [myCompletedDuels, setMyCompletedDuels] = useState<FirestoreDuel[]>([]);
@@ -1338,3 +1338,5 @@ export default function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreen
     </div>
   );
 }
+
+export default memo(DuelsScreen);

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, memo } from "react";
 import { collection, query, where, orderBy, limit, onSnapshot, doc, updateDoc } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import { UserPreferences, UserStats } from "../types";
@@ -69,7 +69,7 @@ const TIER_META: Record<string, { name: string; gradient: string; border: string
   }
 };
 
-export default function LeagueScreen({ user, stats, onUpdateUserStats, onOpenNotifications }: LeagueScreenProps) {
+function LeagueScreen({ user, stats, onUpdateUserStats, onOpenNotifications }: LeagueScreenProps) {
   const [leagueUsers, setLeagueUsers] = useState<LeagueUser[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [countdownStr, setCountdownStr] = useState<string>("");
@@ -515,3 +515,5 @@ export default function LeagueScreen({ user, stats, onUpdateUserStats, onOpenNot
     </div>
   );
 }
+
+export default memo(LeagueScreen);

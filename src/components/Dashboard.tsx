@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, memo } from "react";
 import { motion } from "motion/react";
 import confetti from "canvas-confetti";
 import { Challenge, UserPreferences, UserStats, Habit } from "../types";
@@ -312,7 +312,7 @@ const getPolishDifficulty = (diff: string) => {
   return diff;
 };
 
-export default function Dashboard({ 
+function Dashboard({
   user, 
   stats, 
   currentChallenge, 
@@ -1878,3 +1878,5 @@ export default function Dashboard({
     </div>
   );
 }
+
+export default memo(Dashboard);

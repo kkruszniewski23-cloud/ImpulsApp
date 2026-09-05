@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, memo } from "react";
 import { Award, Shield, Users, Trophy, Zap, Target, Star } from "lucide-react";
 import { auth } from "../firebase";
 import { CachedImage } from "./CachedImage";
@@ -24,7 +24,7 @@ interface LeaderboardProps {
   onOpenNotifications?: (text: string) => void;
 }
 
-export default function Leaderboard({ allRegisteredUsers = [], onViewUserProfile, onOpenNotifications }: LeaderboardProps) {
+function Leaderboard({ allRegisteredUsers = [], onViewUserProfile, onOpenNotifications }: LeaderboardProps) {
   const [activeTab, setActiveTab] = useState<"global" | "friends">("global");
   const [period, setPeriod] = useState<"all" | "monthly">("all");
 
@@ -388,4 +388,6 @@ export default function Leaderboard({ allRegisteredUsers = [], onViewUserProfile
     </div>
   );
 }
+
+export default memo(Leaderboard);
 

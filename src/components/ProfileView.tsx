@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, memo } from "react";
 import { UserPreferences, UserStats, Badge, Challenge, Habit } from "../types";
 import { auth, storage, db } from "../firebase";
 import { doc, updateDoc, setDoc, collection, query, where, limit, getDocs, or } from "firebase/firestore";
@@ -41,7 +41,7 @@ interface ProfileViewProps {
   initialSubTab?: "profile" | "analytics";
 }
 
-export default function ProfileView({ 
+function ProfileView({
   user, 
   stats, 
   history = [],
@@ -1842,3 +1842,5 @@ export default function ProfileView({
     </div>
   );
 }
+
+export default memo(ProfileView);

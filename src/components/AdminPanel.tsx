@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, memo } from "react";
 import {
   collection,
   query,
@@ -77,7 +77,7 @@ interface AdminPanelProps {
   onOpenNotifications: (msg: string) => void;
 }
 
-export default function AdminPanel({ onOpenNotifications }: AdminPanelProps) {
+function AdminPanel({ onOpenNotifications }: AdminPanelProps) {
   const [activeTab, setActiveTab] = useState<"posts" | "duels">("posts");
   const [isMigratingPii, setIsMigratingPii] = useState<boolean>(false);
 
@@ -783,3 +783,5 @@ function DuelsManager({ onOpenNotifications }: { onOpenNotifications: (msg: stri
     </div>
   );
 }
+
+export default memo(AdminPanel);

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, memo } from "react";
 import { FeedPost, UserPreferences, UserStats } from "../types";
 import { MessageSquare, Heart, Share2, PenSquare, X, Send, Award, Flame, MessageCircle, AlertCircle, Lock, Users, Globe, Search, Plus, UserPlus, UserMinus, Flag, Sparkles, UserCheck, RefreshCw, Crown } from "lucide-react";
 import { CachedImage } from "./CachedImage";
@@ -221,7 +221,7 @@ const CommentSection = ({
   );
 };
 
-export default function Community({ 
+function Community({
   posts, 
   user, 
   stats, 
@@ -1534,3 +1534,5 @@ export default function Community({
     </div>
   );
 }
+
+export default memo(Community);
