@@ -461,6 +461,46 @@ export default function App() {
     }
   }, []);
 
+  // audit H3: there was no routing at all -- navigation was a plain useState
+  // with 7 tab variants, so the Android hardware back button had nothing to
+  // hook into and just closed the whole app instead of returning to the
+  // previous tab (or closing whatever modal was open). This doesn't
+  // introduce a real router (that's a much bigger change); it just gives the
+  // OS back button a sane, minimal target: close the topmost app-level
+  // modal if one is open, else return to the Home tab, else let the app
+  // actually exit (matches standard Android bottom-nav behavior).
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    let removeListener: (() => void) | undefined;
+    let cancelled = false;
+    import("@capacitor/app")
+      .then(({ App: CapacitorApp }) => {
+        if (cancelled) return;
+        CapacitorApp.addListener("backButton", () => {
+          if (showNotificationsModal) { setShowNotificationsModal(false); return; }
+          if (showShareReflectionModal) { setShowShareReflectionModal(false); return; }
+          if (showGoogleMockSelection) { setShowGoogleMockSelection(false); return; }
+          if (showNotificationConsent) { setShowNotificationConsent(false); return; }
+          if (showForgotPassword) { setShowForgotPassword(false); return; }
+          if (showLogin) { setShowLogin(false); return; }
+          if (activeTab !== "home") {
+            setActiveTab("home");
+          } else {
+            CapacitorApp.exitApp();
+          }
+        }).then(handle => {
+          removeListener = () => handle.remove();
+        });
+      })
+      .catch(err => {
+        console.log("Capacitor App plugin not found/installed", err);
+      });
+    return () => {
+      cancelled = true;
+      removeListener?.();
+    };
+  }, [activeTab, showNotificationsModal, showShareReflectionModal, showGoogleMockSelection, showNotificationConsent, showForgotPassword, showLogin]);
+
   // Sync friendsList to localStorage (as a cache/backup) and Firestore
   useEffect(() => {
     localStorage.setItem("dc_friends", JSON.stringify(friendsList));
