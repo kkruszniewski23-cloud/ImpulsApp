@@ -4,5 +4,5 @@
        a wildcard <access origin="*"/> allowed the webview to navigate to any
        origin with no restriction. Capacitor's own server.allowNavigation in
        capacitor.config.ts is the actual navigation allowlist mechanism for
-       modern Capacitor -- this legacy Cordova widget config isn't needed. -->
+       modern Capacitor; this legacy Cordova widget config isn't needed. -->
 </widget>

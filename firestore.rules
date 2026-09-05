@@ -28,7 +28,7 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isSignedIn() && (request.auth.token.email == 'krzychuproplay@gmail.com' || request.auth.token.email == 'k.kruszniewski23@gmail.com' || request.auth.uid == 'GuPt0JwGrvVRntj5gVAVDcKQZgP2');
+      return isSignedIn() && (request.auth.token.email == 'krzychuproplay@gmail.com' || request.auth.token.email == 'k.kruszniewski23@gmail.com' || request.auth.token.email == 'piotreksowul@gmail.com' || request.auth.uid == 'GuPt0JwGrvVRntj5gVAVDcKQZgP2');
     }
 
     function isValidId(id) {
