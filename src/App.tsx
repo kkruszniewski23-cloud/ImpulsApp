@@ -231,6 +231,7 @@ async function fetchPrivatePii(userId: string): Promise<{ notification_token?: s
 
 export default function App() {
   const { isActive: isWalkthroughActive, currentStep: walkthroughStep, steps: walkthroughSteps, nextStep: handleWalkthroughNextStep, startWalkthrough } = useWalkthrough();
+  const handleStartTutorial = useCallback(() => startWalkthrough(), [startWalkthrough]);
 
   const getWalkthroughTabClasses = (tabId: string) => {
     if (isWalkthroughActive && walkthroughSteps[walkthroughStep]?.target === tabId) {
@@ -453,6 +454,21 @@ export default function App() {
 
   // Notifications alerts
   const [alertText, setAlertText] = useState<string | null>(null);
+
+  // Utility to fire local alert banners. Defined this early (rather than
+  // near its original call sites) so every useCallback-memoized handler
+  // throughout this component can safely list it as a dependency --
+  // referencing a later-declared const from an earlier hook's dependency
+  // array throws "used before initialization" (temporal dead zone) at
+  // render time, since the deps array is evaluated eagerly when the hook
+  // runs, not lazily when the callback is actually invoked.
+  const triggerAlert = useCallback((text: string) => {
+    setAlertText(text);
+    setTimeout(() => {
+      setAlertText((prev) => (prev === text ? null : prev));
+    }, 4000);
+  }, []);
+
   const [googleAuthErrorDetail, setGoogleAuthErrorDetail] = useState<string | null>(null);
   const [showGoogleMockSelection, setShowGoogleMockSelection] = useState<boolean>(false);
 
@@ -1535,15 +1551,15 @@ export default function App() {
   ]);
 
   // Handle light/dark appearance style toggling
-  const handleToggleTheme = () => {
+  const handleToggleTheme = useCallback(() => {
     const nextTheme = theme === "light" ? "dark" : "light";
     setTheme(nextTheme);
     localStorage.setItem("impuls_theme", nextTheme);
     triggerAlert(`Przełączono na tryb ${nextTheme === "light" ? "jasny ☀️" : "ciemny 🌙"}`);
-  };
+  }, [theme, triggerAlert]);
 
   // Handle updating user profile picture / avatar
-  const handleUpdateAvatar = async (avatarUrl: string) => {
+  const handleUpdateAvatar = useCallback(async (avatarUrl: string) => {
     if (!user) return;
     const updatedUser = {
       ...user,
@@ -1568,7 +1584,7 @@ export default function App() {
       }
     }
     triggerAlert("Pomyślnie zaktualizowano zdjęcie profilowe! 📸");
-  };
+  }, [user, triggerAlert]);
 
   // Handle challenge difficulty updates during runtime
   const handleUpdateDifficulty = async (difficulty: "beginner" | "intermediate" | "advanced" | "expert") => {
@@ -1612,7 +1628,7 @@ export default function App() {
   };
 
   // Handle toggling notification preferences during runtime
-  const handleToggleNotifications = async (enabled: boolean) => {
+  const handleToggleNotifications = useCallback(async (enabled: boolean) => {
     if (!auth.currentUser) {
       // No signed-in user -- nothing to persist to Firestore either way, so
       // there's no real push registration to attempt here.
@@ -1660,9 +1676,9 @@ export default function App() {
       console.error("Failed updating notifications preference:", err);
       triggerAlert("⚠️ Nie udało się zaktualizować preferencji powiadomień.");
     }
-  };
+  }, [triggerAlert]);
 
-  const handleUpdateNotificationTime = async (time: string) => {
+  const handleUpdateNotificationTime = useCallback(async (time: string) => {
     if (!auth.currentUser) {
       setUser(prev => prev ? {
         ...prev,
@@ -1695,7 +1711,7 @@ export default function App() {
       } : prev);
       triggerAlert(`⏰ Zmieniono godzinę przypomnienia na ${time} lokalnie!`);
     }
-  };
+  }, [triggerAlert]);
 
   const fetchFeed = async () => {
     if (auth.currentUser) return;
@@ -1774,14 +1790,6 @@ export default function App() {
       setIsRefreshingCommunity(false);
     }
   };
-
-  // Utility to fire local alert banners
-  const triggerAlert = useCallback((text: string) => {
-    setAlertText(text);
-    setTimeout(() => {
-      setAlertText((prev) => (prev === text ? null : prev));
-    }, 4000);
-  }, []);
 
   // Generate Personalized daily challenge using Gemini
   const generateNewChallenge = useCallback(async (
@@ -2280,6 +2288,12 @@ export default function App() {
         console.error("Failed to sync updated stats to firestore:", error);
       }
     }
+  }, []);
+
+  // LeagueScreen already persists its own stats writes to Firestore; this
+  // only needs to merge the result into local React state.
+  const handleUpdateLeagueStats = useCallback((updated: Partial<UserStats>) => {
+    setStats(prev => ({ ...prev, ...updated }));
   }, []);
 
   const handleNavigateToTab = useCallback((tab: "home" | "community" | "leaderboard" | "goals" | "profile" | "admin" | "duels", subtab?: "profile" | "analytics") => {
@@ -3485,7 +3499,7 @@ export default function App() {
   };
 
   // Goal Setting and Tracking Management
-  const handleAddGoal = async (newGoal: SmartGoal) => {
+  const handleAddGoal = useCallback(async (newGoal: SmartGoal) => {
     setGoals(prev => {
       if (prev.some(g => g.id === newGoal.id)) return prev;
       const updated = [...prev, newGoal];
@@ -3507,9 +3521,9 @@ export default function App() {
     } else {
       triggerAlert("Zapisano nowy cel SMART lokalnie! Trzymamy kciuki! 🎯");
     }
-  };
+  }, [triggerAlert]);
 
-  const handleToggleGoalStep = async (goalId: string, stepId: string) => {
+  const handleToggleGoalStep = useCallback(async (goalId: string, stepId: string) => {
     setGoals(prev => {
       const updated = prev.map(g => {
         if (g.id === goalId) {
@@ -3562,9 +3576,9 @@ export default function App() {
         handleFirestoreError(err, OperationType.UPDATE, `goals/${goalId}`);
       }
     }
-  };
+  }, [triggerAlert]);
 
-  const handleDeleteGoal = async (goalId: string) => {
+  const handleDeleteGoal = useCallback(async (goalId: string) => {
     feedback.warning();
     feedback.playWarning();
     setGoals(prev => {
@@ -3583,9 +3597,9 @@ export default function App() {
     } else {
       triggerAlert("Usunięto cel.");
     }
-  };
+  }, [triggerAlert]);
 
-  const handleAddStepToGoal = async (goalId: string, stepTitle: string) => {
+  const handleAddStepToGoal = useCallback(async (goalId: string, stepTitle: string) => {
     if (!stepTitle.trim()) return;
     const newStep: GoalStep = {
       id: `step-${Date.now()}`,
@@ -3628,7 +3642,7 @@ export default function App() {
     } else {
       triggerAlert("Dodano nowy krok do celu SMART!");
     }
-  };
+  }, [triggerAlert]);
 
   // Habit Tracking and Progressive Overload Management
   const handleCompleteHabit = useCallback(async (habitId: string) => {
@@ -3908,7 +3922,7 @@ export default function App() {
   // reflects them into local state automatically. These handlers now only
   // trigger the real cancel/resubscribe action through RevenueCat; they
   // don't set local "as if it already happened" state any more.
-  const handleCancelSubscription = async (reason: string) => {
+  const handleCancelSubscription = useCallback(async (reason: string) => {
     // Feedback logging is unrelated to any payment provider -- keep it.
     try {
       await fetch(getApiUrl("/api/subscription/cancel"), {
@@ -3931,17 +3945,17 @@ export default function App() {
     } else {
       triggerAlert("Zarządzanie subskrypcją jest dostępne w aplikacji mobilnej (iOS/Android).");
     }
-  };
+  }, [user, triggerAlert]);
 
-  const handleResubscribe = async () => {
+  const handleResubscribe = useCallback(async () => {
     if (isNativeApp()) {
       await revenueCatService.presentPaywall();
     } else {
       triggerAlert("Wznowienie subskrypcji jest dostępne w aplikacji mobilnej (iOS/Android).");
     }
-  };
+  }, [triggerAlert]);
 
-  const handleSetIsPro = async (premiumStatus: boolean) => {
+  const handleSetIsPro = useCallback(async (premiumStatus: boolean) => {
     // Optimistic local UI only -- the webhook-driven listener (3a) will
     // reconcile this with the real value from RevenueCat moments later.
     // isPro follows automatically once premiumPlan is set below (audit H6).
@@ -3961,9 +3975,9 @@ export default function App() {
     } else {
       setPremiumPlan("free");
     }
-  };
+  }, [currentChallenge, user, stats.streak, stats.completedCount, generateNewChallenge, startWalkthrough]);
 
-  const handleShowPaywall = async () => {
+  const handleShowPaywall = useCallback(async () => {
     if (!isNativeApp()) {
       triggerAlert("Zakupy dostępne tylko w aplikacji mobilnej (iOS/Android).");
       return;
@@ -3991,9 +4005,9 @@ export default function App() {
       console.log("[RevenueCat] RevenueCatUI.presentPaywall not available natively or thrown:", error);
       triggerAlert("Natywny paywall jest niedostępny lub wystąpił błąd. Spróbuj ponownie w aplikacji mobilnej.");
     }
-  };
+  }, [triggerAlert, handleSetIsPro]);
 
-  const handleLogout = async () => {
+  const handleLogout = useCallback(async () => {
     try {
       await signOut(auth);
       setUser(null);
@@ -4044,12 +4058,12 @@ export default function App() {
     } catch (err) {
       console.error("Signout error:", err);
     }
-  };
+  }, [triggerAlert]);
 
   // audit E1 / RODO art. 20: lets a user download a portable copy of their
   // own data. exportUserData (Cloud Function, Admin SDK) is always scoped to
   // request.auth.uid -- there's no way to ask it for anyone else's data.
-  const handleExportData = async () => {
+  const handleExportData = useCallback(async () => {
     if (!auth.currentUser) {
       triggerAlert("Brak aktywnego zalogowania.");
       return;
@@ -4072,9 +4086,9 @@ export default function App() {
       console.error("Błąd podczas eksportu danych użytkownika:", err);
       triggerAlert("Nie udało się wyeksportować danych. Spróbuj ponownie później.");
     }
-  };
+  }, [triggerAlert]);
 
-  const handleDeleteAccount = async (reason: string, details: string, password?: string) => {
+  const handleDeleteAccount = useCallback(async (reason: string, details: string, password?: string) => {
     try {
       const currentUser = auth.currentUser;
       if (!currentUser) {
@@ -4207,7 +4221,7 @@ export default function App() {
       console.error("Krytyczny błąd w procesie usuwania konta:", err);
       triggerAlert("Wystąpił nieoczekiwany błąd podczas usuwania Twojego konta. Spróbuj powtórzyć operację lub zaloguj się ponownie.");
     }
-  };
+  }, [triggerAlert]);
 
   const handleLoginMock = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -4858,7 +4872,7 @@ export default function App() {
                         <LeagueScreen
                           user={user}
                           stats={stats}
-                          onUpdateUserStats={(updated) => setStats(prev => ({ ...prev, ...updated }))}
+                          onUpdateUserStats={handleUpdateLeagueStats}
                           onOpenNotifications={triggerAlert}
                         />
                       ) : (
@@ -4918,7 +4932,7 @@ export default function App() {
                       onToggleNotifications={handleToggleNotifications}
                       notificationTime={user?.notification_time}
                       onUpdateNotificationTime={handleUpdateNotificationTime}
-                      onStartTutorial={() => startWalkthrough()}
+                      onStartTutorial={handleStartTutorial}
                       initialSubTab={profileInitialSubTab}
                     />
                   )}
