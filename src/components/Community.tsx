@@ -680,7 +680,9 @@ function Community({
                             <button type="button" onClick={() => onViewUserProfile?.(u.nickname || u.name)} className="text-xs font-bold text-slate-200 cursor-pointer hover:text-indigo-400 flex items-center gap-1 flex-wrap bg-transparent border-0 p-0 text-left">
                               {u.name}
                               {u.isPremium && (
-                                <Crown className="w-3 h-3 text-amber-400 fill-amber-400 shrink-0" title="Użytkownik Premium (VIP)" />
+                                <span className="shrink-0" title="Użytkownik Premium (VIP)">
+                                  <Crown className="w-3 h-3 text-amber-400 fill-amber-400" />
+                                </span>
                               )}
                               <span className="text-slate-400 font-normal">@{u.nickname}</span>
                             </button>
@@ -927,7 +929,9 @@ function Community({
                         <button type="button" onClick={() => onViewUserProfile?.(recUser.nickname)} className="text-xs font-bold text-white cursor-pointer hover:text-indigo-400 flex items-center gap-1 flex-wrap bg-transparent border-0 p-0 text-left">
                           {recUser.name}
                           {(matchedRecUser?.isPremium || (recUser as any).isPremium) && (
-                            <Crown className="w-3 h-3 text-amber-400 fill-amber-400 shrink-0" title="Użytkownik Premium (VIP)" />
+                            <span className="shrink-0" title="Użytkownik Premium (VIP)">
+                              <Crown className="w-3 h-3 text-amber-400 fill-amber-400" />
+                            </span>
                           )}
                           <span className="text-indigo-400">@{recUser.nickname}</span>
                         </button>
@@ -1012,7 +1016,9 @@ function Community({
                           <p className="text-xs font-bold text-white truncate group-hover/friend:text-indigo-400 transition-colors flex items-center gap-1">
                             {dbProfile.name}
                             {dbProfile.isPremium && (
-                              <Crown className="w-3 h-3 text-amber-400 fill-amber-400 shrink-0" title="Użytkownik Premium (VIP)" />
+                              <span className="shrink-0" title="Użytkownik Premium (VIP)">
+                                <Crown className="w-3 h-3 text-amber-400 fill-amber-400" />
+                              </span>
                             )}
                           </p>
                           <span className="text-[9px] font-mono font-bold text-slate-500">Poziom {dbProfile.level}</span>

@@ -142,9 +142,9 @@ function LeagueScreen({ user, stats, onUpdateUserStats, onOpenNotifications }: L
   useEffect(() => {
     if (!currentUserUid || !user) return;
 
-    let myTier = user.leagueTier || "BRONZE";
-    let myGroupId = user.leagueGroupId || `bronze_group_1`;
-    let myWeeklyXp = user.weeklyXp || 0;
+    const myTier = user.leagueTier || "BRONZE";
+    const myGroupId = user.leagueGroupId || `bronze_group_1`;
+    const myWeeklyXp = user.weeklyXp || 0;
 
     // Ensure the initial fields are set in Firestore if not already present
     if (!user.leagueTier || !user.leagueGroupId || user.weeklyXp === undefined) {
@@ -259,7 +259,7 @@ function LeagueScreen({ user, stats, onUpdateUserStats, onOpenNotifications }: L
   // Helper functions for zoning
   const getRowStylesAndBanners = (rankIndex: number, isMe: boolean) => {
     let style = "bg-slate-950/60 border-slate-850/60 hover:bg-slate-950";
-    let icon = null;
+    let icon: React.ReactNode = null;
     let zone = "safe";
 
     // Top 5 (Promotion Zone)

@@ -27,7 +27,9 @@ import {
   onSnapshot,
   doc,
   getDocs,
-  limit
+  limit,
+  QueryDocumentSnapshot,
+  DocumentData
 } from "firebase/firestore";
 
 interface CreateDuelModalProps {
@@ -227,7 +229,7 @@ export default function CreateDuelModal({
       const q = query(usersRef, where("nickname", "==", newDuelOpponent.trim().toLowerCase()), limit(1));
       const querySnapshot = await getDocs(q);
 
-      let opponentDoc = null;
+      let opponentDoc: QueryDocumentSnapshot<DocumentData> | null = null;
       if (querySnapshot.empty) {
         const q2 = query(usersRef, where("nicknameLowercase", "==", newDuelOpponent.trim().toLowerCase()), limit(1));
         const q2Snap = await getDocs(q2);

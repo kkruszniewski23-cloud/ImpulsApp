@@ -700,11 +700,11 @@ export default function App() {
             setStats(hydratedStats);
 
             // Sync local subscription status with RevenueCat results as the source of truth
-            let firestorePaymentPlan = rcProActive ? "lifetime" : "none";
-            let firestorePremiumPlan = rcProActive ? "premium" : "free";
-            let firestoreSubStart = userData.subscriptionStartDate || null;
-            let firestoreSubCancelled = userData.subscriptionCancelled || false;
-            let firestoreSubEnd = userData.subscriptionEndDate || null;
+            const firestorePaymentPlan = rcProActive ? "lifetime" : "none";
+            const firestorePremiumPlan = rcProActive ? "premium" : "free";
+            const firestoreSubStart = userData.subscriptionStartDate || null;
+            const firestoreSubCancelled = userData.subscriptionCancelled || false;
+            const firestoreSubEnd = userData.subscriptionEndDate || null;
 
             // Load persistent subscription details from Firestore / RevenueCat source of truth
             setPaymentPlan(firestorePaymentPlan);
@@ -4537,14 +4537,14 @@ export default function App() {
                      }
                    }}
                    className={`absolute top-4 right-4 z-40 w-10 h-10 rounded-full border flex items-center justify-center transition-all cursor-pointer shadow-lg hover:scale-105 active:scale-95 ${
-                     typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted" && (user?.notification_token || user?.fcmToken)
+                     typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted" && user?.notification_token
                        ? "bg-slate-900/95 border-emerald-500/50 text-emerald-400 shadow-lg shadow-emerald-500/10"
                        : "bg-slate-900/90 border-slate-800 text-slate-300 hover:text-white"
                    }`}
                    title="Powiadomienia"
                  >
                    <Bell className={`w-5 h-5 ${
-                     typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted" && (user?.notification_token || user?.fcmToken)
+                     typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted" && user?.notification_token
                        ? "text-emerald-400"
                        : "text-indigo-400"
                    }`} />

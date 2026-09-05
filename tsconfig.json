@@ -14,6 +14,16 @@
     "isolatedModules": true,
     "moduleDetection": "force",
     "allowJs": true,
+    // audit K3/K4: adding @types/react (see package.json) turned out to be
+    // the real fix for K4's specific bug, but it also revealed that
+    // `useState`/etc. had been silently typed `any` project-wide the whole
+    // time with no strict-family flag active to make that hurt. strict:
+    // true wholesale is a much bigger lift on a codebase this size to audit
+    // in one pass; strictNullChecks first (the audit's own suggested first
+    // step) surfaced exactly 2 genuine gaps -- both just missing type
+    // annotations on a `let x = null` later reassigned, fixed alongside
+    // this flag in CreateDuelModal.tsx and LeagueScreen.tsx.
+    "strictNullChecks": true,
     "jsx": "react-jsx",
     "types": ["vite/client"],
     "paths": {
@@ -24,5 +34,14 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
+  // audit K3: with no include, tsc fell back to scanning everything under
+  // the project root not in `exclude` -- correct today only because
+  // `exclude` happens to already list every large/irrelevant directory
+  // (functions/android/ios/dist/server-dist/coverage). Spelling out
+  // `include` makes that scope an explicit contract instead of an
+  // accident of what nobody's added since, so a future stray script or
+  // scratch directory at the root doesn't silently join the type-checked
+  // set (or, worse, silently doesn't and nobody notices).
+  "include": ["src/**/*.ts", "src/**/*.tsx", "tests/**/*.ts", "scripts/**/*.js", "*.ts"],
   "exclude": ["functions", "android", "ios", "dist", "server-dist", "coverage"]
 }
