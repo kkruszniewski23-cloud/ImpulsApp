@@ -1490,9 +1490,17 @@ export default function App() {
         });
       }
     }
+    // audit H2: this used to depend on the whole `user` object, which gets a
+    // new reference on nearly every field update (xp, streak, badges...) --
+    // each one re-ran three full .reduce() passes over feedPosts plus a Set
+    // build over authors, just to re-check badge unlock conditions that
+    // hadn't changed. Only user?.nickname/name/created_at are actually read
+    // in this effect's body; narrowed to those instead of the whole object.
   }, [
     isRegistered,
-    user,
+    user?.nickname,
+    user?.name,
+    user?.created_at,
     stats.completedCount,
     stats.streak,
     stats.xp,
