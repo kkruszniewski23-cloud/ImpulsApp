@@ -1,5 +1,6 @@
 import React, { memo } from "react";
 import { AlertCircle, X } from "lucide-react";
+import Modal from "./Modal";
 
 interface GoogleAuthErrorModalProps {
   errorDetail: string;
@@ -8,7 +9,11 @@ interface GoogleAuthErrorModalProps {
 
 function GoogleAuthErrorModal({ errorDetail, onClose }: GoogleAuthErrorModalProps) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-sm select-none animate-fade-in font-sans">
+    <Modal
+      onClose={onClose}
+      ariaLabel="Pomoc w rozwiązaniu błędu logowania Google"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-sm select-none animate-fade-in font-sans"
+    >
       <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-[28px] p-6 shadow-2xl relative overflow-hidden animate-scale-up">
         {/* Header */}
         <div className="flex items-start justify-between mb-4">
@@ -24,6 +29,7 @@ function GoogleAuthErrorModal({ errorDetail, onClose }: GoogleAuthErrorModalProp
           <button
             type="button"
             onClick={onClose}
+            aria-label="Zamknij"
             className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/50 transition-all cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -76,7 +82,7 @@ function GoogleAuthErrorModal({ errorDetail, onClose }: GoogleAuthErrorModalProp
           Zamknij i spróbuj ponownie
         </button>
       </div>
-    </div>
+    </Modal>
   );
 }
 

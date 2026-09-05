@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { UserPreferences, UserStats, Badge } from "../types";
 import { Shield, Award, Calendar, Zap, Sparkles, CheckCircle2, Star, Gem, Check, X, Lock, UserPlus, UserMinus } from "lucide-react";
 import { CachedImage } from "./CachedImage";
+import Modal from "./Modal";
 
 interface UserProfileModalProps {
   isOpen: boolean;
@@ -218,7 +219,11 @@ export default function UserProfileModal({
 
   if (profile.isNotFound) {
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs select-none animate-fade-in font-sans">
+      <Modal
+        onClose={onClose}
+        ariaLabel="Profil nie istnieje"
+        className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs select-none animate-fade-in font-sans"
+      >
         <div className="relative w-full max-w-sm bg-slate-900 border border-slate-800 rounded-[24px] overflow-hidden flex flex-col shadow-2xl p-6 text-center space-y-4">
           <div className="w-12 h-12 rounded-full bg-rose-500/10 text-rose-500 flex items-center justify-center mx-auto text-xl border border-rose-500/20">
             ⚠️
@@ -234,7 +239,7 @@ export default function UserProfileModal({
             Zamknij
           </button>
         </div>
-      </div>
+      </Modal>
     );
   }
 
@@ -313,9 +318,13 @@ export default function UserProfileModal({
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm select-none animate-fade-in">
+    <Modal
+      onClose={onClose}
+      ariaLabel="Profil użytkownika"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm select-none animate-fade-in"
+    >
       <div className="relative w-full max-w-lg bg-slate-900 border border-slate-800 rounded-[28px] overflow-hidden max-h-[90vh] flex flex-col shadow-2xl">
-        
+
         {/* Header bar controls only */}
         <div className="flex items-center justify-between p-5 border-b border-slate-800/60 shrink-0">
           <div className="flex items-center gap-2">
@@ -324,6 +333,7 @@ export default function UserProfileModal({
           </div>
           <button
             onClick={onClose}
+            aria-label="Zamknij"
             className="p-1 rounded-lg bg-slate-950/60 text-slate-400 hover:text-white hover:bg-slate-800 border border-slate-800/40 cursor-pointer transition-colors"
           >
             <X className="w-5 h-5" />
@@ -597,6 +607,6 @@ export default function UserProfileModal({
         </div>
       )}
 
-    </div>
+    </Modal>
   );
 }

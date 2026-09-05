@@ -1,6 +1,7 @@
 import React from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { Bell, Calendar, ShieldCheck } from "lucide-react";
+import Modal from "./Modal";
 
 interface NotificationConsentModalProps {
   isOpen: boolean;
@@ -16,8 +17,10 @@ export default function NotificationConsentModal({
   return (
     <AnimatePresence>
       {isOpen && (
-        <div 
+        <Modal
           id="notification-consent-overlay"
+          onClose={onDecline}
+          ariaLabel="Zgoda na powiadomienia"
           className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md"
         >
           <motion.div
@@ -83,7 +86,7 @@ export default function NotificationConsentModal({
               </button>
             </div>
           </motion.div>
-        </div>
+        </Modal>
       )}
     </AnimatePresence>
   );

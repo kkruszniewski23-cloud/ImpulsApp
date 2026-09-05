@@ -18,6 +18,7 @@ import {
 import { db, auth, functions, OperationType, handleFirestoreError } from "../firebase";
 import { httpsCallable } from "firebase/functions";
 import { feedback } from "../utils/feedbackUtils";
+import Modal from "./Modal";
 import DuelAvatar from "./DuelAvatar";
 import {
   collection,
@@ -281,12 +282,17 @@ export default function CreateDuelModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-fadeIn">
+    <Modal
+      onClose={onClose}
+      ariaLabel="Utwórz nowy pojedynek 1v1"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-fadeIn"
+    >
       <div className="w-full max-w-sm bg-slate-900 border border-slate-850 rounded-[28px] p-5 shadow-2xl relative space-y-4 text-left max-h-[90vh] overflow-y-auto scrollbar-none">
-        
+
         <button
           type="button"
           onClick={onClose}
+          aria-label="Zamknij"
           className="absolute top-4 right-4 text-slate-400 hover:text-white cursor-pointer p-1"
         >
           <X className="w-5 h-5" />
@@ -704,6 +710,6 @@ export default function CreateDuelModal({
 
         </form>
       </div>
-    </div>
+    </Modal>
   );
 }

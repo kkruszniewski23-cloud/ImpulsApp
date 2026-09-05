@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Mail, User, Lock, X, AlertCircle, CheckCircle2, Loader } from "lucide-react";
 import { getApiUrl } from "../utils/api";
+import Modal from "./Modal";
 
 interface ForgotPasswordModalProps {
   isOpen: boolean;
@@ -61,12 +62,17 @@ export default function ForgotPasswordModal({ isOpen, onClose, triggerAlert }: F
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/90 select-none animate-fade-in font-sans">
+    <Modal
+      onClose={onClose}
+      ariaLabel="Odzyskiwanie hasła"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/90 select-none animate-fade-in font-sans"
+    >
       <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-[28px] p-6 shadow-2xl relative overflow-hidden animate-scale-up">
         {/* Przycisk zamknięcia */}
         <button
           onClick={onClose}
           type="button"
+          aria-label="Zamknij"
           className="absolute top-4 right-4 text-slate-400 hover:text-white transition-colors cursor-pointer p-1 rounded-full hover:bg-slate-850"
         >
           <X className="w-5 h-5" />
@@ -167,6 +173,6 @@ export default function ForgotPasswordModal({ isOpen, onClose, triggerAlert }: F
           </div>
         </form>
       </div>
-    </div>
+    </Modal>
   );
 }
