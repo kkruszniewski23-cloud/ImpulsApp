@@ -9,7 +9,8 @@ import {
   deleteDoc,
   writeBatch,
   getDocs,
-  getDoc
+  getDoc,
+  documentId
 } from "firebase/firestore";
 import { db, auth, functions, handleFirestoreError, OperationType } from "../firebase";
 import { httpsCallable } from "firebase/functions";
@@ -429,28 +430,51 @@ function DuelsManager({ onOpenNotifications }: { onOpenNotifications: (msg: stri
   const [loading, setLoading] = useState<boolean>(true);
   const [actionInProgress, setActionInProgress] = useState<string | null>(null);
 
-  // Fetch usersMap one-time to reduce Firestore billing reads
+  // audit I4: this used to grab an arbitrary limit(50) slice of the whole
+  // `users` collection once on mount -- almost never the actual disputed
+  // duels' participants, who fell back to the duel's own (possibly stale)
+  // denormalized name/avatar fields instead. Once disputedDuels has loaded,
+  // the exact participant uids are known; fetch only those, in parallel
+  // chunks of <=30 (Firestore's "in" cap), skipping any already cached.
   useEffect(() => {
-    // audit I4: firestore.rules caps any /users list query at limit <= 50 --
-    // this had no limit() at all, so it was actively rejected
-    // (permission-denied) every time the admin panel loaded, silently
-    // caught by the .catch() below.
-    const usersRef = query(collection(db, "users"), limit(50));
-    getDocs(usersRef).then((snapshot) => {
-      const map: Record<string, { name: string; nickname: string; avatarUrl: string }> = {};
-      snapshot.forEach((docSnap) => {
-        const data = docSnap.data();
-        map[docSnap.id] = {
-          name: data.name || data.nickname || "Użytkownik",
-          nickname: data.nickname || "uzytkownik",
-          avatarUrl: data.avatarUrl || data.photoURL || ""
-        };
+    const neededIds = new Set<string>();
+    disputedDuels.forEach((d) => {
+      if (d.player1Id) neededIds.add(d.player1Id);
+      if (d.player2Id) neededIds.add(d.player2Id);
+    });
+
+    const idsToFetch = Array.from(neededIds).filter((id) => !(id in usersMap));
+    if (idsToFetch.length === 0) return;
+
+    const CHUNK_SIZE = 30;
+    const chunks: string[][] = [];
+    for (let i = 0; i < idsToFetch.length; i += CHUNK_SIZE) {
+      chunks.push(idsToFetch.slice(i, i + CHUNK_SIZE));
+    }
+
+    Promise.all(
+      chunks.map((chunk) =>
+        getDocs(query(collection(db, "users"), where(documentId(), "in", chunk), limit(CHUNK_SIZE)))
+      )
+    ).then((snapshots) => {
+      setUsersMap((prev) => {
+        const next = { ...prev };
+        snapshots.forEach((snapshot) => {
+          snapshot.forEach((docSnap) => {
+            const data = docSnap.data();
+            next[docSnap.id] = {
+              name: data.name || data.nickname || "Użytkownik",
+              nickname: data.nickname || "uzytkownik",
+              avatarUrl: data.avatarUrl || data.photoURL || ""
+            };
+          });
+        });
+        return next;
       });
-      setUsersMap(map);
     }).catch((error) => {
       console.error("Error fetching users map in AdminPanel:", error);
     });
-  }, []);
+  }, [disputedDuels, usersMap]);
 
   // Sync disputed duels
   useEffect(() => {

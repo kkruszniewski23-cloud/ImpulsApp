@@ -11,7 +11,7 @@ import DailyReviewModal from "./DailyReviewModal";
 import Modal from "./Modal";
 import { Flame, Zap, CheckCircle2, RefreshCw, Calendar, Quote, Sparkles, BookOpen, Clock, Heart, Users, TrendingUp, Cpu, Palette, Dumbbell, Target, Lock, Share2, Check, AlertCircle, Upload, Film, Image as ImageIcon, Trash2, X, Globe, Moon, Brain } from "lucide-react";
 import { db, auth, OperationType, handleFirestoreError } from "../firebase";
-import { collection, query, where, getDocs, doc, setDoc } from "firebase/firestore";
+import { collection, query, where, doc, setDoc, onSnapshot } from "firebase/firestore";
 
 interface ReflectionPanelProps {
   challenge: Challenge;
@@ -452,78 +452,67 @@ function Dashboard({
   const [isLoadingCompletions, setIsLoadingCompletions] = useState<boolean>(true);
 
   React.useEffect(() => {
-    let isMounted = true;
-    const fetchCompletions = async () => {
-      if (!auth.currentUser) {
-        return;
-      }
-      try {
-        const startOfToday = new Date();
-        startOfToday.setHours(0, 0, 0, 0);
-        const startISO = startOfToday.toISOString();
+    if (!auth.currentUser) {
+      return;
+    }
 
-        const endOfToday = new Date();
-        endOfToday.setHours(23, 59, 59, 999);
-        const endISO = endOfToday.toISOString();
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const startISO = startOfToday.toISOString();
 
-        const q = query(
-          collection(db, "posts"),
-          where("createdAt", ">=", startISO),
-          where("createdAt", "<=", endISO)
-        );
+    const endOfToday = new Date();
+    endOfToday.setHours(23, 59, 59, 999);
+    const endISO = endOfToday.toISOString();
 
-        const querySnapshot = await getDocs(q);
-        if (!isMounted) return;
+    const q = query(
+      collection(db, "posts"),
+      where("createdAt", ">=", startISO),
+      where("createdAt", "<=", endISO)
+    );
 
-        const uniqueAuthorIds = new Set<string>();
-        const friendsList = (user?.friends || []).map(f => f.toLowerCase().trim());
+    // audit I2: this used to re-run a full getDocs() of every post created
+    // today -- media payloads included -- on a blind 15s setInterval, whether
+    // or not anything had actually changed. A real-time listener only ever
+    // transfers the initial snapshot plus actual deltas, so a quiet day (the
+    // common case) costs nothing between changes instead of one full re-fetch
+    // every 15 seconds. (fetchCompletions itself doesn't read feedPosts --
+    // it queries "posts" directly by date range -- but feedPosts used to be
+    // in this effect's dependency list anyway, and a fresh array reference on
+    // nearly every parent render kept tearing this down and restarting it far
+    // more often than every 15s, each restart firing its own immediate query.)
+    const unsubscribe = onSnapshot(q, (querySnapshot) => {
+      const uniqueAuthorIds = new Set<string>();
+      const friendsList = (user?.friends || []).map(f => f.toLowerCase().trim());
 
-        querySnapshot.forEach((docSnap) => {
-          const data = docSnap.data();
-          const authorId = data.authorId;
-          const authorNickname = data.authorNickname || "";
+      querySnapshot.forEach((docSnap) => {
+        const data = docSnap.data();
+        const authorId = data.authorId;
+        const authorNickname = data.authorNickname || "";
 
-          // Filter by friends list if it exists and is not empty, otherwise fallback to global unique users who completed today
-          if (friendsList.length > 0) {
-            const isFriend = friendsList.some(
-              (friendNick) => friendNick === authorNickname.toLowerCase().trim()
-            );
-            if (isFriend && authorId) {
-              uniqueAuthorIds.add(authorId);
-            }
-          } else {
-            if (authorId) {
-              uniqueAuthorIds.add(authorId);
-            }
+        // Filter by friends list if it exists and is not empty, otherwise fallback to global unique users who completed today
+        if (friendsList.length > 0) {
+          const isFriend = friendsList.some(
+            (friendNick) => friendNick === authorNickname.toLowerCase().trim()
+          );
+          if (isFriend && authorId) {
+            uniqueAuthorIds.add(authorId);
           }
-        });
-
-        if (isMounted) {
-          setRealCompletedCount(uniqueAuthorIds.size);
-          setIsLoadingCompletions(false);
+        } else {
+          if (authorId) {
+            uniqueAuthorIds.add(authorId);
+          }
         }
-      } catch (err) {
-        console.error("Failed to query real completions count:", err);
-        if (isMounted) {
-          setRealCompletedCount(0);
-          setIsLoadingCompletions(false);
-        }
-      }
-    };
+      });
 
-    fetchCompletions();
+      setRealCompletedCount(uniqueAuthorIds.size);
+      setIsLoadingCompletions(false);
+    }, (err) => {
+      console.error("Failed to query real completions count:", err);
+      setRealCompletedCount(0);
+      setIsLoadingCompletions(false);
+    });
 
-    // Periodically refresh the data to stay live
-    const interval = setInterval(fetchCompletions, 15000);
-    return () => {
-      isMounted = false;
-      clearInterval(interval);
-    };
-    // audit I2: fetchCompletions doesn't read feedPosts at all -- it queries
-    // "posts" directly by date range. feedPosts was in this dependency list
-    // anyway, and a fresh array reference on nearly every parent render kept
-    // tearing down and restarting this effect (and its interval) far more
-    // often than every 15s, each restart firing its own immediate query.
+    return () => unsubscribe();
   }, [user?.friends]);
   
   // States for requiring photo/video task confirmation

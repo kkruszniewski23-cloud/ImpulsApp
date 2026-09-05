@@ -2774,6 +2774,10 @@ export default function App() {
           getDocs(query(collection(db, "friend_requests"), where("senderId", "==", auth.currentUser.uid), limit(500))),
           getDocs(query(collection(db, "friend_requests"), where("receiverId", "==", auth.currentUser.uid), limit(500)))
         ]);
+        // audit I5: matching docs used to be updated one sequential await per
+        // doc -- a batch commits them all in a single round-trip instead.
+        const batch = writeBatch(db);
+        let hasMatches = false;
         for (const docSnap of [...sentSnap.docs, ...receivedSnap.docs]) {
           const d = docSnap.data();
           const sNick = (d.senderNickname || "").trim().toLowerCase();
@@ -2785,10 +2789,14 @@ export default function App() {
             (sId === auth.currentUser.uid && rNick === cleanNick) ||
             (rId === auth.currentUser.uid && sNick === cleanNick)
           ) {
-            await updateDoc(doc(db, "friend_requests", docSnap.id), {
+            batch.update(doc(db, "friend_requests", docSnap.id), {
               status: "rejected" // Soft remove
             });
+            hasMatches = true;
           }
+        }
+        if (hasMatches) {
+          await batch.commit();
         }
       } catch (error) {
         console.error("Failed removing friend record from DB:", error);

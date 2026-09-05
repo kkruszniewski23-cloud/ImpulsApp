@@ -57,82 +57,83 @@ export default function CreateDuelModal({
   const [friendsList, setFriendsList] = useState<Array<{ uid: string; name: string; nickname: string; avatarUrl: string; totalXP: number }>>([]);
   const [usersMap, setUsersMap] = useState<Record<string, { name: string; nickname: string; avatarUrl: string; totalXP: number }>>({});
 
-  // Fetch users map once modal is open
-  useEffect(() => {
-    if (!isOpen || !auth.currentUser) return;
-    
-    // audit I4: firestore.rules caps any /users list query at limit <= 50 --
-    // this had no limit() at all, so it was actively rejected
-    // (permission-denied) on every open of this modal, silently caught by
-    // the .catch() below.
-    const usersRef = query(collection(db, "users"), limit(50));
-    getDocs(usersRef).then((snapshot) => {
-      const map: Record<string, { name: string; nickname: string; avatarUrl: string; totalXP: number }> = {};
-      snapshot.forEach((docSnap) => {
-        const data = docSnap.data();
-        const computedTotalXP = data.totalXP !== undefined 
-          ? data.totalXP 
-          : ((data.level || 1) - 1) * 200 + (data.xp || 0);
-        map[docSnap.id] = {
-          name: data.name || data.nickname || "Użytkownik",
-          nickname: data.nickname || "uzytkownik",
-          avatarUrl: data.avatarUrl || data.photoURL || "",
-          totalXP: computedTotalXP
-        };
-      });
-      setUsersMap(map);
-    }).catch((error) => {
-      console.error("Error fetching users map in CreateDuelModal:", error);
-    });
-  }, [isOpen]);
-
   // Fetch and filter friends dynamically
   useEffect(() => {
-    if (!isOpen || !auth.currentUser || Object.keys(usersMap).length === 0) return;
+    if (!isOpen || !auth.currentUser) return;
     const uid = auth.currentUser.uid;
 
     const userDocRef = doc(db, "users", uid);
-    const unsubscribeUser = onSnapshot(userDocRef, (userSnap) => {
+    const unsubscribeUser = onSnapshot(userDocRef, async (userSnap) => {
       if (!userSnap.exists()) {
         setFriendsList([]);
+        setUsersMap({});
         return;
       }
       const userData = userSnap.data();
       const rawFriendsList: string[] = userData.friends || [];
-      const trimmedRawFriends = rawFriendsList.map(f => f.toLowerCase().trim());
+      const friendNicknames = Array.from(
+        new Set(rawFriendsList.map(f => f.toLowerCase().trim()).filter(Boolean))
+      );
 
-      if (trimmedRawFriends.length === 0) {
+      if (friendNicknames.length === 0) {
         setFriendsList([]);
+        setUsersMap({});
         return;
       }
 
-      const matchingFriends: Array<{ uid: string; name: string; nickname: string; avatarUrl: string; totalXP: number }> = [];
-      (Object.entries(usersMap) as Array<[string, { name: string; nickname: string; avatarUrl: string; totalXP: number }]>).forEach(([uId, uData]) => {
-        if (uId === uid) return;
-
-        const nickname = uData.nickname.toLowerCase().trim();
-        const name = uData.name.toLowerCase().trim();
-
-        const isFriend = trimmedRawFriends.includes(nickname) || trimmedRawFriends.includes(name);
-
-        if (isFriend) {
-          matchingFriends.push({
-            uid: uId,
-            name: uData.name,
-            nickname: uData.nickname,
-            avatarUrl: uData.avatarUrl,
-            totalXP: uData.totalXP
-          });
+      // audit I4: this used to fetch an arbitrary 50-document slice of the
+      // whole `users` collection (avatarUrl included, up to 2MB base64 each)
+      // on every open, then throw away everything that wasn't actually a
+      // friend -- and any friend not among those 50 simply never showed up
+      // at all. newDuelOpponent can only ever be set from this friends list
+      // (see the click handler below), so querying by the friend nicknames
+      // the user's own doc already names is both cheaper and more correct.
+      // Firestore's "in" operator caps at 30 values per query, so a large
+      // friends list is split into chunks and fetched in parallel.
+      try {
+        const usersRef = collection(db, "users");
+        const CHUNK_SIZE = 30;
+        const chunks: string[][] = [];
+        for (let i = 0; i < friendNicknames.length; i += CHUNK_SIZE) {
+          chunks.push(friendNicknames.slice(i, i + CHUNK_SIZE));
         }
-      });
 
-      setFriendsList(matchingFriends);
+        const snapshots = await Promise.all(
+          chunks.map(chunk => getDocs(query(usersRef, where("nicknameLowercase", "in", chunk), limit(CHUNK_SIZE))))
+        );
+
+        const newUsersMap: Record<string, { name: string; nickname: string; avatarUrl: string; totalXP: number }> = {};
+        const matchingFriends: Array<{ uid: string; name: string; nickname: string; avatarUrl: string; totalXP: number }> = [];
+
+        snapshots.forEach((snapshot) => {
+          snapshot.forEach((docSnap) => {
+            if (docSnap.id === uid) return;
+            const data = docSnap.data();
+            const computedTotalXP = data.totalXP !== undefined
+              ? data.totalXP
+              : ((data.level || 1) - 1) * 200 + (data.xp || 0);
+            const entry = {
+              name: data.name || data.nickname || "Użytkownik",
+              nickname: data.nickname || "uzytkownik",
+              avatarUrl: data.avatarUrl || data.photoURL || "",
+              totalXP: computedTotalXP
+            };
+            newUsersMap[docSnap.id] = entry;
+            matchingFriends.push({ uid: docSnap.id, ...entry });
+          });
+        });
+
+        setUsersMap(newUsersMap);
+        setFriendsList(matchingFriends);
+      } catch (err) {
+        console.error("Failed to fetch friends' user docs in CreateDuelModal:", err);
+      }
     }, (err) => {
       console.error("Failed to fetch user doc in CreateDuelModal:", err);
     });
 
     return () => unsubscribeUser();
-  }, [isOpen, usersMap]);
+  }, [isOpen]);
 
   // Reset form when closed
   useEffect(() => {
