@@ -11,7 +11,7 @@ import DailyReviewModal from "./DailyReviewModal";
 import Modal from "./Modal";
 import { Flame, Zap, CheckCircle2, RefreshCw, Calendar, Quote, Sparkles, BookOpen, Clock, Heart, Users, TrendingUp, Cpu, Palette, Dumbbell, Target, Lock, Share2, Check, AlertCircle, Upload, Film, Image as ImageIcon, Trash2, X, Globe, Moon, Brain } from "lucide-react";
 import { db, auth, OperationType, handleFirestoreError } from "../firebase";
-import { collection, query, where, doc, setDoc, onSnapshot } from "firebase/firestore";
+import { collection, query, where, doc, setDoc, onSnapshot, limit } from "firebase/firestore";
 
 interface ReflectionPanelProps {
   challenge: Challenge;
@@ -464,10 +464,27 @@ function Dashboard({
     endOfToday.setHours(23, 59, 59, 999);
     const endISO = endOfToday.toISOString();
 
+    // Found while live-testing the I2 fix below: this query had no limit()
+    // at all, and firestore.rules' posts list rule requires
+    // request.query.limit <= 100 -- an unset limit compares as
+    // "null <= 100", which Firestore's rules engine rejects outright as a
+    // type mismatch, not merely as over-limit. It also had no where() on
+    // visibility/authorId/audience, which the same rule also requires (it
+    // can only allow a list query through when it can prove every possible
+    // result satisfies the rule from the query's own filters -- seeing
+    // matching field values on returned documents isn't enough). Both gaps
+    // meant this call has always failed with permission-denied in
+    // production, not just against these emulator rules, silently leaving
+    // "X people completed today" stuck at 0. Filtering to public posts
+    // satisfies the rule structurally; the friends-only case still
+    // undercounts (a friends-only post from a friend won't match this
+    // query), which would need per-friend-uid queries to fix properly.
     const q = query(
       collection(db, "posts"),
       where("createdAt", ">=", startISO),
-      where("createdAt", "<=", endISO)
+      where("createdAt", "<=", endISO),
+      where("visibility", "==", "public"),
+      limit(100)
     );
 
     // audit I2: this used to re-run a full getDocs() of every post created

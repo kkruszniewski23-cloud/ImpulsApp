@@ -166,15 +166,24 @@ export default function CreateDuelModal({
     totalXP: selectedRivalData[1].totalXP
   } : null;
 
-  // Max wager calculation
-  const maxLimit = Math.max(50, selectedRival ? Math.min(currentUserXp, selectedRival.totalXP) : currentUserXp);
+  // Max wager calculation. Found while live-testing duel creation: this used
+  // to floor the limit at 50 unconditionally (Math.max(50, ...)), so
+  // challenging a friend with less than 50 XP showed a seemingly valid
+  // "Limit: 50 XP" slider whose minimum value the opponent could never
+  // actually afford -- createDuel's own server-side balance check (correctly)
+  // rejected every such attempt with "Ten użytkownik ma za mało XP", but
+  // nothing in the UI explained why or prevented trying. rawMaxLimit is the
+  // real, unfloored ceiling; canAffordMinStake gates the slider/submit on it.
+  const rawMaxLimit = selectedRival ? Math.min(currentUserXp, selectedRival.totalXP) : currentUserXp;
+  const canAffordMinStake = rawMaxLimit >= 50;
+  const maxLimit = Math.max(50, rawMaxLimit);
 
   // Auto-capping wager
   useEffect(() => {
-    if (newDuelXpStake > maxLimit) {
-      setNewDuelXpStake(maxLimit);
+    if (newDuelXpStake > rawMaxLimit) {
+      setNewDuelXpStake(rawMaxLimit);
     }
-  }, [maxLimit]);
+  }, [rawMaxLimit]);
 
   const getCategoryForChallenge = (challenge: string): string => {
     const cLower = challenge.toLowerCase();
@@ -561,33 +570,41 @@ export default function CreateDuelModal({
               <label htmlFor="duel-xp-stake" className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest font-mono">
                 💰 Zakład XP (od każdego gracza)
               </label>
-              {selectedRival && (
+              {selectedRival && canAffordMinStake && (
                 <span className="text-[9px] bg-slate-950 text-slate-500 px-2 py-0.5 rounded font-bold">
                   Limit: {maxLimit} XP
                 </span>
               )}
             </div>
-            <div className="flex items-center justify-between bg-slate-950 px-3 py-2.5 rounded-xl border border-slate-800">
-              <span className="text-[11px] text-slate-400 font-bold">Wkład własny:</span>
-              <span className="text-xs font-black text-white">{newDuelXpStake} XP</span>
-            </div>
-            <input
-              id="duel-xp-stake"
-              type="range"
-              min="50"
-              max={maxLimit}
-              step="50"
-              value={newDuelXpStake}
-              onChange={(e) => {
-                feedback.light();
-                feedback.playTap();
-                setNewDuelXpStake(parseInt(e.target.value));
-              }}
-              className="w-full accent-indigo-500 h-1 bg-slate-950 rounded-lg appearance-none cursor-pointer"
-            />
-            <p className="text-[9px] text-slate-500 leading-normal font-medium break-words whitespace-normal">
-              Pula po akceptacji rywala wyniesie <strong className="text-indigo-400">{newDuelXpStake * 2} XP</strong>.
-            </p>
+            {selectedRival && !canAffordMinStake ? (
+              <p className="text-[10px] text-rose-400 leading-normal font-medium bg-rose-950/20 border border-rose-500/20 rounded-xl p-3">
+                @{selectedRival.nickname} ma za mało XP ({selectedRival.totalXP} XP), aby przyjąć jakikolwiek zakład (minimum 50 XP).
+              </p>
+            ) : (
+              <>
+                <div className="flex items-center justify-between bg-slate-950 px-3 py-2.5 rounded-xl border border-slate-800">
+                  <span className="text-[11px] text-slate-400 font-bold">Wkład własny:</span>
+                  <span className="text-xs font-black text-white">{newDuelXpStake} XP</span>
+                </div>
+                <input
+                  id="duel-xp-stake"
+                  type="range"
+                  min="50"
+                  max={maxLimit}
+                  step="50"
+                  value={newDuelXpStake}
+                  onChange={(e) => {
+                    feedback.light();
+                    feedback.playTap();
+                    setNewDuelXpStake(parseInt(e.target.value));
+                  }}
+                  className="w-full accent-indigo-500 h-1 bg-slate-950 rounded-lg appearance-none cursor-pointer"
+                />
+                <p className="text-[9px] text-slate-500 leading-normal font-medium break-words whitespace-normal">
+                  Pula po akceptacji rywala wyniesie <strong className="text-indigo-400">{newDuelXpStake * 2} XP</strong>.
+                </p>
+              </>
+            )}
           </div>
 
           {/* Physical Stake Text with Predefined Chips */}
@@ -702,7 +719,7 @@ export default function CreateDuelModal({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting}
+              disabled={isSubmitting || !canAffordMinStake}
               className="flex-1 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs py-3 rounded-xl cursor-pointer shadow-md transition-all text-center min-h-[44px]"
             >
               {isSubmitting ? "Wysyłanie..." : "Wyślij wyzwanie"}

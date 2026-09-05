@@ -2739,24 +2739,27 @@ export default function App() {
           }
         }
 
-        // Also add them to the local friends list representation
+        // Also add them to the local friends list representation. The
+        // dedup check used to compare against the outer `friendsList`
+        // closure instead of the updater's own `prev` -- harmless the vast
+        // majority of the time, but if this handler ever ran twice for the
+        // same request (StrictMode's dev-only double-invoke of state
+        // updaters, a double-tap on the accept button, etc.) both calls saw
+        // the same stale closure and both appended, leaving the account
+        // with a duplicate entry in its own friends list.
         setReceivedRequests(prev => prev.filter(r => r !== cleanNick));
-        if (!friendsList.includes(cleanName)) {
-          setFriendsList(prev => [...prev, cleanName]);
-          triggerAlert(`Zaakceptowano zaproszenie! Teraz ty i @${cleanNick} jesteście znajomymi. 🎉`);
-        }
+        setFriendsList(prev => prev.includes(cleanName) ? prev : [...prev, cleanName]);
+        triggerAlert(`Zaakceptowano zaproszenie! Teraz ty i @${cleanNick} jesteście znajomymi. 🎉`);
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, `friend_requests`);
       }
     } else {
       // Standard local fallback for non-authenticated sessions
       setReceivedRequests(prev => prev.filter(r => r !== cleanNick));
-      if (!friendsList.includes(cleanName)) {
-        setFriendsList(prev => [...prev, cleanName]);
-        triggerAlert(`Zaakceptowano zaproszenie! Teraz ty i @${cleanNick} jesteście znajomymi. 🎉`);
-      }
+      setFriendsList(prev => prev.includes(cleanName) ? prev : [...prev, cleanName]);
+      triggerAlert(`Zaakceptowano zaproszenie! Teraz ty i @${cleanNick} jesteście znajomymi. 🎉`);
     }
-  }, [friendsList, triggerAlert, user, createNotification]);
+  }, [triggerAlert, user, createNotification]);
 
   const handleRemoveFriend = useCallback(async (nickname: string) => {
     const cleanNick = nickname.trim().toLowerCase();
