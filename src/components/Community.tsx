@@ -676,13 +676,13 @@ export default function Community({
                             )}
                           </div>
                           <div>
-                            <p onClick={() => onViewUserProfile?.(u.nickname || u.name)} className="text-xs font-bold text-slate-200 cursor-pointer hover:text-indigo-400 flex items-center gap-1 flex-wrap">
+                            <button type="button" onClick={() => onViewUserProfile?.(u.nickname || u.name)} className="text-xs font-bold text-slate-200 cursor-pointer hover:text-indigo-400 flex items-center gap-1 flex-wrap bg-transparent border-0 p-0 text-left">
                               {u.name}
                               {u.isPremium && (
                                 <Crown className="w-3 h-3 text-amber-400 fill-amber-400 shrink-0" title="Użytkownik Premium (VIP)" />
                               )}
                               <span className="text-slate-400 font-normal">@{u.nickname}</span>
-                            </p>
+                            </button>
                             <span className="text-[9px] bg-slate-900 border border-slate-800 text-slate-400 px-1.5 py-0.5 rounded font-mono">
                               Poziom {u.level} • {u.category}
                             </span>
@@ -759,9 +759,9 @@ export default function Community({
                               )}
                             </div>
                             <div>
-                              <p onClick={() => onViewUserProfile?.(u.nickname || u.name)} className="text-xs font-bold text-slate-200 cursor-pointer hover:text-indigo-400">
+                              <button type="button" onClick={() => onViewUserProfile?.(u.nickname || u.name)} className="text-xs font-bold text-slate-200 cursor-pointer hover:text-indigo-400 bg-transparent border-0 p-0 text-left">
                                 {u.name} <span className="text-slate-400 font-normal">@{u.nickname}</span>
-                              </p>
+                              </button>
                               <span className="text-[9px] bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 px-1.5 py-0.5 rounded-md font-mono font-bold">Poziom {u.level} • {u.category}</span>
                             </div>
                           </div>
@@ -859,9 +859,9 @@ export default function Community({
                           )}
                         </div>
                         <div>
-                          <p onClick={() => onViewUserProfile?.(reqUser.nickname || reqUser.name)} className="text-xs font-bold text-white cursor-pointer hover:text-indigo-400">
+                          <button type="button" onClick={() => onViewUserProfile?.(reqUser.nickname || reqUser.name)} className="text-xs font-bold text-white cursor-pointer hover:text-indigo-400 bg-transparent border-0 p-0 text-left">
                             {reqUser.name} <span className="text-slate-500 font-normal">@{reqUser.nickname}</span>
-                          </p>
+                          </button>
                           <p className="text-[10px] text-slate-400">Poziom {reqUser.level} • {reqUser.category}</p>
                         </div>
                       </div>
@@ -923,13 +923,13 @@ export default function Community({
                           )}
                         </div>
                       <div>
-                        <p onClick={() => onViewUserProfile?.(recUser.nickname)} className="text-xs font-bold text-white cursor-pointer hover:text-indigo-400 flex items-center gap-1 flex-wrap">
+                        <button type="button" onClick={() => onViewUserProfile?.(recUser.nickname)} className="text-xs font-bold text-white cursor-pointer hover:text-indigo-400 flex items-center gap-1 flex-wrap bg-transparent border-0 p-0 text-left">
                           {recUser.name}
                           {(matchedRecUser?.isPremium || (recUser as any).isPremium) && (
                             <Crown className="w-3 h-3 text-amber-400 fill-amber-400 shrink-0" title="Użytkownik Premium (VIP)" />
                           )}
                           <span className="text-indigo-400">@{recUser.nickname}</span>
-                        </p>
+                        </button>
                         <p className="text-[10px] text-slate-400">Poziom {recUser.level} • {recUser.category}</p>
                         <p className="text-[9px] text-indigo-300 font-mono mt-0.5">👥 Wspólni znajomi: {recUser.mutualNames}</p>
                       </div>
@@ -1148,6 +1148,11 @@ export default function Community({
               {post.mediaUrl && (
                 <div className="mb-4 rounded-xl overflow-hidden border border-slate-800/65 bg-slate-950 max-h-80 flex items-center justify-center">
                   {post.mediaType === "video" ? (
+                    // audit H5: these are arbitrary user-uploaded proof videos
+                    // with no transcript source -- there's no real caption
+                    // track to add without a transcription pipeline, which is
+                    // a separate feature, not a one-line accessibility fix.
+                    // eslint-disable-next-line jsx-a11y/media-has-caption
                     <video src={post.mediaUrl} controls className="max-h-80 w-full object-contain" />
                   ) : brokenImages[post.id] ? (
                     <div className="p-6 text-center text-xs text-slate-400 font-medium font-sans flex flex-col items-center gap-2">
