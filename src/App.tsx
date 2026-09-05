@@ -506,6 +506,26 @@ export default function App() {
     };
   }, [activeTab, showNotificationsModal, showShareReflectionModal, showGoogleMockSelection, showNotificationConsent, showForgotPassword, showLogin]);
 
+  // audit H5: none of the app's modals closed on Escape (or had a focus
+  // trap -- that part is a much larger retrofit across every modal
+  // component and is not attempted here). This covers the keyboard
+  // equivalent of the back-button handler just above for the same
+  // App.tsx-level modals, which is the single highest-value, lowest-risk
+  // slice of H5 available without touching every modal's own component.
+  useEffect(() => {
+    const handleEscapeKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (showNotificationsModal) { setShowNotificationsModal(false); return; }
+      if (showShareReflectionModal) { setShowShareReflectionModal(false); return; }
+      if (showGoogleMockSelection) { setShowGoogleMockSelection(false); return; }
+      if (showNotificationConsent) { setShowNotificationConsent(false); return; }
+      if (showForgotPassword) { setShowForgotPassword(false); return; }
+      if (showLogin) { setShowLogin(false); return; }
+    };
+    window.addEventListener("keydown", handleEscapeKey);
+    return () => window.removeEventListener("keydown", handleEscapeKey);
+  }, [showNotificationsModal, showShareReflectionModal, showGoogleMockSelection, showNotificationConsent, showForgotPassword, showLogin]);
+
   // Sync friendsList to localStorage (as a cache/backup) and Firestore
   useEffect(() => {
     localStorage.setItem("dc_friends", JSON.stringify(friendsList));
