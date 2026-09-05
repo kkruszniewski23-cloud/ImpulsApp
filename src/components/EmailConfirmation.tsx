@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Mail, CheckCircle, RefreshCw, ChevronLeft, ShieldCheck, AlertCircle, Sparkles, Settings, Globe, Smartphone, Laptop, Save } from "lucide-react";
 import { getApiUrl, getApiServerUrl, DEFAULT_CLOUD_API_URL, DEFAULT_EMULATOR_API_URL } from "../utils/api";
+import Modal from "./Modal";
 
 interface EmailConfirmationProps {
   email: string;
@@ -307,7 +308,11 @@ export default function EmailConfirmation({ email, onConfirmSuccess, onBackToReg
         
       </div>
       {import.meta.env.DEV && showConfig && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-sm animate-fade-in">
+        <Modal
+          onClose={() => setShowConfig(false)}
+          ariaLabel="Konfiguracja serwera API"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-sm animate-fade-in"
+        >
           <div className="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-2xl relative text-left">
             <h3 className="text-sm font-bold text-white mb-3 flex items-center gap-1.5">
               <Settings className="w-4 h-4 text-indigo-400 animate-spin-slow" />
@@ -411,7 +416,7 @@ export default function EmailConfirmation({ email, onConfirmSuccess, onBackToReg
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

@@ -8,6 +8,7 @@ import PomodoroTimer, { getRequiredMinutesForChallenge } from "./PomodoroTimer";
 import HabitCard from "./HabitCard";
 import StreakCounterWidget from "./StreakCounterWidget";
 import DailyReviewModal from "./DailyReviewModal";
+import Modal from "./Modal";
 import { Flame, Zap, CheckCircle2, RefreshCw, Calendar, Quote, Sparkles, BookOpen, Clock, Heart, Users, TrendingUp, Cpu, Palette, Dumbbell, Target, Lock, Share2, Check, AlertCircle, Upload, Film, Image as ImageIcon, Trash2, X, Globe, Moon, Brain } from "lucide-react";
 import { db, auth, OperationType, handleFirestoreError } from "../firebase";
 import { collection, query, where, getDocs, doc, setDoc } from "firebase/firestore";
@@ -1490,9 +1491,13 @@ function Dashboard({
 
       {/* Photo / Video Proof Required Modal */}
       {showProofModal && currentChallenge && (
-        <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in select-none">
+        <Modal
+          onClose={() => !isPublishing && setShowProofModal(false)}
+          ariaLabel="Wymagany dowód wykonania"
+          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in select-none"
+        >
           <div className="w-full max-w-md rounded-[28px] bg-slate-900 border border-slate-800 p-6 shadow-2xl relative flex flex-col max-h-[90vh]">
-            
+
             {/* Header bar */}
             <div className="flex justify-between items-start mb-4">
               <div>
@@ -1507,6 +1512,7 @@ function Dashboard({
               <button
                 onClick={() => !isPublishing && setShowProofModal(false)}
                 disabled={isPublishing}
+                aria-label="Zamknij"
                 className={`p-1 rounded-lg bg-slate-950 text-slate-400 hover:text-white ${isPublishing ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}
               >
                 <X className="w-5 h-5" />
@@ -1706,12 +1712,16 @@ function Dashboard({
             </div>
 
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Congratulations celebratory overlay */}
       {showCongrats && (
-        <div className="fixed inset-0 z-[11000] flex items-center justify-center p-4 backdrop-blur-md bg-slate-950/80 select-none">
+        <Modal
+          onClose={() => setShowCongrats(false)}
+          ariaLabel="Gratulacje"
+          className="fixed inset-0 z-[11000] flex items-center justify-center p-4 backdrop-blur-md bg-slate-950/80 select-none"
+        >
           <div className="relative w-full max-w-sm bg-slate-900 border border-slate-800 rounded-[32px] p-6 shadow-2xl shadow-indigo-500/10 text-center space-y-5 overflow-hidden animate-none">
             
             {/* Ambient decorative gradient glowing background */}
@@ -1848,7 +1858,7 @@ function Dashboard({
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Pomodoro Focus Timer Panel */}

@@ -20,6 +20,7 @@ import {
   X
 } from "lucide-react";
 import { feedback } from "../utils/feedbackUtils";
+import Modal from "./Modal";
 
 interface GoalsViewProps {
   user: UserPreferences;
@@ -474,7 +475,12 @@ function GoalsView({
 
       {/* SMART Goal Creation Dialog Modal */}
       {showAddModal && (
-        <div id="add-goal-modal" className="fixed inset-0 z-40 bg-black/85 backdrop-blur-xs flex items-center justify-center p-5 overflow-y-auto">
+        <Modal
+          id="add-goal-modal"
+          onClose={() => setShowAddModal(false)}
+          ariaLabel="Dodaj cel SMART"
+          className="fixed inset-0 z-40 bg-black/85 backdrop-blur-xs flex items-center justify-center p-5 overflow-y-auto"
+        >
           <div className="w-full max-w-md rounded-3xl bg-slate-900 border border-slate-800 p-6 shadow-2xl relative my-8">
             <h3 className="text-lg font-bold text-white mb-4 flex items-center gap-2">
               <Sparkles className="w-5 h-5 text-indigo-400" /> Dodaj cel SMART
@@ -616,7 +622,7 @@ function GoalsView({
               </div>
             </form>
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Footer watermark */}

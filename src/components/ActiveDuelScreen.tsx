@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import Modal from "./Modal";
 import { 
   X, 
   Check, 
@@ -281,7 +282,11 @@ export default function ActiveDuelScreen({ duel, onClose, onOpenNotifications }:
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/95 backdrop-blur-md p-4 overflow-y-auto font-sans">
+    <Modal
+      onClose={onClose}
+      ariaLabel="Szczegóły pojedynku"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/95 backdrop-blur-md p-4 overflow-y-auto font-sans"
+    >
       <div className="w-full max-w-md bg-slate-900 border-2 border-indigo-500/30 rounded-[32px] p-6 shadow-2xl space-y-6 my-auto relative overflow-hidden">
         
         {/* Ambient top glowing circles */}
@@ -834,6 +839,6 @@ export default function ActiveDuelScreen({ duel, onClose, onOpenNotifications }:
         </div>
       )}
 
-    </div>
+    </Modal>
   );
 }

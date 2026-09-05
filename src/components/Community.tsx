@@ -3,6 +3,7 @@ import { FeedPost, UserPreferences, UserStats } from "../types";
 import { MessageSquare, Heart, Share2, PenSquare, X, Send, Award, Flame, MessageCircle, AlertCircle, Lock, Users, Globe, Search, Plus, UserPlus, UserMinus, Flag, Sparkles, UserCheck, RefreshCw, Crown } from "lucide-react";
 import { CachedImage } from "./CachedImage";
 import { feedback } from "../utils/feedbackUtils";
+import Modal from "./Modal";
 
 export function formatRelativeTimePolish(dateInput: string | Date | undefined, fallback: string = "przed chwilą"): string {
   if (!dateInput) return fallback;
@@ -1320,11 +1321,17 @@ function Community({
 
       {/* Posting Dialog Modal */}
       {showPostModal && (
-        <div id="post-creator-modal" className="fixed inset-0 z-40 bg-black/80 backdrop-blur-xs flex items-center justify-center p-5 select-none animate-fade-in transition-opacity">
+        <Modal
+          id="post-creator-modal"
+          onClose={() => setShowPostModal(false)}
+          ariaLabel="Nowy post"
+          className="fixed inset-0 z-40 bg-black/80 backdrop-blur-xs flex items-center justify-center p-5 select-none animate-fade-in transition-opacity"
+        >
           <div className="w-full max-w-sm rounded-[24px] bg-slate-900 border border-slate-800 p-5 shadow-2xl relative">
             <button
               id="close-post-modal"
               onClick={() => setShowPostModal(false)}
+              aria-label="Zamknij"
               className="absolute top-4 right-4 text-slate-400 hover:text-white cursor-pointer"
             >
               <X className="w-5 h-5" />
@@ -1425,12 +1432,16 @@ function Community({
               </div>
             </form>
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Report Post Modal */}
       {showReportPostModal && targetReportPostId && (
-        <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-in fade-in duration-200">
+        <Modal
+          onClose={() => setShowReportPostModal(false)}
+          ariaLabel="Zgłoś post"
+          className="fixed inset-0 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-in fade-in duration-200"
+        >
           <div className="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-[28px] shadow-2xl p-6 relative overflow-hidden animate-in zoom-in-95 duration-200">
             <div className="absolute top-0 right-0 w-32 h-32 bg-red-500/5 rounded-full blur-2xl pointer-events-none" />
 
@@ -1445,6 +1456,7 @@ function Community({
               <button
                 type="button"
                 onClick={() => setShowReportPostModal(false)}
+                aria-label="Zamknij"
                 className="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
               >
                 <X className="w-4 h-4" />
@@ -1522,7 +1534,7 @@ function Community({
               </div>
             </form>
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Footer watermark */}

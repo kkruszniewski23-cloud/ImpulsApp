@@ -10,6 +10,7 @@ import AnalyticsDashboard, { AnalyticsData } from "./AnalyticsDashboard";
 import { Purchases } from "@revenuecat/purchases-capacitor";
 import { RevenueCatUI } from "@revenuecat/purchases-capacitor-ui";
 import { isNativeApp } from "../utils/api";
+import Modal from "./Modal";
 
 interface ProfileViewProps {
   user: UserPreferences;
@@ -1434,11 +1435,17 @@ function ProfileView({
 
       {/* Privacy Policy Modal overlay */}
       {showPrivacyModal && (
-        <div id="privacy-policy-modal" className="fixed inset-0 z-50 flex items-center justify-center p-5 bg-black/85 backdrop-blur-xs transition-opacity animate-in fade-in duration-250 select-none">
+        <Modal
+          id="privacy-policy-modal"
+          onClose={() => setShowPrivacyModal(false)}
+          ariaLabel="Polityka Prywatności aplikacji Impuls"
+          className="fixed inset-0 z-50 flex items-center justify-center p-5 bg-black/85 backdrop-blur-xs transition-opacity animate-in fade-in duration-250 select-none"
+        >
           <div className="w-full max-w-sm rounded-[24px] bg-slate-900 border border-slate-800 p-6 flex flex-col shadow-2xl relative h-[500px] overflow-hidden">
-            
+
             <button
               onClick={() => setShowPrivacyModal(false)}
+              aria-label="Zamknij"
               className="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-950 hover:bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
             >
               ✓
@@ -1479,12 +1486,17 @@ function ProfileView({
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Badge details dialog modal overlay */}
       {selectedBadge && (
-        <div id="badge-modal" className="fixed inset-0 z-50 flex items-center justify-center p-5 bg-black/80 backdrop-blur-xs transition-opacity">
+        <Modal
+          id="badge-modal"
+          onClose={() => setSelectedBadge(null)}
+          ariaLabel="Szczegóły odznaki"
+          className="fixed inset-0 z-50 flex items-center justify-center p-5 bg-black/80 backdrop-blur-xs transition-opacity"
+        >
           <div className="w-full max-w-sm rounded-[24px] bg-slate-900 border border-slate-800 p-6 flex flex-col items-center text-center shadow-2xl relative">
             
             <div className={`w-20 h-20 rounded-full bg-gradient-to-b ${getTierColor(selectedBadge.tier)} flex items-center justify-center text-4xl mb-4 border-4 shadow-xl`}>
@@ -1521,12 +1533,17 @@ function ProfileView({
               Zamknij
             </button>
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Cancellation confirmation modal overlay */}
       {showCancelModal && (
-        <div id="cancel-subscription-modal" className="fixed inset-0 z-50 flex items-center justify-center p-5 bg-black/85 backdrop-blur-xs transition-opacity animate-in fade-in duration-250 select-none">
+        <Modal
+          id="cancel-subscription-modal"
+          onClose={() => setShowCancelModal(false)}
+          ariaLabel="Potwierdzenie anulowania subskrypcji"
+          className="fixed inset-0 z-50 flex items-center justify-center p-5 bg-black/85 backdrop-blur-xs transition-opacity animate-in fade-in duration-250 select-none"
+        >
           <div className="w-full max-w-sm rounded-[24px] bg-slate-900 border border-slate-800 p-6 flex flex-col shadow-2xl relative">
             <h3 className="text-base font-bold text-white mb-2 text-center text-rose-500">
               Odpuszczasz walkę o marzenia?
@@ -1568,7 +1585,7 @@ function ProfileView({
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Sekcja Sesji (Wylogowanie) */}
@@ -1642,12 +1659,21 @@ function ProfileView({
 
       {/* Delete Account Modal */}
       {showDeleteModal && (
-        <div id="delete-account-modal" className="fixed inset-0 z-50 flex items-center justify-center p-5 bg-black/85 backdrop-blur-xs transition-opacity animate-in fade-in duration-250">
+        <Modal
+          id="delete-account-modal"
+          // Same guard as the disabled X button below: don't let Escape
+          // dismiss this mid-deletion, while the account-deletion request
+          // is actually in flight.
+          onClose={() => { if (!isDeleting) setShowDeleteModal(false); }}
+          ariaLabel="Usuwanie konta"
+          className="fixed inset-0 z-50 flex items-center justify-center p-5 bg-black/85 backdrop-blur-xs transition-opacity animate-in fade-in duration-250"
+        >
           <div className="w-full max-w-md rounded-[24px] bg-slate-900 border border-slate-800 p-6 flex flex-col shadow-2xl relative max-h-[90vh] overflow-y-auto scrollbar-none font-sans">
-            
+
             <button
               onClick={() => setShowDeleteModal(false)}
               disabled={isDeleting}
+              aria-label="Zamknij"
               className="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-950 hover:bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
             >
               ✕
@@ -1830,7 +1856,7 @@ function ProfileView({
               </div>
             )}
           </div>
-        </div>
+        </Modal>
       )}
       </div>
       )}

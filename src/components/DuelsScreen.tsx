@@ -1,4 +1,5 @@
 import React, { useState, useEffect, memo } from "react";
+import Modal from "./Modal";
 import {
   Shield,
   Users,
@@ -1072,15 +1073,23 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
 
       {/* Raise Stake Modal */}
       {showRaiseModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-fadeIn">
+        <Modal
+          onClose={() => {
+            setShowRaiseModal(false);
+            setSelectedDuelId(null);
+          }}
+          ariaLabel="Podbij stawkę pojedynku"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-fadeIn"
+        >
           <div className="w-full max-w-sm bg-slate-900 border border-slate-850 rounded-[28px] p-5 shadow-2xl relative space-y-5 text-left max-h-[90vh] overflow-y-auto scrollbar-none">
-            
+
             <button
               type="button"
               onClick={() => {
                 setShowRaiseModal(false);
                 setSelectedDuelId(null);
               }}
+              aria-label="Zamknij"
               className="absolute top-4 right-4 text-slate-400 hover:text-white cursor-pointer p-1"
             >
               <X className="w-5 h-5" />
@@ -1254,12 +1263,19 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
             </form>
 
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Report Dispute Modal */}
       {showDisputeModal && disputeDuelId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-fadeIn">
+        <Modal
+          onClose={() => {
+            setShowDisputeModal(false);
+            setDisputeDuelId(null);
+          }}
+          ariaLabel="Zgłoś spór"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-fadeIn"
+        >
           <div className="w-full max-w-sm bg-slate-900 border border-slate-850 rounded-[28px] p-5 shadow-2xl relative space-y-5 text-left max-h-[90vh] overflow-y-auto scrollbar-none">
 
             <button
@@ -1268,6 +1284,7 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
                 setShowDisputeModal(false);
                 setDisputeDuelId(null);
               }}
+              aria-label="Zamknij"
               className="absolute top-4 right-4 text-slate-400 hover:text-white cursor-pointer p-1"
             >
               <X className="w-5 h-5" />
@@ -1315,7 +1332,7 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
             </div>
 
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Create New Duel Modal */}
