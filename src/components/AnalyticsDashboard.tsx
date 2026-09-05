@@ -8,20 +8,15 @@ import {
   Sparkles, 
   Brain, 
   TrendingUp, 
-  ArrowUpRight, 
   Coffee, 
   UtensilsCrossed, 
   Egg, 
   CheckCircle2, 
-  Calendar, 
-  Activity, 
-  Info,
-  ChevronRight,
   Award,
   Compass,
   Lock
 } from "lucide-react";
-import { motion } from "motion/react";
+import {} from "motion/react";
 import ActivityHeatmap from "./ActivityHeatmap";
 import DailyBalanceWidget, { Task as BalanceTask, TaskCategory as BalanceTaskCategory } from "./DailyBalanceWidget";
 import { Challenge, UserStats, Habit } from "../types";
@@ -192,7 +187,7 @@ export default function AnalyticsDashboard({
     if (data && data.heatmap && data.heatmap.length > 0 && !selectedHeatmapDay) {
       setSelectedHeatmapDay(data.heatmap[data.heatmap.length - 1]);
     }
-  }, [data]);
+  }, [data, selectedHeatmapDay]);
 
   // Loading skeleton state (Premium pulse effect)
   if (isLoading) {

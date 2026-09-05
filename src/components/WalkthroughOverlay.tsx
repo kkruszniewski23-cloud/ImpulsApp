@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useWalkthrough } from "./WalkthroughContext";
 import { motion, AnimatePresence } from "motion/react";
-import { Sparkles, HelpCircle, X } from "lucide-react";
+import { Sparkles, X } from "lucide-react";
 
 interface Coords {
   top: number;

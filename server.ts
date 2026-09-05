@@ -8,7 +8,7 @@ import { GoogleGenAI, Type } from "@google/genai";
 import dotenv from "dotenv";
 import nodemailer from "nodemailer";
 import { Resend } from "resend";
-import { initializeApp, getApps, applicationDefault, cert } from "firebase-admin/app";
+import { initializeApp, getApps, applicationDefault, cert, App } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import { getAuth } from "firebase-admin/auth";
 import { CATEGORY_DATA } from "./src/challengesData.js";
@@ -143,6 +143,7 @@ async function requireAuth(req: express.Request, res: express.Response, next: ex
     await getAuth(adminApp).verifyIdToken(token);
     next();
   } catch (err) {
+    console.error("[AUTH] Token verification failed:", err instanceof Error ? err.message : err);
     return res.status(401).json({ error: "Nieprawidłowy lub wygasły token uwierzytelniający." });
   }
 }
@@ -157,7 +158,7 @@ interface FeedPost {
   category?: string;
   likes: number;
   commentsCount: number;
-  comments: any[];
+  comments: unknown[];
   timeString: string;
   likedByCurrentUser?: boolean;
   visibility: "private" | "group" | "friends" | "public";
@@ -165,7 +166,7 @@ interface FeedPost {
 }
 
 // In-memory collections with Polish visibility-aware content (deleted existing groups/posts)
-let feedPosts: FeedPost[] = [];
+const feedPosts: FeedPost[] = [];
 
 // Fallback generator for beautiful challenges populated dynamically from CATEGORY_DATA
 const PolishLocalChallenges: Array<{
@@ -421,8 +422,8 @@ Zwróć odpowiedź w ścisłym formacie JSON zgodnym ze strukturą.`;
           completed: false
         });
       }
-    } catch (err: any) {
-      const errMsg = err?.message || String(err);
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
       // console.error (not .warn): the fallback below makes this failure
       // invisible to end users, which is the right UX, but it must still
       // show up at ERROR severity in Cloud Logging -- a transient rate
@@ -505,17 +506,19 @@ Wymagania:
         }
         return res.json({ aiInsight: cleanText });
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       // console.error, same reasoning as the challenge/generate catch above
       // (audit D16).
-      console.error(`[GEMINI] analytics/ai-insight failed, using procedural fallback (model: gemini-3.5-flash):`, err.message || err);
+      const errMsg = err instanceof Error ? err.message : String(err);
+      console.error(`[GEMINI] analytics/ai-insight failed, using procedural fallback (model: gemini-3.5-flash):`, errMsg);
     }
   }
 
   // Procedural Fallback (beautiful and dynamic)
   let aiInsight = `Wspaniale, że pracujesz nad sobą, ${safeName || "Krzysztof"}! Twój aktualny Indeks Rozwoju odzwierciedla Twoje zaangażowanie. Kontynuuj realizację nawyków, aby nasz system mógł dostarczyć Ci kolejnych mądrych wskazówek.`;
   if (habitsList.length > 0 || categories.length > 0) {
-    const highestCategory = categories.reduce((max: any, cat: any) => cat.percentage > max.percentage ? cat : max, categories[0] || { name: "Zdrowie & Nawyki" });
+    type CategoryBreakdownItem = { name: string; percentage: number };
+    const highestCategory = categories.reduce((max: CategoryBreakdownItem, cat: CategoryBreakdownItem) => cat.percentage > max.percentage ? cat : max, categories[0] || { name: "Zdrowie & Nawyki", percentage: 0 });
     if (streak && streak > 5) {
       aiInsight = `Twój Impuls osiągnął w tym tygodniu imponującą formę! Dyscyplina na wysokim poziomie to zasługa Twojej wspaniałej serii ${streak} dni. Najsilniejszą stroną Twojego profilu jest obszar: ${highestCategory.name}. Rekomendacja AI: Aby wzmocnić balans rozwoju, zaplanuj krótką sesję uważności lub oddechu w najbliższy weekend – pomoże to wyrównać poziom energii.`;
     } else {
@@ -544,7 +547,7 @@ interface CancellationFeedback {
   reason: string;
   cancelledAt: string;
 }
-let cancellationsList: CancellationFeedback[] = [];
+const cancellationsList: CancellationFeedback[] = [];
 
 app.post("/api/subscription/cancel", (req, res) => {
   const { email, userId, reason, cancelledAt } = req.body;
@@ -720,7 +723,7 @@ app.post("/api/send-code", async (req, res) => {
         html: emailHtml
       });
       return res.json({ success: true, method: "resend", message: "Kod weryfikacyjny został wysłany za pomocą usługi Resend! Sprawdź pocztę." });
-    } catch (resendError: any) {
+    } catch (resendError: unknown) {
       console.error("Resend error while sending verification code:", resendError);
       verificationCodes.delete(cleanEmail);
       return res.status(500).json({ error: "Nie udało się wysłać wiadomości e-mail. Spróbuj ponownie później." });
@@ -745,7 +748,7 @@ app.post("/api/send-code", async (req, res) => {
         html: emailHtml
       });
       return res.json({ success: true, method: "smtp", message: "Kod weryfikacyjny został wysłany na Twój adres e-mail (SMTP)!" });
-    } catch (smtpError: any) {
+    } catch (smtpError: unknown) {
       console.error("SMTP error while sending verification code:", smtpError);
       verificationCodes.delete(cleanEmail);
       return res.status(500).json({ error: "Nie udało się wysłać wiadomości e-mail. Spróbuj ponownie później." });
@@ -825,7 +828,7 @@ app.post("/api/verify-code", (req, res) => {
 });
 
 // Helper functions for Firebase Admin and Firestore custom database ID integration
-let adminApp: any = null;
+let adminApp: App | null = null;
 function getFirebaseAdmin() {
   if (!adminApp) {
     try {
@@ -859,8 +862,8 @@ function getFirebaseAdmin() {
       } else {
         console.warn("firebase-applet-config.json not found, skipping Admin SDK initialization.");
       }
-    } catch (err: any) {
-      console.warn("Could not initialize Firebase Admin via applicationDefault. Trying fallback...", err.message);
+    } catch (err: unknown) {
+      console.warn("Could not initialize Firebase Admin via applicationDefault. Trying fallback...", err instanceof Error ? err.message : err);
       try {
         const config = JSON.parse(fs.readFileSync(path.join(process.cwd(), "firebase-applet-config.json"), "utf8"));
         const appsList = getApps();
@@ -872,7 +875,7 @@ function getFirebaseAdmin() {
           });
         }
         console.log("Firebase Admin SDK initialized in project fallback mode.");
-      } catch (innerErr: any) {
+      } catch (innerErr: unknown) {
         console.error("Critical error: Failed to initialize Firebase Admin:", innerErr);
       }
     }
@@ -972,7 +975,7 @@ app.post("/api/password-reset", async (req, res) => {
   }
 
   let uid: string | null = null;
-  let userData: any = { nickname: cleanNickname, name: cleanNickname };
+  let userData: Record<string, unknown> = { nickname: cleanNickname, name: cleanNickname };
   let resetLink: string;
 
   try {
@@ -1015,7 +1018,7 @@ app.post("/api/password-reset", async (req, res) => {
     passwordResetLastSentByEmail.set(cleanEmail, nowTs);
     console.log(`[PASSWORD-RESET] Reset link generated for user ${uid}.`);
 
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("[PASSWORD-RESET] Error generating reset link:", err);
     return res.status(500).json({
       error: "Wystąpił błąd podczas przetwarzania żądania. Spróbuj ponownie później."
@@ -1084,7 +1087,7 @@ app.post("/api/password-reset", async (req, res) => {
         html: emailHtml
       });
       return genericSuccess();
-    } catch (sendError: any) {
+    } catch (sendError: unknown) {
       console.error("[PASSWORD-RESET] Error sending reset email via Resend:", sendError);
       return res.status(500).json({ error: "Nie udało się wysłać wiadomości e-mail. Spróbuj ponownie później." });
     }

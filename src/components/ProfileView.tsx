@@ -1,11 +1,10 @@
 import React, { useState, useEffect, memo } from "react";
 import { UserPreferences, UserStats, Badge, Challenge, Habit } from "../types";
 import { auth, storage, db } from "../firebase";
-import { doc, updateDoc, setDoc, collection, query, where, limit, getDocs, or } from "firebase/firestore";
+import { doc, updateDoc, setDoc, collection, query, where, limit, getDocs } from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
-import { Shield, Award, Calendar, Zap, Sparkles, CheckCircle2, ChevronRight, HelpCircle, Star, Gem, LogOut, Check, Sun, Moon, FileText, ChevronDown, ChevronUp, Info, Heart, Trash2, Bell, Camera, Upload, X, Flame, Lock, MessageSquare, Users, Clock, Brain } from "lucide-react";
+import { Shield, Award, Calendar, Zap, Sparkles, CheckCircle2, HelpCircle, Star, Gem, LogOut, Check, Moon, FileText, ChevronDown, ChevronUp, Info, Heart, Trash2, Bell, Camera, Flame, Lock, MessageSquare, Users, Clock, Brain } from "lucide-react";
 import { CachedImage } from "./CachedImage";
-import ActivityHeatmap from "./ActivityHeatmap";
 import AnalyticsDashboard, { AnalyticsData } from "./AnalyticsDashboard";
 import { Purchases } from "@revenuecat/purchases-capacitor";
 import { RevenueCatUI } from "@revenuecat/purchases-capacitor-ui";
@@ -31,6 +30,7 @@ interface ProfileViewProps {
   onUpdateAvatar?: (avatarUrl: string) => void;
   onToggleSaveQuote?: (text: string, author: string) => void;
   subscriptionCancelled?: boolean;
+  subscriptionEndDate?: string | null;
   onResubscribe?: () => void;
   onDeleteAccount?: (reason: string, details: string, password?: string) => Promise<void>;
   onExportData?: () => Promise<void>;
@@ -51,17 +51,24 @@ function ProfileView({
   onUpgradeToPremium, 
   onLogout, 
   onOpenNotifications, 
-  paymentPlan = "monthly", 
+  paymentPlan = "monthly",
   onCancelSubscription,
-  activeTheme = "dark",
-  onToggleTheme,
-  trialDaysLeft = 3,
-  trialStartDate,
+  // Received from App.tsx but not wired to any UI in this component yet --
+  // dark/light theme toggling, the trial countdown, and post-cancellation
+  // resubscribe all have working handlers upstream with nowhere to surface
+  // them here. Kept as accepted (renamed, unused) props rather than
+  // dropped from the interface, since App.tsx already passes them and the
+  // eventual UI slot for each is a design decision, not a lint fix.
+  activeTheme: _activeTheme = "dark",
+  onToggleTheme: _onToggleTheme,
+  trialDaysLeft: _trialDaysLeft = 3,
+  trialStartDate: _trialStartDate,
   onUpdateDifficulty,
   onUpdateAvatar,
   onToggleSaveQuote,
   subscriptionCancelled = false,
-  onResubscribe,
+  subscriptionEndDate = null,
+  onResubscribe: _onResubscribe,
   onDeleteAccount,
   onExportData,
   notificationsEnabled = false,
@@ -95,8 +102,17 @@ function ProfileView({
   // change, and the same shape of "derived value tracked as independent
   // state" that caused a real bug in App.tsx. Computed directly instead.
   const isPro = premiumPlan === "premium";
-  const [planName, setPlanName] = useState<string>("Impuls PRO - 1 Miesiąc");
-  const [renewalDate, setRenewalDate] = useState<string>("2026-08-22");
+  // Found while clearing lint debt: planName/renewalDate used to be their
+  // own useState with hardcoded seed values ("Impuls PRO - 1 Miesiąc" /
+  // "2026-08-22") that nothing ever updated -- every subscriber saw that
+  // exact fake plan name and renewal date regardless of what they'd
+  // actually bought. Derived from the real paymentPlan/subscriptionEndDate
+  // props instead (subscriptionEndDate added to this component's props;
+  // App.tsx already tracks it, it just wasn't threaded through here).
+  const planName = paymentPlan === "lifetime" ? "Impuls PRO - Dożywotni" : "Impuls PRO - Miesięczny";
+  const renewalDateDisplay = subscriptionEndDate
+    ? new Date(subscriptionEndDate).toLocaleDateString("pl-PL")
+    : null;
   const [isCanceledAtPeriodEnd, setIsCanceledAtPeriodEnd] = useState<boolean>(subscriptionCancelled || false);
 
   // Analytics states
@@ -110,8 +126,8 @@ function ProfileView({
       setIsAnalyticsLoading(true);
       
       const uid = auth.currentUser?.uid;
-      let completedTasks: any[] = [];
-      let reflections: any[] = [];
+      const completedTasks: any[] = [];
+      const reflections: any[] = [];
       let duels: any[] = [];
 
       if (uid) {
@@ -777,27 +793,6 @@ function ProfileView({
   const XP_PER_LEVEL = 200;
   const xpProgressPercent = Math.min(100, (stats.xp / XP_PER_LEVEL) * 100);
 
-  // Generate last 30 days for streak activity heatmap
-  const heatmapDays = Array.from({ length: 30 }, (_, idx) => {
-    const d = new Date();
-    d.setDate(d.getDate() - (29 - idx));
-    return d;
-  });
-
-  const completedDates = new Set<string>();
-  if (history && history.length > 0) {
-    history.forEach(item => {
-      if (item.completed && item.completedAt) {
-        try {
-          const dateStr = new Date(item.completedAt).toDateString();
-          completedDates.add(dateStr);
-        } catch (e) {
-          console.error("Error parsing completed date:", e);
-        }
-      }
-    });
-  }
-
   return (
     <div className={`flex flex-col flex-1 overflow-y-auto scrollbar-none h-full transition-colors duration-300 ${
       profileSubTab === "analytics" ? "bg-[#FDFBF7] text-stone-800" : "bg-slate-950 text-slate-100"
@@ -986,7 +981,11 @@ function ProfileView({
                 <div className="flex items-center gap-1.5 mt-0.5 justify-end">
                   <span className={`inline-block w-2.5 h-2.5 rounded-full ${isCanceledAtPeriodEnd ? "bg-amber-500" : "bg-emerald-500"}`} />
                   <p className="text-xs font-bold text-white">
-                    {isCanceledAtPeriodEnd ? `Wygasa (${renewalDate})` : `Aktywna (Odnawia się ${renewalDate})`}
+                    {paymentPlan === "lifetime"
+                      ? "Aktywna (Dożywotnia)"
+                      : isCanceledAtPeriodEnd
+                        ? (renewalDateDisplay ? `Wygasa (${renewalDateDisplay})` : "Wygasa wkrótce")
+                        : (renewalDateDisplay ? `Aktywna (Odnawia się ${renewalDateDisplay})` : "Aktywna")}
                   </p>
                 </div>
               </div>

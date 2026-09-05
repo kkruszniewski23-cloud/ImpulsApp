@@ -2,7 +2,6 @@ import React, { useState, memo } from "react";
 import { SmartGoal, GoalStep, UserPreferences } from "../types";
 import { 
   Target, 
-  Calendar, 
   Plus, 
   CheckSquare, 
   Square, 
@@ -10,11 +9,7 @@ import {
   Award, 
   Sparkles, 
   HelpCircle, 
-  Check, 
   Clock, 
-  ShieldCheck, 
-  ChevronRight, 
-  AlertCircle, 
   Heart,
   Search,
   X
@@ -35,8 +30,8 @@ interface GoalsViewProps {
 }
 
 function GoalsView({
-  user, 
-  goals, 
+  user: _user,
+  goals,
   onAddGoal, 
   onToggleStep, 
   onDeleteGoal, 

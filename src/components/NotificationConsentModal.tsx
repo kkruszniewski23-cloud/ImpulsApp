@@ -1,6 +1,6 @@
 import React from "react";
 import { motion, AnimatePresence } from "motion/react";
-import { Bell, Calendar, ShieldCheck } from "lucide-react";
+import { Bell, ShieldCheck } from "lucide-react";
 import Modal from "./Modal";
 
 interface NotificationConsentModalProps {

@@ -44,7 +44,7 @@ export default tseslint.config(
     },
     rules: {
       ...reactHooks.configs.recommended.rules,
-      "@typescript-eslint/no-unused-vars": ["warn", { argsIgnorePattern: "^_" }],
+      "@typescript-eslint/no-unused-vars": ["warn", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
       "@typescript-eslint/no-explicit-any": "off",
       "no-console": "off",
     },
@@ -53,6 +53,28 @@ export default tseslint.config(
     files: ["*.{ts,tsx}", "scripts/**/*.js"],
     languageOptions: {
       globals: { ...globals.node },
+    },
+    rules: {
+      "@typescript-eslint/no-unused-vars": ["warn", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
+    },
+  },
+  {
+    // Standalone Node CommonJS scripts (cleanup.cjs and friends) -- not
+    // matched by the `*.{ts,tsx}` block above (wrong extension) or the
+    // src/**/*.{ts,tsx} browser block above that (wrong globals: `require`/
+    // `process` aren't browser globals), so they had no-undef firing on
+    // every single use of require/process/console.
+    files: ["**/*.cjs"],
+    languageOptions: {
+      sourceType: "commonjs",
+      globals: { ...globals.node },
+    },
+    rules: {
+      "@typescript-eslint/no-unused-vars": ["warn", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
+      // require() is the correct, idiomatic import mechanism in a .cjs
+      // file -- this rule exists to push ESM `import` in contexts that
+      // support it, not to flag a script that's deliberately CommonJS.
+      "@typescript-eslint/no-require-imports": "off",
     },
   }
 );

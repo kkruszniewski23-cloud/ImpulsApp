@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import { Mail, CheckCircle, RefreshCw, ChevronLeft, ShieldCheck, AlertCircle, Sparkles, Settings, Globe, Smartphone, Laptop, Save } from "lucide-react";
+import { Mail, RefreshCw, ChevronLeft, ShieldCheck, AlertCircle, Sparkles, Settings, Globe, Smartphone, Laptop, Save } from "lucide-react";
 import { getApiUrl, getApiServerUrl, DEFAULT_CLOUD_API_URL, DEFAULT_EMULATOR_API_URL } from "../utils/api";
 import Modal from "./Modal";
 
@@ -66,11 +66,16 @@ export default function EmailConfirmation({ email, onConfirmSuccess, onBackToReg
 
   const sentEmailRef = useRef<string | null>(null);
 
-  // Trigger code generation on render mount
+  // Trigger code generation on render mount. Deliberately omits
+  // triggerSendCode -- it's a plain function re-created every render, and
+  // the sentEmailRef guard above already ensures the actual send only fires
+  // once per distinct email, so adding it would just make the effect
+  // re-run (and immediately bail) on every render for no benefit.
   useEffect(() => {
     if (sentEmailRef.current === cleanedEmail) return;
     sentEmailRef.current = cleanedEmail;
     triggerSendCode(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cleanedEmail]);
 
   const handleSubmit = async (e: React.FormEvent) => {

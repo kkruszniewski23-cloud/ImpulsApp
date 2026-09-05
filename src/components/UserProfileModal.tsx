@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { UserPreferences, UserStats, Badge } from "../types";
-import { Shield, Award, Calendar, Zap, Sparkles, CheckCircle2, Star, Gem, Check, X, Lock, UserPlus, UserMinus } from "lucide-react";
+import { Shield, Award, Calendar, Sparkles, CheckCircle2, Star, Gem, Check, X, Lock, UserPlus } from "lucide-react";
 import { CachedImage } from "./CachedImage";
 import Modal from "./Modal";
 

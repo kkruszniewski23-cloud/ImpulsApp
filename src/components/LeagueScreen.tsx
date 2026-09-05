@@ -2,7 +2,7 @@ import React, { useState, useEffect, memo } from "react";
 import { collection, query, where, orderBy, limit, onSnapshot, doc, updateDoc } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import { UserPreferences, UserStats } from "../types";
-import { Trophy, ArrowUpCircle, ArrowDownCircle, Sparkles, HelpCircle, Clock, Users } from "lucide-react";
+import { ArrowUpCircle, ArrowDownCircle, Sparkles, HelpCircle, Clock, Users } from "lucide-react";
 import { motion } from "motion/react";
 
 interface LeagueUser {
@@ -67,7 +67,7 @@ const TIER_META: Record<string, { name: string; gradient: string; border: string
   }
 };
 
-function LeagueScreen({ user, stats, onUpdateUserStats, onOpenNotifications }: LeagueScreenProps) {
+function LeagueScreen({ user, stats: _stats, onUpdateUserStats: _onUpdateUserStats, onOpenNotifications: _onOpenNotifications }: LeagueScreenProps) {
   const [leagueUsers, setLeagueUsers] = useState<LeagueUser[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [countdownStr, setCountdownStr] = useState<string>("");

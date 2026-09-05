@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, memo } from "react";
 import { FeedPost, UserPreferences, UserStats } from "../types";
-import { MessageSquare, Heart, Share2, PenSquare, X, Send, Award, Flame, MessageCircle, AlertCircle, Lock, Users, Globe, Search, Plus, UserPlus, UserMinus, Flag, Sparkles, UserCheck, RefreshCw, Crown } from "lucide-react";
+import { MessageSquare, Heart, Share2, X, Send, Award, MessageCircle, AlertCircle, Lock, Users, Search, UserPlus, Flag, Sparkles, UserCheck, RefreshCw, Crown } from "lucide-react";
 import { CachedImage } from "./CachedImage";
 import { feedback } from "../utils/feedbackUtils";
 import Modal from "./Modal";
@@ -223,9 +223,9 @@ const CommentSection = ({
 };
 
 function Community({
-  posts, 
-  user, 
-  stats, 
+  posts,
+  user,
+  stats: _stats,
   allRegisteredUsers = [],
   onReactToPost, 
   onAddComment, 
@@ -331,11 +331,15 @@ function Community({
     }
   }, [initialSubTab]);
 
-  // Automatically refresh publications on sub-tab switch and mount
+  // Automatically refresh publications on sub-tab switch and mount.
   useEffect(() => {
     if (onRefresh) {
       onRefresh(false);
     }
+    // onRefresh (App.tsx's handleRefreshCommunity) isn't memoized there, so
+    // adding it here would re-trigger a Firestore refetch on every parent
+    // re-render instead of just on tab switches.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSubTab]);
 
   const handleTabChange = (tabId: "publications" | "friends" | "private") => {

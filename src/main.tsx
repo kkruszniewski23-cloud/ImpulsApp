@@ -26,7 +26,7 @@ if (typeof window !== "undefined") {
       let alreadyAttempted = false;
       try {
         alreadyAttempted = sessionStorage.getItem(RELOAD_ATTEMPT_KEY) === "true";
-      } catch (e) {
+      } catch {
         // sessionStorage itself can be blocked (same private-browsing cases)
         // -- treat that as "already attempted" so we fail toward showing the
         // error screen instead of risking an unguarded reload loop.
@@ -51,7 +51,7 @@ if (typeof window !== "undefined") {
 
       try {
         sessionStorage.setItem(RELOAD_ATTEMPT_KEY, "true");
-      } catch (e) {
+      } catch {
         // Can't persist the attempt marker -- don't reload, since we'd have
         // no way to tell this apart from a first attempt next time either.
         return;

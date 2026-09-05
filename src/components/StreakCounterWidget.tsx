@@ -1,5 +1,5 @@
 import React from "react";
-import { Flame, Battery, BatteryCharging, ShieldAlert, Sparkles, Plus, RotateCcw, HelpCircle } from "lucide-react";
+import { Flame, Battery, BatteryCharging, ShieldAlert } from "lucide-react";
 import { motion } from "motion/react";
 import { UserStats } from "../types";
 
@@ -42,27 +42,6 @@ export default function StreakCounterWidget({
 
     if (onOpenNotifications) {
       onOpenNotifications("Aktywowano dzień regeneracji! Twoja seria jest dziś bezpieczna. 🧘🔋");
-    }
-  };
-
-  // Helper/Test methods for seamless testing of the application
-  const handleAddRestDayTest = () => {
-    onUpdateStats({
-      availableRestDays: availableRestDays + 1,
-    });
-    if (onOpenNotifications) {
-      onOpenNotifications("Dodano 1 dzień regeneracji do testów! 🧪");
-    }
-  };
-
-  const handleResetRestDaysTest = () => {
-    onUpdateStats({
-      availableRestDays: 1,
-      isRestDayActive: false,
-      restDayDate: "",
-    });
-    if (onOpenNotifications) {
-      onOpenNotifications("Zresetowano ustawienia regeneracji do wartości domyślnych (1 dzień, nieaktywny). 🧪");
     }
   };
 

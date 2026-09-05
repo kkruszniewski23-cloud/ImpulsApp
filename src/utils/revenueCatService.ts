@@ -177,7 +177,7 @@ class RevenueCatService {
   /**
    * Initiate a purchase for a specific RevenueCat Package.
    */
-  async purchasePackage(pkg: any, appUserID?: string): Promise<boolean> {
+  async purchasePackage(pkg: any, _appUserID?: string): Promise<boolean> {
     if (!isNativeApp()) {
       console.warn("[RevenueCat] Purchases are only available in the iOS/Android app, not on web.");
       return false;

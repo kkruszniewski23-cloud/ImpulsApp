@@ -361,6 +361,49 @@ async function seedNotification(id: string, data: Record<string, unknown> = {}) 
   });
 }
 
+describe("audit C9 -- notification get/list/update/delete are recipient-scoped", () => {
+  it("allows the recipient to read their own notification", async () => {
+    await seedNotification("notif-1");
+    await assertSucceeds(asUser(USER_B).collection("notifications").doc("notif-1").get());
+  });
+
+  it("blocks a non-recipient from reading someone else's notification", async () => {
+    await seedNotification("notif-1");
+    await assertFails(asUser(USER_A).collection("notifications").doc("notif-1").get());
+  });
+
+  it("allows the recipient to mark their notification as read", async () => {
+    await seedNotification("notif-1");
+    await assertSucceeds(
+      asUser(USER_B).collection("notifications").doc("notif-1").update({ read: true })
+    );
+  });
+
+  it("blocks the recipient from rewriting fields other than read", async () => {
+    await seedNotification("notif-1");
+    await assertFails(
+      asUser(USER_B).collection("notifications").doc("notif-1").update({ senderId: USER_B })
+    );
+  });
+
+  it("blocks a non-recipient from updating someone else's notification", async () => {
+    await seedNotification("notif-1");
+    await assertFails(
+      asUser(USER_A).collection("notifications").doc("notif-1").update({ read: true })
+    );
+  });
+
+  it("allows the recipient to delete their own notification", async () => {
+    await seedNotification("notif-1");
+    await assertSucceeds(asUser(USER_B).collection("notifications").doc("notif-1").delete());
+  });
+
+  it("blocks a non-recipient from deleting someone else's notification", async () => {
+    await seedNotification("notif-1");
+    await assertFails(asUser(USER_A).collection("notifications").doc("notif-1").delete());
+  });
+});
+
 describe("audit C9 -- notifications create had no sender binding", () => {
   it("blocks creating a notification with a forged senderId", async () => {
     await assertFails(

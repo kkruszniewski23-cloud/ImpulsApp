@@ -362,7 +362,10 @@ export default function App() {
   const isPro = premiumPlan === "premium" || paymentPlan !== "none";
   const [dismissedPaywall, setDismissedPaywall] = useState<boolean>(false);
   const [trialStartDate, setTrialStartDate] = useState<string | null>(null);
-  const [subscriptionStartDate, setSubscriptionStartDate] = useState<string | null>(() => {
+  // Tracked (synced from Firestore/RevenueCat, persisted to localStorage) but
+  // not currently read anywhere -- kept for a future "member since" display
+  // rather than removed, since the write side already does the real work.
+  const [_subscriptionStartDate, setSubscriptionStartDate] = useState<string | null>(() => {
     return localStorage.getItem("dc_subscription_start_date") || null;
   });
   const [subscriptionCancelled, setSubscriptionCancelled] = useState<boolean>(() => {
@@ -766,7 +769,13 @@ export default function App() {
     });
 
     return () => unsubscribeAuth();
-  }, []);
+    // checkDailyChallengeAndGenerateIfNeeded isn't memoized, but it takes
+    // every piece of state it needs as parameters and only touches stable
+    // setters + auth.currentUser internally -- it has no outer-scope
+    // closure to go stale, so the mount-time reference this effect
+    // captures behaves identically to a fresh one on every call.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [triggerAlert]);
 
   // Listen to Firestore real-time collections
   useEffect(() => {
@@ -940,6 +949,13 @@ export default function App() {
     // recomputeFriendState). Depending on that specifically instead lets the
     // effect still react to the case it needs to (nickname becoming
     // available/changing) without re-running on unrelated stat changes.
+    // fetchFeedPage/triggerAlert/stats.* below are read inside this same
+    // effect but are exactly the audit F7 tradeoff above: fetchFeedPage
+    // depends on `user` itself (would reintroduce the churn this fix
+    // removed), and stats.isRestDayActive/restDayDate are only a fallback
+    // for an undefined Firestore field, not a value this effect needs to
+    // stay current on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isRegistered, user?.nickname]);
 
   // Listen to user goals & reflections
@@ -1107,7 +1123,7 @@ export default function App() {
         window.removeEventListener("mobile_push_notification_received", handlePushNotification);
       }
     };
-  }, []);
+  }, [triggerAlert]);
 
   // Load local backups on startup (as fallbacks or setup cache)
   useEffect(() => {
@@ -1232,6 +1248,10 @@ export default function App() {
 
     // Clean up APIs
     fetchFeed();
+    // checkDailyChallengeAndGenerateIfNeeded takes its state as parameters
+    // and has no outer closure to go stale -- see the identical note on the
+    // onAuthStateChanged effect above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Save to local storage when state updates
@@ -1306,7 +1326,7 @@ export default function App() {
         triggerAlert("Twój opłacony abonament wygasł. Dostęp do funkcji premium został odebrany.");
       }
     }
-  }, [paymentPlan, subscriptionCancelled, subscriptionEndDate]);
+  }, [paymentPlan, subscriptionCancelled, subscriptionEndDate, triggerAlert]);
 
   // Sync premiumPlan state to active trial start date + actual paid sub
   useEffect(() => {
@@ -1321,6 +1341,12 @@ export default function App() {
         setPremiumPlan("free");
       }
     }
+    // getTrialDaysLeft isn't memoized, but its only external input is
+    // trialStartDate (already listed below) -- each render's closure reads
+    // the same trialStartDate this effect already re-runs on, so adding the
+    // function itself would only make this fire on every render (its
+    // reference changes every time) without changing what it computes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trialStartDate, paymentPlan, isRegistered]);
 
   // Unified automatic badge monitoring and rewarding hook. The unlock-rule
@@ -1392,6 +1418,12 @@ export default function App() {
     // build over authors, just to re-check badge unlock conditions that
     // hadn't changed. Only user?.nickname/name/created_at are actually read
     // in this effect's body; narrowed to those instead of the whole object.
+    // stats.badges and triggerAlert are the same tradeoff: this effect is
+    // what WRITES stats.badges (via setStats above), so depending on it too
+    // would re-run the whole unlock check every time it just finished
+    // running; triggerAlert is stable but adding it alongside a still-
+    // intentionally-excluded `user`/`stats.badges` would only be partial.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     isRegistered,
     user?.nickname,
@@ -2710,17 +2742,15 @@ export default function App() {
           limit(500)
         ));
         
-        let foundRealReq = false;
         for (const docSnap of snap.docs) {
           const d = docSnap.data();
           const sNick = (d.senderNickname || "").trim().toLowerCase();
           const rId = d.receiverId;
-          
+
           if (sNick === cleanNick && rId === auth.currentUser.uid) {
             await updateDoc(doc(db, "friend_requests", docSnap.id), {
               status: "accepted"
             });
-            foundRealReq = true;
 
             // Notify the sender that we accepted their request
             if (d.senderId) {
@@ -2846,7 +2876,7 @@ export default function App() {
   }, [user, triggerAlert]);
 
   // Community Feed events
-  const handleReactToPost = useCallback(async (postId: string, reactionType: string, authorId?: string) => {
+  const handleReactToPost = useCallback(async (postId: string, reactionType: string, _authorId?: string) => {
     const currentUser = auth.currentUser;
     if (!currentUser) return;
 
@@ -4417,6 +4447,7 @@ export default function App() {
                       onUpdateAvatar={handleUpdateAvatar}
                       onToggleSaveQuote={handleToggleSaveQuote}
                       subscriptionCancelled={subscriptionCancelled}
+                      subscriptionEndDate={subscriptionEndDate}
                       onResubscribe={handleResubscribe}
                       onDeleteAccount={handleDeleteAccount}
                       onExportData={handleExportData}

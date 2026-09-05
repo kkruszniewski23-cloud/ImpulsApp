@@ -3,13 +3,12 @@ import { motion } from "motion/react";
 import confetti from "canvas-confetti";
 import { Challenge, UserPreferences, UserStats, Habit } from "../types";
 import { getQuoteOfTheDay } from "../utils/quotes";
-import Leaderboard from "./Leaderboard";
 import PomodoroTimer, { getRequiredMinutesForChallenge } from "./PomodoroTimer";
 import HabitCard from "./HabitCard";
 import StreakCounterWidget from "./StreakCounterWidget";
 import DailyReviewModal from "./DailyReviewModal";
 import Modal from "./Modal";
-import { Flame, Zap, CheckCircle2, RefreshCw, Calendar, Quote, Sparkles, BookOpen, Clock, Heart, Users, TrendingUp, Cpu, Palette, Dumbbell, Target, Lock, Share2, Check, AlertCircle, Upload, Film, Image as ImageIcon, Trash2, X, Globe, Moon, Brain } from "lucide-react";
+import { Flame, Zap, CheckCircle2, RefreshCw, Calendar, Quote, Sparkles, BookOpen, Clock, Heart, Users, Target, Lock, Check, Upload, Film, Image as ImageIcon, Trash2, X, Moon, Brain } from "lucide-react";
 import { db, auth, OperationType, handleFirestoreError } from "../firebase";
 import { collection, query, where, doc, setDoc, onSnapshot, limit } from "firebase/firestore";
 
@@ -21,7 +20,7 @@ interface ReflectionPanelProps {
   allReflections: any[];
 }
 
-function ReflectionPanel({ challenge, existing, onSubmit, onOpenNotifications, allReflections }: ReflectionPanelProps) {
+function ReflectionPanel({ challenge: _challenge, existing, onSubmit, onOpenNotifications, allReflections }: ReflectionPanelProps) {
   const [content, setContent] = useState("");
   const [sharePartner, setSharePartner] = useState(false);
   const [shareCoach, setShareCoach] = useState(true);
@@ -338,13 +337,12 @@ function Dashboard({
   onAcceptFriendRequest,
   onRejectFriendRequest,
   onViewUserProfile,
-  feedPosts = [],
+  feedPosts: _feedPosts = [],
   onAddXp,
   onUpdateStats,
   onNavigateToTab,
   onFocusMinutesUpdated
 }: DashboardProps) {
-  const [completeCompleted, setCompleteCompleted] = useState(false);
   const [selectedCat, setSelectedCat] = useState<string>("Dowolna");
   const [isReviewOpen, setIsReviewOpen] = useState(false);
 
@@ -439,13 +437,6 @@ function Dashboard({
     }, 1000);
     return () => clearInterval(interval);
   }, []);
-
-  const formatCountdown = (totalSecs: number) => {
-    const h = Math.floor(totalSecs / 3600);
-    const m = Math.floor((totalSecs % 3600) / 60);
-    const s = totalSecs % 60;
-    return `${h.toString().padStart(2, "0")}:${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
-  };
 
   // Dynamic count of friends (or users) who completed the challenge today
   const [realCompletedCount, setRealCompletedCount] = useState<number | null>(null);
@@ -590,15 +581,6 @@ function Dashboard({
       };
     }
   }, [currentChallenge]);
-
-  const presetPhotos = [
-    { title: "Trening i pot 🏃‍♂️💦", url: "https://images.unsplash.com/photo-1517838277536-f5f99be501cd?w=500", type: "image" as const },
-    { title: "Książki i skupienie 📚💻", url: "https://images.unsplash.com/photo-1501504905252-473c47e087f8?w=500", type: "image" as const },
-    { title: "Zdrowa dieta 🥗🥑", url: "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=500", type: "image" as const },
-    { title: "Spokój i medytacja 🧘‍♀️🌳", url: "https://images.unsplash.com/photo-1506126613408-eca07ce68773?w=500", type: "image" as const },
-    { title: "Wspinaczka/Wyzwanie 🧗‍♂️🔥", url: "https://images.unsplash.com/photo-1476480862126-209bfaa8edc8?w=500", type: "image" as const },
-    { title: "Przykładowe wideo (Sport) 🎥⚽", url: "https://static.videezy.com/system/resources/previews/000/055/159/original/V_01__1_.mp4", type: "video" as const }
-  ];
 
   // Dynamic SVG components based on challenge category
   const renderCategoryIllustration = (category: string) => {

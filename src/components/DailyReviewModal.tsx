@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
-import { Moon, Sparkles, X, Heart, Smile, BatteryMedium } from "lucide-react";
+import { Moon, Sparkles, X, BatteryMedium } from "lucide-react";
 import Modal from "./Modal";
 
 interface DailyReviewModalProps {

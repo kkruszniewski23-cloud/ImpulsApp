@@ -9,14 +9,8 @@ import {
   Play, 
   Pause, 
   RotateCcw, 
-  Target, 
-  Sparkles, 
   Volume2, 
-  VolumeX, 
-  CheckCircle2, 
   Zap, 
-  BookOpen, 
-  Dumbbell, 
   Coffee, 
   Compass,
   AlertCircle,
@@ -155,7 +149,12 @@ export default function PomodoroTimer({
     }
   }, [durationMinutes, timerMode, isRunning]);
 
-  // Main countdown timer tick
+  // Main countdown timer tick. handleTimerComplete is declared further down
+  // (it's a plain function re-created every render, and is itself defined
+  // after this effect in source order, so referencing it in the deps array
+  // would throw a temporal-dead-zone error) -- it's read via closure once
+  // the interval callback actually runs, which is safe since this effect
+  // already re-runs every second as timeLeft ticks down.
   useEffect(() => {
     if (!isRunning) return;
 
@@ -170,6 +169,7 @@ export default function PomodoroTimer({
     }, speed);
 
     return () => clearInterval(timerInterval);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isRunning, timeLeft, isTestMode]);
 
   // Stop sound if timer stops
@@ -177,7 +177,7 @@ export default function PomodoroTimer({
     if (!isRunning && ambientSound !== "none") {
       stopAmbientSound();
     }
-  }, [isRunning]);
+  }, [isRunning, ambientSound]);
 
   // Determine current focus task display string
   const getActiveTaskTitle = () => {
@@ -442,7 +442,7 @@ export default function PomodoroTimer({
       }
       audioNodesRef.current = {};
       setAmbientSound("none");
-    } catch (e) {
+    } catch {
       // Ignored
     }
   };

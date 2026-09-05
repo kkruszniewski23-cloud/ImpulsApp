@@ -1,5 +1,5 @@
 import React, { useState, useEffect, memo } from "react";
-import { Award, Shield, Users, Trophy, Zap, Target, Star } from "lucide-react";
+import { Users, Trophy } from "lucide-react";
 import { auth } from "../firebase";
 import { CachedImage } from "./CachedImage";
 import { getWarsawMonthKey } from "../utils/dateUtils";
@@ -24,7 +24,7 @@ interface LeaderboardProps {
   onOpenNotifications?: (text: string) => void;
 }
 
-function Leaderboard({ allRegisteredUsers = [], onViewUserProfile, onOpenNotifications }: LeaderboardProps) {
+function Leaderboard({ allRegisteredUsers = [], onViewUserProfile, onOpenNotifications: _onOpenNotifications }: LeaderboardProps) {
   const [activeTab, setActiveTab] = useState<"global" | "friends">("global");
   const [period, setPeriod] = useState<"all" | "monthly">("all");
 

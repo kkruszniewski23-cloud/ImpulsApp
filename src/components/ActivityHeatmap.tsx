@@ -2,8 +2,8 @@ import React, { useState, useEffect } from "react";
 import { collection, query, where, getDocs } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import { Challenge, UserStats } from "../types";
-import { Calendar, Flame, Zap, Award, Sparkles, Check, Info, ChevronRight, HelpCircle } from "lucide-react";
-import { motion } from "motion/react";
+import { Calendar, Sparkles, Check, Info } from "lucide-react";
+import {} from "motion/react";
 
 interface ActivityHeatmapProps {
   history?: Challenge[];
@@ -21,7 +21,7 @@ interface CompletedDayInfo {
   category?: string;
 }
 
-export default function ActivityHeatmap({ history = [], stats }: ActivityHeatmapProps) {
+export default function ActivityHeatmap({ history = [], stats: _stats }: ActivityHeatmapProps) {
   const [daysCount, setDaysCount] = useState<30 | 60>(60);
   const [activityData, setActivityData] = useState<Map<string, CompletedDayInfo>>(new Map());
   const [isLoading, setIsLoading] = useState<boolean>(true);

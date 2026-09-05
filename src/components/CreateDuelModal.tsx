@@ -4,15 +4,6 @@ import {
   X, 
   Check, 
   Search, 
-  Clock, 
-  Sparkles, 
-  Award, 
-  Coffee, 
-  Heart, 
-  HelpCircle, 
-  Image, 
-  FileText, 
-  ThumbsUp, 
   Trophy 
 } from "lucide-react";
 import { db, auth, functions, OperationType, handleFirestoreError } from "../firebase";
@@ -180,11 +171,15 @@ export default function CreateDuelModal({
   const canAffordMinStake = rawMaxLimit >= 50;
   const maxLimit = Math.max(50, rawMaxLimit);
 
-  // Auto-capping wager
+  // Auto-capping wager. Deliberately reacts only to rawMaxLimit changing --
+  // newDuelXpStake changes on every slider drag, and adding it here would
+  // re-run this clamp check (and re-render) on every single drag step
+  // instead of just when the ceiling itself moves.
   useEffect(() => {
     if (newDuelXpStake > rawMaxLimit) {
       setNewDuelXpStake(rawMaxLimit);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rawMaxLimit]);
 
   const getCategoryForChallenge = (challenge: string): string => {
