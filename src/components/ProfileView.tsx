@@ -612,20 +612,31 @@ function ProfileView({
   };
 
   const handleCancelSub = async () => {
-    setIsCanceledAtPeriodEnd(true);
     if (onCancelSubscription) {
+      setIsCanceledAtPeriodEnd(true);
       onCancelSubscription("Anulowanie subskrypcji w panelu użytkownika.");
-    } else if (auth.currentUser) {
+      onOpenNotifications("Subskrypcja nie zostanie odnowiona.");
+      return;
+    }
+    if (auth.currentUser) {
+      // audit H9: this used to set isCanceledAtPeriodEnd and show the success
+      // message unconditionally, even when updateDoc below failed -- the
+      // subscription then silently "came back" on the next refresh with no
+      // indication anything had gone wrong. Roll back the optimistic state
+      // and say so on failure, like the equivalent App.tsx fix.
+      setIsCanceledAtPeriodEnd(true);
       try {
         await updateDoc(doc(db, "users", auth.currentUser.uid), {
           subscriptionCancelled: true,
           updatedAt: new Date().toISOString()
         });
+        onOpenNotifications("Subskrypcja nie zostanie odnowiona.");
       } catch (e) {
         console.error("Failed to update Firestore subscription status:", e);
+        setIsCanceledAtPeriodEnd(false);
+        onOpenNotifications("Nie udało się anulować subskrypcji. Spróbuj ponownie.");
       }
     }
-    onOpenNotifications("Subskrypcja nie zostanie odnowiona.");
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
