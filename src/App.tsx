@@ -27,6 +27,8 @@ import { markAppOpened } from "./utils/notificationsService";
 import { requestPushPermission, persistPushDenial } from "./utils/pushNotificationUtils";
 import { getWeekKey, getWarsawMonthKey, getWarsawDayKey, isGoldenDayForUser } from "./utils/dateUtils";
 import { UserPreferences, UserStats, Challenge, FeedPost, Badge, SmartGoal, GoalStep, DailyReflection, InAppNotification, Habit } from "./types";
+import { checkBadgeUnlocks } from "./domain/badges";
+import { applyMainXp } from "./domain/xp";
 import { Flame, Users, Shield, Award, Bell, X, Laptop, Target, Trophy, Zap, RefreshCw } from "lucide-react";
 import { getApiUrl, isNativeApp } from "./utils/api";
 import { revenueCatService } from "./utils/revenueCatService";
@@ -1348,156 +1350,36 @@ export default function App() {
     }
   }, [trialStartDate, paymentPlan, isRegistered]);
 
-  // Unified automatic badge monitoring and rewarding hook
+  // Unified automatic badge monitoring and rewarding hook. The unlock-rule
+  // evaluation and XP/level math themselves are pure functions in
+  // src/domain/{badges,xp}.ts (audit H1) -- this effect just supplies the
+  // current snapshot and owns the side effects (state, Firestore, alerts).
   useEffect(() => {
     if (!isRegistered || !user) return;
 
     const currentBadges = stats.badges || DEFAULT_BADGES;
-    let extraXpEarned = 0;
-    const newlyUnlockedTitles: string[] = [];
-
-    // Helper statistics calculations for badge evaluation
     const activeNick = (user?.nickname || user?.name?.replace(/\s+/g, "").toLowerCase() || auth.currentUser?.email?.split("@")[0] || "uzytkownik").trim().toLowerCase();
-    
-    const reactionsGivenCount = feedPosts?.reduce((acc: number, post) => {
-      if (post.authorId === auth.currentUser?.uid) return acc;
-      const reactions = post.reactions || {};
-      const hasReacted = Object.values(reactions).some(arr => 
-        Array.isArray(arr) && arr.map(x => typeof x === "string" ? x.trim().toLowerCase() : "").includes(activeNick)
-      );
-      return acc + (hasReacted ? 1 : 0);
-    }, 0) || 0;
 
-    const commentsGivenCount = feedPosts?.reduce((acc: number, post) => {
-      const comments = post.comments || [];
-      const userComments = comments.filter(c => c.authorName === user?.name);
-      return acc + userComments.length;
-    }, 0) || 0;
-
-    const reactionsReceivedCount = feedPosts?.reduce((acc: number, post) => {
-      if (post.authorId !== auth.currentUser?.uid) return acc;
-      const reactions = post.reactions || {};
-      const totalReactionsOnPost = Object.values(reactions).reduce((pAcc: number, arr) => {
-        return pAcc + (Array.isArray(arr) ? arr.length : 0);
-      }, 0) as number;
-      return acc + totalReactionsOnPost;
-    }, 0) || 0;
-
-    const cumulativeXp = (stats.level - 1) * 200 + stats.xp;
-
-    const updatedBadges = currentBadges.map(badge => {
-      // If user logs in first time or has missing badges from the new system, we should map them appropriately.
-      // If badge with this ID doesn't exist in currentBadges, we skip it or sync.
-      const matchInDefaults = DEFAULT_BADGES.find(b => b.id === badge.id);
-      let badgeToUse = { ...badge };
-      if (matchInDefaults) {
-        badgeToUse.title = matchInDefaults.title;
-        badgeToUse.description = matchInDefaults.description;
-        badgeToUse.tier = matchInDefaults.tier;
-        badgeToUse.icon = matchInDefaults.icon;
-        badgeToUse.xpBonus = matchInDefaults.xpBonus;
-      }
-
-      if (badgeToUse.unlockedAt) return badgeToUse; // Already unlocked
-
-      let unlockCondition = false;
-      
-      // BRONZE
-      if (badgeToUse.id === "b_szybki_start") {
-        const isSameDay = (d1: string | Date, d2: string | Date) => new Date(d1).toDateString() === new Date(d2).toDateString();
-        const createdDateStr = user?.created_at || (history.length > 0 ? history[history.length - 1].completedAt : null);
-        unlockCondition = !!(createdDateStr && history.some(h => h.completed && h.completedAt && isSameDay(h.completedAt, createdDateStr)));
-      }
-      else if (badgeToUse.id === "b_odkrywca" && stats.streak >= 3) unlockCondition = true;
-      else if (badgeToUse.id === "b_srodek_tygodnia" && history.some(h => h.completed && h.completedAt && new Date(h.completedAt).getDay() === 3)) unlockCondition = true;
-      else if (badgeToUse.id === "b_punktualny" && history.some(h => h.completed && h.completedAt && new Date(h.completedAt).getHours() === 12)) unlockCondition = true;
-      else if (badgeToUse.id === "b_pierwsze_slowo" && commentsGivenCount >= 1) unlockCondition = true;
-      
-      // SILVER
-      else if (badgeToUse.id === "s_przed_switem" && history.some(h => h.completed && h.completedAt && new Date(h.completedAt).getHours() < 6)) unlockCondition = true;
-      else if (badgeToUse.id === "s_stabilny_krok" && stats.streak >= 14) unlockCondition = true;
-      else if (badgeToUse.id === "s_wielki_powrot" && stats.streak >= 1 && stats.completedCount >= 8) unlockCondition = true;
-      else if (badgeToUse.id === "s_fotoreporter" && feedPosts?.some(p => p.authorId === auth.currentUser?.uid && p.mediaUrl && p.mediaType === "image")) unlockCondition = true;
-      else if (badgeToUse.id === "s_lodolamacz") {
-        const reactedAuthors = new Set<string>();
-        feedPosts?.forEach(post => {
-          if (post.authorId !== auth.currentUser?.uid && post.authorId) {
-            const reactions = post.reactions || {};
-            const hasReacted = Object.values(reactions).some(arr => 
-              Array.isArray(arr) && arr.map(x => typeof x === "string" ? x.trim().toLowerCase() : "").includes(activeNick)
-            );
-            if (hasReacted) reactedAuthors.add(post.authorId);
-          }
-        });
-        if (reactedAuthors.size >= 5) unlockCondition = true;
-      }
-
-      // GOLD
-      else if (badgeToUse.id === "g_sila_nawykow" && stats.streak >= 60) unlockCondition = true;
-      else if (badgeToUse.id === "g_nocny_cien") {
-        const lateNightCount = history.filter(h => {
-          if (!h.completed || !h.completedAt) return false;
-          const hours = new Date(h.completedAt).getHours();
-          return hours >= 22 || hours < 2;
-        }).length;
-        if (lateNightCount >= 10) unlockCondition = true;
-      }
-      else if (badgeToUse.id === "g_lowca_wyzwan" && stats.completedCount >= 50) unlockCondition = true;
-      else if (badgeToUse.id === "g_hojny_darczynca" && reactionsGivenCount >= 100) unlockCondition = true;
-      else if (badgeToUse.id === "g_goracy_wpis" && feedPosts?.some(p => {
-        if (p.authorId !== auth.currentUser?.uid) return false;
-        const reactionsCount = Object.values(p.reactions || {}).reduce((sum: number, arr) => sum + (Array.isArray(arr) ? arr.length : 0), 0) as number;
-        const commentsCount = (p.commentsCount || p.comments?.length || 0) as number;
-        return (reactionsCount + commentsCount) > 20;
-      })) unlockCondition = true;
-
-      // PLATINUM
-      else if (badgeToUse.id === "p_pol_roku_skupienia" && stats.streak >= 180) unlockCondition = true;
-      else if (badgeToUse.id === "p_weteran_xp" && cumulativeXp >= 50000) unlockCondition = true;
-      else if (badgeToUse.id === "p_maratonczyk" && stats.completedCount >= 200) unlockCondition = true;
-      else if (badgeToUse.id === "p_ulubieniec_tlumow" && feedPosts?.some(p => {
-        if (p.authorId !== auth.currentUser?.uid) return false;
-        const reactionsCount = Object.values(p.reactions || {}).reduce((sum: number, arr) => sum + (Array.isArray(arr) ? arr.length : 0), 0) as number;
-        return reactionsCount >= 100;
-      })) unlockCondition = true;
-      else if (badgeToUse.id === "p_zawsze_na_czas" && stats.streak >= 30) unlockCondition = true;
-
-      // DIAMOND
-      else if (badgeToUse.id === "d_wladca_czasu" && stats.streak >= 500) unlockCondition = true;
-      else if (badgeToUse.id === "d_gora_olimp" && cumulativeXp >= 250000) unlockCondition = true;
-      else if (badgeToUse.id === "d_panteon_impulsu" && stats.completedCount >= 500) unlockCondition = true;
-      else if (badgeToUse.id === "d_serce_spolecznosci" && reactionsGivenCount >= 5000) unlockCondition = true;
-      else if (badgeToUse.id === "d_wielki_wplyw" && reactionsReceivedCount >= 5000) unlockCondition = true;
-
-      if (unlockCondition) {
-        extraXpEarned += (badgeToUse.xpBonus || 100);
-        newlyUnlockedTitles.push(`${badgeToUse.title} (+${badgeToUse.xpBonus || 100} XP)`);
-        return { ...badgeToUse, unlockedAt: new Date().toISOString() };
-      }
-
-      return badgeToUse;
+    const { finalBadges, newlyUnlockedTitles, extraXpEarned, badgeSetChanged } = checkBadgeUnlocks({
+      currentBadges,
+      defaultBadges: DEFAULT_BADGES,
+      // Narrowed field-by-field (not a bare `stats` reference) so this
+      // effect's dependency array below can keep listing the individual
+      // fields it actually cares about, same as before this extraction
+      // (audit H2) -- a bare `stats` here would make eslint's
+      // exhaustive-deps ask for the whole object, re-running this effect
+      // on every stats field change instead of just these four.
+      stats: { streak: stats.streak, completedCount: stats.completedCount, level: stats.level, xp: stats.xp },
+      history,
+      feedPosts,
+      currentUserId: auth.currentUser?.uid,
+      activeNick,
+      userCreatedAt: user?.created_at,
+      userName: user?.name
     });
 
-    // Handle case where some badges are missing in user's profile state entirely (e.g. legacy structure)
-    let finalBadges = [...updatedBadges];
-    DEFAULT_BADGES.forEach(defaultBadge => {
-      const hasBadge = finalBadges.some(b => b.id === defaultBadge.id);
-      if (!hasBadge) {
-        finalBadges.push(defaultBadge);
-      }
-    });
-
-    if (newlyUnlockedTitles.length > 0 || finalBadges.length !== currentBadges.length) {
-      let totalXp = stats.xp + extraXpEarned;
-      let newLevel = stats.level;
-      const XP_PER_LEVEL = 200;
-      let leveledUp = false;
-      
-      while (totalXp >= XP_PER_LEVEL) {
-        totalXp -= XP_PER_LEVEL;
-        newLevel += 1;
-        leveledUp = true;
-      }
+    if (newlyUnlockedTitles.length > 0 || badgeSetChanged) {
+      const { xp: totalXp, level: newLevel, leveledUp } = applyMainXp(stats.xp, stats.level, extraXpEarned);
 
       if (leveledUp) {
         const targetLevel = newLevel;
