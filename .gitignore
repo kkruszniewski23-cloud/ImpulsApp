@@ -26,3 +26,7 @@ GoogleService-Info.plist
 *.p8
 *.p12
 local.properties
+# audit J4: the credentials file read by android/app/build.gradle's
+# signingConfigs block below -- keeps the real store/key passwords out of
+# git the same way the keystore binary itself already is.
+keystore.properties
