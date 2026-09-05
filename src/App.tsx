@@ -1,20 +1,25 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, Suspense, lazy } from "react";
 import Onboarding from "./components/Onboarding";
 import { useWalkthrough } from "./components/WalkthroughContext";
 import { WalkthroughOverlay } from "./components/WalkthroughOverlay";
-import Dashboard from "./components/Dashboard";
-import Community from "./components/Community";
-import GoalsView from "./components/GoalsView";
 import EmailConfirmation from "./components/EmailConfirmation";
-import ProfileView from "./components/ProfileView";
-import Leaderboard from "./components/Leaderboard";
-import LeagueScreen from "./components/LeagueScreen";
 import UserProfileModal from "./components/UserProfileModal";
 import NotificationConsentModal from "./components/NotificationConsentModal";
-import AdminPanel from "./components/AdminPanel";
 import ImpulsLogo from "./components/ImpulsLogo";
 import ForgotPasswordModal from "./components/ForgotPasswordModal";
-import DuelsScreen from "./components/DuelsScreen";
+// audit I6: these are the main per-tab screens -- previously all statically
+// imported, bundled into the single 964 KB initial chunk regardless of
+// which tab (if any) the user ever opens. AdminPanel alone is ~32 KB of
+// source for the one account that can ever see it. Lazy-loading means each
+// only downloads the first time its tab is actually opened.
+const Dashboard = lazy(() => import("./components/Dashboard"));
+const Community = lazy(() => import("./components/Community"));
+const GoalsView = lazy(() => import("./components/GoalsView"));
+const ProfileView = lazy(() => import("./components/ProfileView"));
+const Leaderboard = lazy(() => import("./components/Leaderboard"));
+const LeagueScreen = lazy(() => import("./components/LeagueScreen"));
+const AdminPanel = lazy(() => import("./components/AdminPanel"));
+const DuelsScreen = lazy(() => import("./components/DuelsScreen"));
 import { markAppOpened } from "./utils/notificationsService";
 import { requestPushPermission, persistPushDenial } from "./utils/pushNotificationUtils";
 import { getWeekKey, getWarsawMonthKey, getWarsawDayKey, isGoldenDayForUser } from "./utils/dateUtils";
@@ -4708,6 +4713,11 @@ export default function App() {
               <div className="flex flex-col h-full relative">
                 {/* Content viewport area */}
                 <div className="flex-1 overflow-hidden h-full">
+                <Suspense fallback={
+                  <div className="w-full h-full flex items-center justify-center">
+                    <div className="w-8 h-8 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin" />
+                  </div>
+                }>
                   {activeTab === "home" && (
                     <Dashboard
                       user={user}
@@ -4885,6 +4895,7 @@ export default function App() {
                   {activeTab === "admin" && (auth.currentUser?.email === 'krzychuproplay@gmail.com' || auth.currentUser?.email === 'k.kruszniewski23@gmail.com') && (
                     <AdminPanel onOpenNotifications={triggerAlert} />
                   )}
+                </Suspense>
                 </div>
 
                 {/* Glowing Phone bottom navigation taskbar tabs */}
