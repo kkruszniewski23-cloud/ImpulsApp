@@ -641,11 +641,12 @@ function DuelsManager({ onOpenNotifications }: { onOpenNotifications: (msg: stri
                 <div className="flex flex-col items-center text-center gap-1.5 min-w-0">
                   <div className="relative">
                     {p1Avatar ? (
-                      <img 
-                        src={p1Avatar} 
-                        alt={p1Name} 
+                      <img
+                        src={p1Avatar}
+                        alt={p1Name}
                         className="w-10 h-10 rounded-full object-cover border-2 border-indigo-500"
                         referrerPolicy="no-referrer"
+                        loading="lazy"
                       />
                     ) : (
                       <div className="w-10 h-10 rounded-full bg-indigo-600/20 border-2 border-indigo-500 flex items-center justify-center text-white font-black text-sm uppercase">
@@ -675,11 +676,12 @@ function DuelsManager({ onOpenNotifications }: { onOpenNotifications: (msg: stri
                 <div className="flex flex-col items-center text-center gap-1.5 min-w-0">
                   <div className="relative">
                     {p2Avatar ? (
-                      <img 
-                        src={p2Avatar} 
-                        alt={p2Name} 
+                      <img
+                        src={p2Avatar}
+                        alt={p2Name}
                         className="w-10 h-10 rounded-full object-cover border-2 border-rose-500"
                         referrerPolicy="no-referrer"
+                        loading="lazy"
                       />
                     ) : (
                       <div className="w-10 h-10 rounded-full bg-rose-500/20 border-2 border-rose-500 flex items-center justify-center text-white font-black text-sm uppercase">

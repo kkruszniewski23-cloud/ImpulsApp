@@ -1161,11 +1161,12 @@ function Community({
                       <span className="text-[10px] text-slate-500 font-normal">(Tymczasowy plik na serwerze wygasł po restarcie systemu)</span>
                     </div>
                   ) : (
-                    <img 
-                      src={post.mediaUrl} 
-                      alt="Dowód wykonania zadania" 
-                      className="max-h-80 w-full object-contain" 
-                      referrerPolicy="no-referrer" 
+                    <img
+                      src={post.mediaUrl}
+                      alt="Dowód wykonania zadania"
+                      className="max-h-80 w-full object-contain"
+                      referrerPolicy="no-referrer"
+                      loading="lazy"
                       onError={() => {
                         setBrokenImages(prev => ({ ...prev, [post.id]: true }));
                       }}

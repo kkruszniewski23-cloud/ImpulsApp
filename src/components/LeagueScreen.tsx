@@ -448,11 +448,12 @@ function LeagueScreen({ user, stats, onUpdateUserStats, onOpenNotifications }: L
                           : "bg-slate-900 text-slate-400 border-slate-800"
                       }`}>
                         {avatarSource && !avatarErrors[leagueUser.id] ? (
-                          <img 
-                            src={avatarSource} 
-                            alt="Avatar" 
-                            className="w-10 h-10 rounded-full object-cover" 
+                          <img
+                            src={avatarSource}
+                            alt="Avatar"
+                            className="w-10 h-10 rounded-full object-cover"
                             referrerPolicy="no-referrer"
+                            loading="lazy"
                             onError={() => {
                               console.warn("Avatar failed to load for user:", leagueUser.name, "URL:", avatarSource);
                               setAvatarErrors(prev => ({ ...prev, [leagueUser.id]: true }));
