@@ -176,12 +176,13 @@ const CommentSection = ({
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex justify-between font-bold text-slate-200 mb-1 font-sans">
-                      <span 
+                      <button
+                        type="button"
                         onClick={() => onViewUserProfile?.(c.authorName)}
-                        className="cursor-pointer text-slate-300 hover:text-indigo-400 transition-colors"
+                        className="cursor-pointer text-slate-300 hover:text-indigo-400 transition-colors bg-transparent border-0 p-0 font-bold font-sans text-left"
                       >
                         {c.authorName}
-                      </span>
+                      </button>
                       <span className="text-[9px] font-normal font-mono text-slate-500">{formatRelativeTimePolish(c.createdAt || c.timeString)}</span>
                     </div>
                     <p className="text-slate-400 leading-normal font-sans">{c.content}</p>
