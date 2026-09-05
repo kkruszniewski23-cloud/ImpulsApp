@@ -4466,7 +4466,7 @@ export default function App() {
                       className="w-full py-3 rounded-full border border-slate-800 bg-slate-900 text-white font-bold text-xs tracking-wider uppercase text-center hover:bg-slate-850 flex items-center justify-center gap-2.5 transition-all cursor-pointer font-sans"
                     >
                       <svg className="w-4 h-4 text-white fill-current" viewBox="0 0 24 24">
-                        <path d="M12.24 10.285V14.4h6.887c-.648 2.41-2.519 4.114-5.136 4.114-3.55 0-6.45-2.9-6.45-6.45s2.9-6.45 6.45-6.45c1.624 0 3.096.6 4.248 1.572l3.12-3.12C19.29 2.16 15.93 1 12.24 1 5.922 1 12.24s4.922 11.24 11.24 11.24c6.31 0 11.24-4.93 11.24-11.24 0-.693-.07-1.372-.19-2.035H12.24z"/>
+                        <path d="M12.24 10.285V14.4h6.887c-.648 2.41-2.519 4.114-5.136 4.114-3.55 0-6.45-2.9-6.45-6.45s2.9-6.45 6.45-6.45c1.624 0 3.096.6 4.248 1.572l3.12-3.12C19.29 2.16 15.93 1 12.24 1 5.922 1 1 5.922 1 12.24s4.922 11.24 11.24 11.24c6.31 0 11.24-4.93 11.24-11.24 0-.693-.07-1.372-.19-2.035H12.24z"/>
                       </svg>
                       Zaloguj się przez Google
                     </button>
@@ -4639,7 +4639,7 @@ export default function App() {
                   className="w-full py-2 md:py-3 rounded-full border border-slate-800 bg-slate-900 hover:bg-slate-850 text-white font-extrabold text-[11px] md:text-xs tracking-wider uppercase text-center flex items-center justify-center gap-2 md:gap-2.5 transition-all cursor-pointer font-sans"
                 >
                   <svg className="w-3.5 h-3.5 md:w-4 md:h-4 text-white fill-current" viewBox="0 0 24 24">
-                    <path d="M12.24 10.285V14.4h6.887c-.648 2.41-2.519 4.114-5.136 4.114-3.55 0-6.45-2.9-6.45-6.45s2.9-6.45 6.45-6.45c1.624 0 3.096.6 4.248 1.572l3.12-3.12C19.29 2.16 15.93 1 12.24 1 5.922 1 12.24s4.922 11.24 11.24 11.24c6.31 0 11.24-4.93 11.24-11.24 0-.693-.07-1.372-.19-2.035H12.24z"/>
+                    <path d="M12.24 10.285V14.4h6.887c-.648 2.41-2.519 4.114-5.136 4.114-3.55 0-6.45-2.9-6.45-6.45s2.9-6.45 6.45-6.45c1.624 0 3.096.6 4.248 1.572l3.12-3.12C19.29 2.16 15.93 1 12.24 1 5.922 1 1 5.922 1 12.24s4.922 11.24 11.24 11.24c6.31 0 11.24-4.93 11.24-11.24 0-.693-.07-1.372-.19-2.035H12.24z"/>
                   </svg>
                   Kontynuuj z Google
                 </button>
@@ -5267,7 +5267,7 @@ export default function App() {
               </button>
               <div className="w-12 h-12 bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 rounded-full flex items-center justify-center mx-auto mb-4">
                 <svg className="w-6 h-6 fill-current text-indigo-400" viewBox="0 0 24 24">
-                  <path d="M12.24 10.285V14.4h6.887c-.648 2.41-2.519 4.114-5.136 4.114-3.55 0-6.45-2.9-6.45-6.45s2.9-6.45 6.45-6.45c1.624 0 3.096.6 4.248 1.572l3.12-3.12C19.29 2.16 15.93 1 12.24 1 5.922 1 12.24s4.922 11.24 11.24 11.24c6.31 0 11.24-4.93 11.24-11.24 0-.693-.07-1.372-.19-2.035H12.24z"/>
+                  <path d="M12.24 10.285V14.4h6.887c-.648 2.41-2.519 4.114-5.136 4.114-3.55 0-6.45-2.9-6.45-6.45s2.9-6.45 6.45-6.45c1.624 0 3.096.6 4.248 1.572l3.12-3.12C19.29 2.16 15.93 1 12.24 1 5.922 1 1 5.922 1 12.24s4.922 11.24 11.24 11.24c6.31 0 11.24-4.93 11.24-11.24 0-.693-.07-1.372-.19-2.035H12.24z"/>
                 </svg>
               </div>
               <h3 className="text-sm font-bold text-white mb-2">Wybierz konto Google</h3>
