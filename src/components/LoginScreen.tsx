@@ -44,7 +44,7 @@ function LoginScreen({
 
         <form onSubmit={onSubmit} className="space-y-4">
           {loginError && (
-            <div id="login-error-container" className="p-4 rounded-xl bg-red-950/40 border border-red-910 border-red-900/60 text-slate-200 text-xs text-left flex flex-col gap-2.5 font-sans">
+            <div id="login-error-container" className="p-4 rounded-xl bg-red-950/40 border border-red-900/60 text-slate-200 text-xs text-left flex flex-col gap-2.5 font-sans">
               <div className="flex items-start gap-2">
                 <AlertCircle className="w-4.5 h-4.5 text-red-400 shrink-0 mt-0.5" />
                 <span className="leading-relaxed">{loginError}</span>
@@ -104,7 +104,7 @@ function LoginScreen({
             <button
               id="mock-login-submit"
               type="submit"
-              className="w-full py-3.5 rounded-full bg-indigo-600 hover:bg-indigo-550 text-white font-bold text-center text-sm tracking-wider uppercase shadow-lg shadow-indigo-500/10 cursor-pointer font-sans"
+              className="w-full py-3.5 rounded-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-center text-sm tracking-wider uppercase shadow-lg shadow-indigo-500/10 cursor-pointer font-sans"
             >
               Zaloguj się
             </button>
@@ -112,7 +112,7 @@ function LoginScreen({
 
           <div className="relative my-4">
             <div className="absolute inset-0 flex items-center"><span className="w-full border-t border-slate-800" /></div>
-            <div className="relative flex justify-center text-[10px] uppercase"><span className="bg-slate-950 px-2 text-slate-550 font-semibold font-mono text-slate-500">LUB</span></div>
+            <div className="relative flex justify-center text-[10px] uppercase"><span className="bg-slate-950 px-2 font-semibold font-mono text-slate-500">LUB</span></div>
           </div>
 
           <div>
@@ -145,7 +145,7 @@ function LoginScreen({
         </form>
       </div>
 
-      <div className="text-xs text-slate-505 text-slate-500 text-center pb-4 font-sans">
+      <div className="text-xs text-slate-500 text-center pb-4 font-sans">
         Nie masz jeszcze konta?{" "}
         <button onClick={onGoBack} className="text-indigo-400 hover:underline font-bold cursor-pointer bg-transparent border-none">
           Zarejestruj się

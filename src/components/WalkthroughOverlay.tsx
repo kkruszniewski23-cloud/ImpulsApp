@@ -135,7 +135,7 @@ export const WalkthroughOverlay: React.FC = () => {
           </div>
 
           {/* Message */}
-          <p className="text-xs text-slate-350 leading-relaxed mb-4">
+          <p className="text-xs text-slate-300 leading-relaxed mb-4">
             {step.message}
           </p>
 

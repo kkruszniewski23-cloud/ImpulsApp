@@ -385,7 +385,7 @@ export default function UserProfileModal({
 
           {/* PRIVACY / FRIENDSHIP ACTIONS PANEL */}
           {!isOwnProfile && (
-            <div className="p-4 rounded-2xl bg-slate-950/60 border border-slate-855 border-slate-800 text-center space-y-3 shrink-0">
+            <div className="p-4 rounded-2xl bg-slate-950/60 border border-slate-800 text-center space-y-3 shrink-0">
               {isFriend ? (
                 <div className="flex flex-col items-center gap-2">
                   <span className="text-xs text-emerald-400 font-bold flex items-center gap-1.5">
@@ -510,7 +510,7 @@ export default function UserProfileModal({
               )}
             </div>
             {(!isOwnProfile && !isFriend) && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center text-center p-4 bg-slate-955/40 bg-slate-950/40 rounded-[24px] border border-slate-850/20 backdrop-blur-xs">
+              <div className="absolute inset-0 flex flex-col items-center justify-center text-center p-4 bg-slate-950/40 rounded-[24px] border border-slate-850/20 backdrop-blur-xs">
                 <Lock className="w-5 h-5 text-indigo-400 mb-1" />
                 <span className="text-[10px] font-black text-slate-300 font-mono uppercase tracking-wider">Zablokowane</span>
               </div>

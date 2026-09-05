@@ -646,7 +646,7 @@ function Community({
                   <p className="text-[10px] uppercase font-bold text-slate-500 tracking-wider font-mono">
                     Wyniki z bazy danych
                   </p>
-                  <span className="text-[9px] text-slate-550 font-mono">
+                  <span className="text-[9px] text-slate-500 font-mono">
                     {dbSearchResults.length > 0 
                       ? `Znaleziono: ${dbSearchResults.length}` 
                       : isDBSearchLoading ? "Wyszukiwanie..." : "Brak wyników"}
@@ -711,7 +711,7 @@ function Community({
                             <button
                               type="button"
                               onClick={() => onAcceptFriendRequest?.(u.nickname || "")}
-                              className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-555 text-white rounded-lg text-[9px] font-bold cursor-pointer transition-all"
+                              className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-[9px] font-bold cursor-pointer transition-all"
                             >
                               Zaakceptuj
                             </button>
@@ -788,7 +788,7 @@ function Community({
                               <button
                                 type="button"
                                 onClick={() => onAcceptFriendRequest?.(u.nickname || "")}
-                                className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-555 text-white rounded-lg text-[9px] font-bold cursor-pointer transition-all"
+                                className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-[9px] font-bold cursor-pointer transition-all"
                               >
                                 Zaakceptuj
                               </button>
@@ -848,7 +848,7 @@ function Community({
                   return (
                     <div key={`${reqNickname}-${index}`} className="flex items-center justify-between p-3.5 bg-slate-950 border border-slate-800 rounded-xl hover:border-indigo-500/20 transition-all">
                       <div className="flex items-center gap-2.5">
-                        <div className="w-9 h-9 rounded-full overflow-hidden bg-indigo-905/30 text-indigo-300 font-bold border border-indigo-500/20 flex items-center justify-center text-xs">
+                        <div className="w-9 h-9 rounded-full overflow-hidden bg-indigo-900/30 text-indigo-300 font-bold border border-indigo-500/20 flex items-center justify-center text-xs">
                           {reqAvatarUrl ? (
                             <CachedImage 
                               src={reqAvatarUrl} 
@@ -997,7 +997,7 @@ function Community({
                         onClick={() => onViewUserProfile?.(dbProfile.nickname || dbProfile.name)}
                         className="flex items-center gap-2.5 min-w-0 cursor-pointer group/friend bg-transparent border-0 p-0 text-left"
                       >
-                        <div className="w-8 h-8 rounded-full overflow-hidden bg-gradient-to-tr from-indigo-550/30 to-slate-850 text-indigo-300 font-bold border border-indigo-500/10 text-xs flex items-center justify-center shrink-0">
+                        <div className="w-8 h-8 rounded-full overflow-hidden bg-gradient-to-tr from-indigo-500/30 to-slate-850 text-indigo-300 font-bold border border-indigo-500/10 text-xs flex items-center justify-center shrink-0">
                           {dbProfile.avatarUrl ? (
                             <CachedImage 
                               src={dbProfile.avatarUrl} 
@@ -1215,7 +1215,7 @@ function Community({
                               {rx.label}
                               <span className="text-[9px] text-indigo-400/80 font-bold font-mono">({rx.xpLabel} XP)</span>
                             </span>
-                            <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-md bg-slate-900 border border-slate-850 text-slate-350">{count}</span>
+                            <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-md bg-slate-900 border border-slate-850 text-slate-400">{count}</span>
                           </button>
                         );
                       })}
@@ -1411,7 +1411,7 @@ function Community({
                   onChange={(e) => setNewPostText(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-800/80 rounded-xl p-3.5 text-xs text-white focus:outline-none focus:border-indigo-500 placeholder-slate-600 resize-none h-28"
                 />
-                <div className="text-[10px] text-slate-505 text-slate-500 text-right mt-1 font-mono">
+                <div className="text-[10px] text-slate-500 text-right mt-1 font-mono">
                   {newPostText.length}/500 znaków
                 </div>
               </div>
@@ -1486,7 +1486,7 @@ function Community({
                     key={option}
                     className={`flex items-center justify-between p-3 rounded-xl border transition-all cursor-pointer ${
                       reportReason === option
-                        ? "bg-red-500/10 border-red-550/40 border-red-500 text-white"
+                        ? "bg-red-500/10 border-red-500 text-white"
                         : "bg-slate-950/50 border-slate-800/80 text-slate-400 hover:bg-slate-950 hover:border-slate-700 hover:text-slate-200"
                     }`}
                   >

@@ -23,7 +23,7 @@ function GoogleAuthErrorModal({ errorDetail, onClose }: GoogleAuthErrorModalProp
             </div>
             <div>
               <h3 className="text-base font-bold text-white">Logowanie Google / Gmail</h3>
-              <p className="text-[10px] text-slate-450 text-slate-400">Pomoc w rozwiązaniu błędu autoryzacji</p>
+              <p className="text-[10px] text-slate-400">Pomoc w rozwiązaniu błędu autoryzacji</p>
             </div>
           </div>
           <button

@@ -76,23 +76,6 @@ interface FirestoreDuel {
   disputeReportedBy?: string;
 }
 
-// Format milliseconds remaining to Polish description of time
-const getRemainingTimeText = (ms: number) => {
-  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-
-  if (hours > 0) {
-    return `${hours} godz. ${minutes} min.`;
-  }
-  if (minutes > 0) {
-    return `${minutes} min. ${seconds} sek.`;
-  }
-  return `${seconds} sek.`;
-};
-
-
 interface DuelsScreenProps {
   userXp: number;
   onOpenNotifications: (text: string) => void;
@@ -103,16 +86,6 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
   const [activeDuels, setActiveDuels] = useState<FirestoreDuel[]>([]);
   const [myCompletedDuels, setMyCompletedDuels] = useState<FirestoreDuel[]>([]);
   const [friendsDuels, setFriendsDuels] = useState<FirestoreDuel[]>([]);
-
-  // Clock state to handle ticking countdowns
-  const [now, setNow] = useState<Date>(new Date());
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setNow(new Date());
-    }, 1000);
-    return () => clearInterval(timer);
-  }, []);
 
   // Modal State
   const [showRaiseModal, setShowRaiseModal] = useState<boolean>(false);
@@ -218,15 +191,6 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
       unsubscribeFriends();
     };
   }, []);
-
-  const getCategoryForChallenge = (challenge: string): string => {
-    if (challenge.includes("książki") || challenge.includes("Czytanie")) return "Edukacja";
-    if (challenge.includes("Trening") || challenge.includes("siłowy")) return "Sport";
-    if (challenge.includes("Medytacja") || challenge.includes("oddechowe")) return "Uważność";
-    if (challenge.includes("skupieniu") || challenge.includes("Deep Work")) return "Praca";
-    if (challenge.includes("prysznic") || challenge.includes("hartujący")) return "Dyscyplina";
-    return "Rozwój";
-  };
 
   // Helper function to update opponent XP
   // Every action below is now a call to a Cloud Function (resolveDuelAction)
@@ -454,7 +418,6 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
 
             const myName = myLiveUser?.name || (isPlayer1 ? duel.player1Name : duel.player2Name);
 
-            const myNickname = myLiveUser?.nickname || (isPlayer1 ? duel.player1Nickname : duel.player2Nickname);
             const myAvatar = myLiveUser?.avatarUrl || (isPlayer1 ? duel.player1Avatar : duel.player2Avatar);
             const myLevel = isPlayer1 ? duel.player1Level : duel.player2Level;
             const myStreak = isPlayer1 ? duel.player1Streak : duel.player2Streak;

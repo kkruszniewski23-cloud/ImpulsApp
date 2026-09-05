@@ -389,7 +389,7 @@ export default function ActivityHeatmap({ history = [], stats }: ActivityHeatmap
                     let colorClass = "bg-slate-850/40 border border-slate-800/40 hover:bg-slate-700/60";
                     if (isCompleted) {
                       colorClass = isGolden
-                        ? "bg-gradient-to-br from-amber-400 to-yellow-500 border border-amber-300 shadow-sm shadow-amber-400/20 hover:from-amber-300 hover:to-yellow-450 scale-105"
+                        ? "bg-gradient-to-br from-amber-400 to-yellow-500 border border-amber-300 shadow-sm shadow-amber-400/20 hover:from-amber-300 hover:to-yellow-400 scale-105"
                         : "bg-emerald-500 border border-emerald-400 shadow-sm shadow-emerald-500/15 hover:bg-emerald-400 scale-105";
                     }
 

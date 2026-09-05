@@ -12,8 +12,6 @@ interface LeagueUser {
   avatarUrl?: string;
   photoURL?: string;
   photoUrl?: string;
-  profilePicture?: string;
-  avatar?: string;
   weeklyXp: number;
   leagueTier: string;
   leagueGroupId: string;
@@ -45,7 +43,7 @@ const TIER_META: Record<string, { name: string; gradient: string; border: string
   },
   GOLD: {
     name: "Złota Liga",
-    gradient: "from-amber-400 via-yellow-550 to-amber-600",
+    gradient: "from-amber-400 via-yellow-500 to-amber-600",
     border: "border-amber-500/40",
     bg: "bg-amber-500/15",
     text: "text-amber-400",
@@ -186,8 +184,6 @@ function LeagueScreen({ user, stats, onUpdateUserStats, onOpenNotifications }: L
             avatarUrl: data.avatarUrl || "",
             photoURL: data.photoURL || "",
             photoUrl: data.photoUrl || "",
-            profilePicture: data.profilePicture || "",
-            avatar: data.avatar || "",
             weeklyXp: data.weeklyXp || 0,
             leagueTier: data.leagueTier || myTier,
             leagueGroupId: data.leagueGroupId || myGroupId,
@@ -207,8 +203,6 @@ function LeagueScreen({ user, stats, onUpdateUserStats, onOpenNotifications }: L
             avatarUrl: user.avatarUrl || "",
             photoURL: anyUser.photoURL || "",
             photoUrl: anyUser.photoUrl || "",
-            profilePicture: anyUser.profilePicture || "",
-            avatar: anyUser.avatar || "",
             weeklyXp: myWeeklyXp,
             leagueTier: myTier,
             leagueGroupId: myGroupId,
@@ -239,8 +233,6 @@ function LeagueScreen({ user, stats, onUpdateUserStats, onOpenNotifications }: L
               avatarUrl: data.avatarUrl || "",
               photoURL: data.photoURL || "",
               photoUrl: data.photoUrl || "",
-              profilePicture: data.profilePicture || "",
-              avatar: data.avatar || "",
               weeklyXp: data.weeklyXp || 0,
               leagueTier: data.leagueTier || myTier,
               leagueGroupId: data.leagueGroupId || myGroupId,
@@ -407,11 +399,7 @@ function LeagueScreen({ user, stats, onUpdateUserStats, onOpenNotifications }: L
               const isMe = leagueUser.id === currentUserUid;
               const { style, icon } = getRowStylesAndBanners(index, isMe);
 
-              // Broaden the image field extraction
-              const avatarSource = leagueUser.photoURL || leagueUser.avatarUrl || leagueUser.photoUrl || leagueUser.profilePicture || leagueUser.avatar || null;
-
-              // Implement Debugging Console Logs
-              console.log('Avatar check for user:', leagueUser.name, 'URL found:', avatarSource);
+              const avatarSource = leagueUser.photoURL || leagueUser.avatarUrl || leagueUser.photoUrl || null;
 
               return (
                 <React.Fragment key={leagueUser.id}>

@@ -4134,7 +4134,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-105 flex flex-col md:flex-row items-center justify-center font-sans">
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col md:flex-row items-center justify-center font-sans">
       
       {/* Side marketing text panel for wide desktop screens */}
       <div className="hidden lg:flex flex-col max-w-sm p-8 mr-8 space-y-4 font-sans">
@@ -4143,7 +4143,7 @@ export default function App() {
           <span className="text-xs font-bold text-yellow-500 uppercase tracking-wider">Aplikacja Impuls</span>
         </div>
         <h1 className="text-4xl font-extrabold tracking-tight text-white leading-tight">
-          Rozvijaj się z wyzwaniami <span className="bg-clip-text text-transparent bg-gradient-to-r from-indigo-400 via-purple-400 to-cyan-405 font-black uppercase tracking-wide">Impuls</span>
+          Rozvijaj się z wyzwaniami <span className="bg-clip-text text-transparent bg-gradient-to-r from-indigo-400 via-purple-400 to-cyan-400 font-black uppercase tracking-wide">Impuls</span>
         </h1>
         <p className="text-sm text-slate-400 leading-relaxed font-sans">
           Zbuduj potężne, trwałe nawyki każdego dnia w oparciu o spersonalizowany plan rozwoju. Rywalizuj, udostępniaj wpisy odpowiedzialności i pnij się w rankingach społeczności rówieśniczej.
@@ -4508,7 +4508,7 @@ export default function App() {
                           activeTab === "admin" ? "text-red-400" : "hover:text-slate-200"
                         }`}
                       >
-                        <Shield className={`w-5 h-5 ${activeTab === "admin" ? "text-red-400 fill-red-450/20" : ""}`} />
+                        <Shield className={`w-5 h-5 ${activeTab === "admin" ? "text-red-400 fill-red-400/20" : ""}`} />
                         <span className="text-[10px] font-bold">Admin</span>
                       </button>
                     )}
@@ -4682,7 +4682,7 @@ export default function App() {
                             setShowShareReflectionModal(false);
                             setLastFinishedChallenge(null);
                           }}
-                          className="w-full py-3 rounded-full bg-indigo-600 hover:bg-indigo-550 text-white font-bold text-xs tracking-wider uppercase cursor-pointer transition-all shadow-md text-center"
+                          className="w-full py-3 rounded-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs tracking-wider uppercase cursor-pointer transition-all shadow-md text-center"
                         >
                           Opublikuj i podziel się wpisem 🚀
                         </button>

@@ -1081,7 +1081,7 @@ function ProfileView({
                       : "text-slate-700"
                   }`} />
                 </div>
-                <span className={`text-[8px] font-mono font-bold ${isLit ? "text-orange-400" : "text-slate-650 text-slate-500"}`}>
+                <span className={`text-[8px] font-mono font-bold ${isLit ? "text-orange-400" : "text-slate-500"}`}>
                   Dzień {dayNum}
                 </span>
               </div>
@@ -1662,7 +1662,7 @@ function ProfileView({
             setDeleteStep(1);
             setShowDeleteModal(true);
           }}
-          className="w-full py-2.5 rounded-xl border border-red-500/30 hover:border-red-500 hover:bg-red-550/10 text-red-500 hover:text-red-400 text-xs font-bold text-center cursor-pointer transition-all uppercase"
+          className="w-full py-2.5 rounded-xl border border-red-500/30 hover:border-red-500 hover:bg-red-500/10 text-red-500 hover:text-red-400 text-xs font-bold text-center cursor-pointer transition-all uppercase"
         >
           Usuń konto
         </button>

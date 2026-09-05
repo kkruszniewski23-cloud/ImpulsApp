@@ -265,7 +265,7 @@ export default function EmailConfirmation({ email, onConfirmSuccess, onBackToReg
                 <p className="font-bold text-indigo-400 flex items-center gap-1.5">
                   🔧 Jak to naprawić w Twojej konsoli:
                 </p>
-                <ol className="list-decimal pl-4 space-y-1 text-slate-450 text-slate-400">
+                <ol className="list-decimal pl-4 space-y-1 text-slate-400">
                   <li>
                     Przejdź do: <a href="https://console.firebase.google.com/" target="_blank" rel="noopener noreferrer" className="text-indigo-400 hover:underline font-bold">konsoli Firebase</a> i wybierz swój projekt.
                   </li>

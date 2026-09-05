@@ -13,34 +13,20 @@ import {
 } from "firebase/firestore";
 import { db, auth, functions, handleFirestoreError, OperationType } from "../firebase";
 import { httpsCallable } from "firebase/functions";
-import { 
-  Shield, 
-  Trash2, 
-  Ban, 
-  ThumbsUp, 
-  AlertTriangle, 
-  Eye, 
-  Loader, 
-  Swords, 
-  Check, 
-  X, 
-  RotateCcw 
+import { Report } from "../types";
+import {
+  Shield,
+  Trash2,
+  Ban,
+  ThumbsUp,
+  AlertTriangle,
+  Eye,
+  Loader,
+  Swords,
+  Check,
+  X,
+  RotateCcw
 } from "lucide-react";
-
-interface Report {
-  id: string;
-  reportedPostId: string;
-  reporterId: string;
-  reportedBy: string;
-  reporterName: string;
-  reason: string;
-  explanation: string;
-  status: string;
-  postContent: string;
-  postAuthor: string;
-  authorOfPostId: string;
-  createdAt: any;
-}
 
 interface FirestoreDuel {
   id: string;
@@ -672,7 +658,7 @@ function DuelsManager({ onOpenNotifications }: { onOpenNotifications: (msg: stri
                         referrerPolicy="no-referrer"
                       />
                     ) : (
-                      <div className="w-10 h-10 rounded-full bg-rose-650/20 border-2 border-rose-500 flex items-center justify-center text-white font-black text-sm uppercase">
+                      <div className="w-10 h-10 rounded-full bg-rose-500/20 border-2 border-rose-500 flex items-center justify-center text-white font-black text-sm uppercase">
                         {p2Name.charAt(0)}
                       </div>
                     )}

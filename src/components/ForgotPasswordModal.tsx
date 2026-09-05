@@ -159,7 +159,7 @@ export default function ForgotPasswordModal({ isOpen, onClose, triggerAlert }: F
             <button
               type="submit"
               disabled={isLoading || !email.trim() || !nickname.trim()}
-              className="flex-1 py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-550 text-white font-bold text-center text-xs tracking-wider uppercase shadow-lg shadow-indigo-500/10 cursor-pointer transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="flex-1 py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-center text-xs tracking-wider uppercase shadow-lg shadow-indigo-500/10 cursor-pointer transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isLoading ? (
                 <>
