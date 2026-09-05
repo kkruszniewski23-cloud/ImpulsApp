@@ -1,0 +1,67 @@
+{
+  "onboarding": {
+    "stepIndicator": "Krok {{step}} z 3",
+    "stepLabel": {
+      "1": "Przesiew zainteresowań",
+      "2": "Konfiguracja celów",
+      "3": "Rejestracja profilu"
+    },
+    "backToLogin": "← Wyjdź do ekranu logowania",
+    "back": "← Wróć",
+    "next": "Dalej",
+    "step1": {
+      "title": "Co Cię interesuje?",
+      "subtitle": "Wybierz zainteresowania — dopasujemy do nich Twoje codzienne wyzwania.",
+      "hintNone": "Wybierz co najmniej 1 zainteresowanie",
+      "hintCount": "Wybrano zainteresowań: {{count}}"
+    },
+    "step2": {
+      "title": "Jakie masz cele?",
+      "subtitle": "Wybierz wszystko, nad czym chcesz aktywnie popracować w tym miesiącu.",
+      "hintNone": "Wybierz przynajmniej 1 cel",
+      "hintCount": "Wybrano celów: {{count}}"
+    },
+    "step3": {
+      "title": "Prawie gotowe",
+      "subtitle": "Uzupełnij dane, aby stworzyć spersonalizowane konto i rozpocząć swoją drogę rozwoju.",
+      "nameLabel": "Twoje imię",
+      "nicknameLabel": "Twój pseudonim (nick)",
+      "nicknameHint": "tylko litery, cyfry i podkreślenia",
+      "nicknameChecking": "Sprawdzanie dostępności...",
+      "nicknameTooShort": "Nazwa użytkownika musi mieć co najmniej 3 znaki.",
+      "nicknameTaken": "Ta nazwa użytkownika jest już zajęta.",
+      "nicknamePermissionError": "Błąd uprawnień bazy danych. Sprawdź reguły Firebase.",
+      "nicknameCheckFailed": "Nie udało się zweryfikować nazwy użytkownika.",
+      "nicknameAvailable": "Nazwa jest dostępna!",
+      "emailLabel": "Adres email",
+      "passwordLabel": "Hasło",
+      "passwordHint": "Wymagana silna kombinacja",
+      "passwordPlaceholder": "Utwórz silne hasło",
+      "passwordStrengthTitle": "Bezpieczeństwo hasła:",
+      "passwordRuleLength": "Co najmniej 8 znaków ({{count}}/8)",
+      "passwordRuleUppercase": "Co najmniej jedna duża litera (A-Z)",
+      "passwordRuleDigit": "Co najmniej jedna cyfra (0-9)",
+      "passwordRuleSpecial": "Co najmniej jeden znak specjalny (np. !@#$%^&*)",
+      "confirmPasswordLabel": "Powtórz hasło",
+      "confirmPasswordPlaceholder": "Wpisz hasło ponownie",
+      "passwordsMismatch": "Hasła nie są identyczne",
+      "passwordsMatch": "Zgodność potwierdzona ✓",
+      "ageRangeLabel": "Przedział wiekowy",
+      "difficultyLabel": "Poziom trudności wyzwań",
+      "difficultyXpInfoBold": "System premiowania XP:",
+      "difficultyXpInfo": "Wybrana trudność wpływa bezpośrednio na wielkość zdobywanego doświadczenia (XP). Wyższy poziom trudności daje większą stawkę punktową za wyzwania, przyspieszając zdobywanie kolejnych, nieograniczonych poziomów!",
+      "difficulty": {
+        "beginner": { "name": "Łatwy", "desc": "Budowanie podstaw — łagodne codzienne nawyki", "reward": "Zysk: ok. 50 XP" },
+        "intermediate": { "name": "Średni", "desc": "Stały rozwój — potrzebne prawdziwe zaangażowanie", "reward": "Zysk: ok. 75 XP" },
+        "advanced": { "name": "Zaawansowany", "desc": "Przekraczanie granic — znaczny codzienny wysiłek", "reward": "Zysk: ok. 100 XP" },
+        "expert": { "name": "Ekspert", "desc": "Maksymalne wyzwanie — dla naprawdę zdeterminowanych", "reward": "Zysk: ok. 135 XP" }
+      },
+      "consentPrefix": "Akceptuję",
+      "consentTerms": "Regulamin",
+      "consentAnd": "oraz",
+      "consentPrivacy": "Politykę Prywatności",
+      "consentSuffix": "aplikacji Impuls.",
+      "submit": "Utwórz konto i zacznij"
+    }
+  }
+}

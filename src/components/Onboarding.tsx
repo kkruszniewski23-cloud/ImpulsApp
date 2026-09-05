@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import { UserPreferences } from "../types";
 import { Briefcase, TrendingUp, DollarSign, Dumbbell, Clock, Heart, Users, Cpu, Palette, Flame, BookOpen, Key, ChevronRight, User, Mail, Phone, Lock, Eye, EyeOff, Loader, AlertCircle, CheckCircle2 } from "lucide-react";
 import { db } from "../firebase";
@@ -10,6 +11,7 @@ interface OnboardingProps {
 }
 
 export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingProps) {
+  const { t } = useTranslation();
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [selectedInterests, setSelectedInterests] = useState<string[]>([]);
   const [selectedGoals, setSelectedGoals] = useState<string[]>([]);
@@ -46,7 +48,7 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
     if (!normalized || normalized.length < 3) {
       setIsCheckingNickname(false);
       setIsNicknameTaken(false);
-      setNicknameError(normalized.length > 0 ? "Nazwa użytkownika musi mieć co najmniej 3 znaki." : "");
+      setNicknameError(normalized.length > 0 ? t("onboarding.step3.nicknameTooShort") : "");
       setNicknameSuccess("");
       return;
     }
@@ -61,19 +63,19 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
         const isUnique = await checkNicknameUnique(normalized);
         if (!isUnique) {
           setIsNicknameTaken(true);
-          setNicknameError("Ta nazwa użytkownika jest już zajęta.");
+          setNicknameError(t("onboarding.step3.nicknameTaken"));
           setNicknameSuccess("");
         } else {
           setIsNicknameTaken(false);
           setNicknameError("");
-          setNicknameSuccess("Nazwa jest dostępna!");
+          setNicknameSuccess(t("onboarding.step3.nicknameAvailable"));
         }
       } catch (error: any) {
         console.error("FIREBASE NICKNAME CHECK ERROR:", error?.code, error?.message);
         if (error?.code === "permission-denied") {
-          setNicknameError("Błąd uprawnień bazy danych. Sprawdź reguły Firebase.");
+          setNicknameError(t("onboarding.step3.nicknamePermissionError"));
         } else {
-          setNicknameError("Nie udało się zweryfikować nazwy użytkownika.");
+          setNicknameError(t("onboarding.step3.nicknameCheckFailed"));
         }
       } finally {
         setIsCheckingNickname(false);
@@ -81,7 +83,7 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
     }, 500);
 
     return () => clearTimeout(delayDebounceFn);
-  }, [nickname]);
+  }, [nickname, t]);
 
   // Walidacja haseł w czasie rzeczywistym
   const hasMinLength = password.length >= 8;
@@ -148,9 +150,9 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
       {/* Progress Bar / Indicator */}
       <div className="pt-6 px-6">
         <div className="flex justify-between text-xs text-slate-400 mb-2">
-          <span>Krok {step} z 3</span>
+          <span>{t("onboarding.stepIndicator", { step })}</span>
           <span className="font-mono text-indigo-400 font-semibold">
-            {step === 1 ? "Przesiew zainteresowań" : step === 2 ? "Konfiguracja celów" : "Rejestracja profilu"}
+            {t(`onboarding.stepLabel.${step}`)}
           </span>
         </div>
         <div className="h-1 bg-slate-800 rounded-full overflow-hidden">
@@ -172,15 +174,15 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
                   onClick={onBackToWelcome}
                   className="text-xs text-slate-400 hover:text-white cursor-pointer bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-lg flex items-center gap-1 font-sans"
                 >
-                  &larr; Wyjdź do ekranu logowania
+                  {t("onboarding.backToLogin")}
                 </button>
               </div>
             )}
             <h2 id="q-interests-title" className="text-2xl font-bold tracking-tight text-white mb-2 font-sans">
-              Co Cię interesuje?
+              {t("onboarding.step1.title")}
             </h2>
             <p className="text-sm text-slate-400 mb-6">
-              Wybierz zainteresowania — dopasujemy do nich Twoje codzienne wyzwania.
+              {t("onboarding.step1.subtitle")}
             </p>
 
             <div className="grid grid-cols-2 gap-3">
@@ -209,9 +211,9 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
 
           <div className="mt-8 pt-4 border-t border-slate-900">
             <div className="text-xs text-slate-500 mb-3 text-center">
-              {selectedInterests.length === 0 
-                ? "Wybierz co najmniej 1 zainteresowanie" 
-                : `Wybrano zainteresowań: ${selectedInterests.length}`}
+              {selectedInterests.length === 0
+                ? t("onboarding.step1.hintNone")
+                : t("onboarding.step1.hintCount", { count: selectedInterests.length })}
             </div>
             <button
               id="next-step-1"
@@ -219,12 +221,12 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
               disabled={selectedInterests.length === 0}
               onClick={() => setStep(2)}
               className={`w-full flex items-center justify-center gap-2 py-4 rounded-xl font-semibold text-base transition-all duration-300 ${
-                selectedInterests.length > 0 
-                  ? "bg-white text-slate-950 hover:bg-indigo-50 shadow-lg shadow-indigo-500/10 cursor-pointer" 
+                selectedInterests.length > 0
+                  ? "bg-white text-slate-950 hover:bg-indigo-50 shadow-lg shadow-indigo-500/10 cursor-pointer"
                   : "bg-slate-800 text-slate-500 cursor-not-allowed"
               }`}
             >
-              Dalej <ChevronRight className="w-5 h-5" />
+              {t("onboarding.next")} <ChevronRight className="w-5 h-5" />
             </button>
           </div>
         </div>
@@ -239,14 +241,14 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
                 onClick={() => setStep(1)} 
                 className="text-slate-400 hover:text-white text-xs cursor-pointer"
               >
-                &larr; Wróć
+                {t("onboarding.back")}
               </button>
             </div>
             <h2 id="q-goals-title" className="text-2xl font-bold tracking-tight text-white mb-2">
-              Jakie masz cele?
+              {t("onboarding.step2.title")}
             </h2>
             <p className="text-sm text-slate-400 mb-6">
-              Wybierz wszystko, nad czym chcesz aktywnie popracować w tym miesiącu.
+              {t("onboarding.step2.subtitle")}
             </p>
 
             <div className="flex flex-col gap-3">
@@ -282,9 +284,9 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
 
           <div className="mt-8 pt-4 border-t border-slate-900">
             <div className="text-xs text-slate-500 mb-3 text-center">
-              {selectedGoals.length === 0 
-                ? "Wybierz przynajmniej 1 cel" 
-                : `Wybrano celów: ${selectedGoals.length}`}
+              {selectedGoals.length === 0
+                ? t("onboarding.step2.hintNone")
+                : t("onboarding.step2.hintCount", { count: selectedGoals.length })}
             </div>
             <button
               id="next-step-2"
@@ -292,12 +294,12 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
               disabled={selectedGoals.length === 0}
               onClick={() => setStep(3)}
               className={`w-full flex items-center justify-center gap-2 py-4 rounded-xl font-semibold text-base transition-all duration-300 ${
-                selectedGoals.length > 0 
-                  ? "bg-white text-slate-950 hover:bg-slate-50 shadow-lg cursor-pointer" 
+                selectedGoals.length > 0
+                  ? "bg-white text-slate-950 hover:bg-slate-50 shadow-lg cursor-pointer"
                   : "bg-slate-800 text-slate-500 cursor-not-allowed"
               }`}
             >
-              Dalej <ChevronRight className="w-5 h-5" />
+              {t("onboarding.next")} <ChevronRight className="w-5 h-5" />
             </button>
           </div>
         </div>
@@ -311,21 +313,21 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
               onClick={() => setStep(2)} 
               className="text-slate-400 hover:text-white text-xs cursor-pointer"
             >
-              &larr; Wróć
+              {t("onboarding.back")}
             </button>
           </div>
           <h2 id="register-title" className="text-2xl font-bold tracking-tight text-white mb-1">
-            Prawie gotowe
+            {t("onboarding.step3.title")}
           </h2>
           <p className="text-sm text-slate-400 mb-5">
-            Uzupełnij dane, aby stworzyć spersonalizowane konto i rozpocząć swoją drogę rozwoju.
+            {t("onboarding.step3.subtitle")}
           </p>
 
           <form onSubmit={(e) => { e.preventDefault(); }} className="space-y-4 flex-1">
             {/* Name */}
             <div>
               <label htmlFor="input-name" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
-                Twoje imię
+                {t("onboarding.step3.nameLabel")}
               </label>
               <div className="relative">
                 <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4.5 h-4.5 text-slate-500" />
@@ -344,8 +346,8 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
             {/* Nickname */}
             <div>
               <label htmlFor="input-nickname" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5 flex items-center justify-between">
-                <span>Twój pseudonim (nick)</span>
-                <span className="text-[10px] text-slate-500 lowercase font-mono">tylko litery, cyfry i podkreślenia</span>
+                <span>{t("onboarding.step3.nicknameLabel")}</span>
+                <span className="text-[10px] text-slate-500 lowercase font-mono">{t("onboarding.step3.nicknameHint")}</span>
               </label>
               <div className="relative">
                 <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4.5 h-4.5 text-indigo-400" />
@@ -363,7 +365,7 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
               {isCheckingNickname && (
                 <div className="flex items-center gap-1.5 mt-1.5 text-xs text-slate-400 font-mono">
                   <Loader className="w-3.5 h-3.5 animate-spin text-indigo-400" />
-                  <span>Sprawdzanie dostępności...</span>
+                  <span>{t("onboarding.step3.nicknameChecking")}</span>
                 </div>
               )}
               {!isCheckingNickname && nicknameError && (
@@ -383,7 +385,7 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
             {/* Email */}
             <div>
               <label htmlFor="input-email" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
-                Adres email
+                {t("onboarding.step3.emailLabel")}
               </label>
               <div className="relative">
                 <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4.5 h-4.5 text-slate-500" />
@@ -402,8 +404,8 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
             {/* Password */}
             <div>
               <label htmlFor="input-password" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5 flex justify-between">
-                <span>Hasło</span>
-                <span className="text-[10px] text-slate-500 font-mono">Wymagana silna kombinacja</span>
+                <span>{t("onboarding.step3.passwordLabel")}</span>
+                <span className="text-[10px] text-slate-500 font-mono">{t("onboarding.step3.passwordHint")}</span>
               </label>
               <div className="relative">
                 <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4.5 h-4.5 text-slate-500" />
@@ -411,7 +413,7 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
                   id="input-password"
                   type={showPassword ? "text" : "password"}
                   required
-                  placeholder="Utwórz silne hasło"
+                  placeholder={t("onboarding.step3.passwordPlaceholder")}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   className="w-full pl-11 pr-11 py-3 bg-slate-900 border border-slate-800 rounded-xl text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 transition-all text-white placeholder-slate-600"
@@ -429,22 +431,22 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
               {/* Dynamic Real-time strength check list */}
               {password.length > 0 && (
                 <div className="mt-2.5 p-3 rounded-xl bg-slate-900/30 border border-slate-900/60 space-y-1.5 text-[11px] font-sans">
-                  <div className="text-[10px] uppercase font-bold tracking-wider text-slate-500 mb-1">Bezpieczeństwo hasła:</div>
+                  <div className="text-[10px] uppercase font-bold tracking-wider text-slate-500 mb-1">{t("onboarding.step3.passwordStrengthTitle")}</div>
                   <div className="flex items-center gap-2">
                     <span id="chk-length" className={`w-2 h-2 rounded-full ${hasMinLength ? "bg-emerald-500 animate-pulse" : "bg-red-500"}`} />
-                    <span className={hasMinLength ? "text-slate-300" : "text-slate-500"}>Co najmniej 8 znaków ({password.length}/8)</span>
+                    <span className={hasMinLength ? "text-slate-300" : "text-slate-500"}>{t("onboarding.step3.passwordRuleLength", { count: password.length })}</span>
                   </div>
                   <div className="flex items-center gap-2">
                     <span id="chk-uppercase" className={`w-2 h-2 rounded-full ${hasUppercase ? "bg-emerald-500 animate-pulse" : "bg-red-500"}`} />
-                    <span className={hasUppercase ? "text-slate-300" : "text-slate-500"}>Co najmniej jedna duża litera (A-Z)</span>
+                    <span className={hasUppercase ? "text-slate-300" : "text-slate-500"}>{t("onboarding.step3.passwordRuleUppercase")}</span>
                   </div>
                   <div className="flex items-center gap-2">
                     <span id="chk-digit" className={`w-2 h-2 rounded-full ${hasDigit ? "bg-emerald-500 animate-pulse" : "bg-red-500"}`} />
-                    <span className={hasDigit ? "text-slate-300" : "text-slate-500"}>Co najmniej jedna cyfra (0-9)</span>
+                    <span className={hasDigit ? "text-slate-300" : "text-slate-500"}>{t("onboarding.step3.passwordRuleDigit")}</span>
                   </div>
                   <div className="flex items-center gap-2">
                     <span id="chk-special" className={`w-2 h-2 rounded-full ${hasSpecialChar ? "bg-emerald-500 animate-pulse" : "bg-red-500"}`} />
-                    <span className={hasSpecialChar ? "text-slate-300" : "text-slate-500"}>Co najmniej jeden znak specjalny (np. !@#$%^&*)</span>
+                    <span className={hasSpecialChar ? "text-slate-300" : "text-slate-500"}>{t("onboarding.step3.passwordRuleSpecial")}</span>
                   </div>
                 </div>
               )}
@@ -453,12 +455,12 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
             {/* Confirm Password */}
             <div>
               <label htmlFor="input-confirm-password" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5 flex justify-between">
-                <span>Powtórz hasło</span>
+                <span>{t("onboarding.step3.confirmPasswordLabel")}</span>
                 {confirmPassword.length > 0 && !passwordsMatch && (
-                  <span className="text-[10px] text-red-400 font-semibold font-mono">Hasła nie są identyczne</span>
+                  <span className="text-[10px] text-red-400 font-semibold font-mono">{t("onboarding.step3.passwordsMismatch")}</span>
                 )}
                 {confirmPassword.length > 0 && passwordsMatch && (
-                  <span className="text-[10px] text-emerald-400 font-semibold font-mono">Zgodność potwierdzona ✓</span>
+                  <span className="text-[10px] text-emerald-400 font-semibold font-mono">{t("onboarding.step3.passwordsMatch")}</span>
                 )}
               </label>
               <div className="relative">
@@ -467,7 +469,7 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
                   id="input-confirm-password"
                   type={showConfirmPassword ? "text" : "password"}
                   required
-                  placeholder="Wpisz hasło ponownie"
+                  placeholder={t("onboarding.step3.confirmPasswordPlaceholder")}
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   className={`w-full pl-11 pr-11 py-3 bg-slate-900 border rounded-xl text-sm focus:outline-none transition-all text-white placeholder-slate-600 ${
@@ -497,7 +499,7 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
                   pairing instead of htmlFor (which would have nothing valid
                   to point to). */}
               <div id="lbl-age" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
-                Przedział wiekowy
+                {t("onboarding.step3.ageRangeLabel")}
               </div>
               <div role="group" aria-labelledby="lbl-age" className="grid grid-cols-3 gap-2">
                 {["Poniżej 18", "18-24", "25-34", "35-44", "45-54", "55+"].map((age) => (
@@ -521,18 +523,20 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
             {/* Difficulty Level with Details */}
             <div>
               <div id="lbl-diff" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">
-                Poziom trudności wyzwań
+                {t("onboarding.step3.difficultyLabel")}
               </div>
               <div className="p-3 bg-indigo-500/10 border border-indigo-500/20 rounded-xl mb-3 text-[11px] text-indigo-300 leading-normal">
-                ⚡ <strong>System premiowania XP:</strong> Wybrana trudność wpływa bezpośrednio na wielkość zdobywanego doświadczenia (XP). Wyższy poziom trudności daje większą stawkę punktową za wyzwania, przyspieszając zdobywanie kolejnych, nieograniczonych poziomów!
+                ⚡ <strong>{t("onboarding.step3.difficultyXpInfoBold")}</strong> {t("onboarding.step3.difficultyXpInfo")}
               </div>
               <div role="group" aria-labelledby="lbl-diff" className="space-y-2">
-                {[
-                  { key: "beginner", name: "Łatwy", desc: "Budowanie podstaw — łagodne codzienne nawyki", reward: "Zysk: ok. 50 XP" },
-                  { key: "intermediate", name: "Średni", desc: "Stały rozwój — potrzebne prawdziwe zaangażowanie", reward: "Zysk: ok. 75 XP" },
-                  { key: "advanced", name: "Zaawansowany", desc: "Przekraczanie granic — znaczny codzienny wysiłek", reward: "Zysk: ok. 100 XP" },
-                  { key: "expert", name: "Ekspert", desc: "Maksymalne wyzwanie — dla naprawdę zdeterminowanych", reward: "Zysk: ok. 135 XP" }
-                ].map((diffLevel) => (
+                {(["beginner", "intermediate", "advanced", "expert"] as const).map((diffKey) => {
+                  const diffLevel = {
+                    key: diffKey,
+                    name: t(`onboarding.step3.difficulty.${diffKey}.name`),
+                    desc: t(`onboarding.step3.difficulty.${diffKey}.desc`),
+                    reward: t(`onboarding.step3.difficulty.${diffKey}.reward`)
+                  };
+                  return (
                   <button
                     key={diffLevel.key}
                     id={`diff-btn-${diffLevel.key}`}
@@ -559,7 +563,8 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
                       <div className="text-xs text-slate-400 leading-snug">{diffLevel.desc}</div>
                     </div>
                   </button>
-                ))}
+                  );
+                })}
               </div>
             </div>
 
@@ -575,7 +580,7 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
                 className="mt-0.5 w-4 h-4 rounded border-slate-700 bg-slate-900 accent-indigo-500 cursor-pointer flex-shrink-0"
               />
               <span className="text-xs text-slate-400 leading-relaxed">
-                Akceptuję{" "}
+                {t("onboarding.step3.consentPrefix")}{" "}
                 <a
                   href="https://impulsapp.pl/regulamin.html"
                   target="_blank"
@@ -583,9 +588,9 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
                   onClick={(e) => e.stopPropagation()}
                   className="text-indigo-400 font-semibold hover:underline"
                 >
-                  Regulamin
+                  {t("onboarding.step3.consentTerms")}
                 </a>{" "}
-                oraz{" "}
+                {t("onboarding.step3.consentAnd")}{" "}
                 <a
                   href="https://impulsapp.pl/polityka-prywatnosci.html"
                   target="_blank"
@@ -593,9 +598,9 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
                   onClick={(e) => e.stopPropagation()}
                   className="text-indigo-400 font-semibold hover:underline"
                 >
-                  Politykę Prywatności
+                  {t("onboarding.step3.consentPrivacy")}
                 </a>{" "}
-                aplikacji Impuls.
+                {t("onboarding.step3.consentSuffix")}
               </span>
             </label>
 
@@ -650,7 +655,7 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
                     : "bg-slate-800 text-slate-500 cursor-not-allowed"
                 }`}
               >
-                Utwórz konto i zacznij
+                {t("onboarding.step3.submit")}
               </button>
             </div>
           </form>
