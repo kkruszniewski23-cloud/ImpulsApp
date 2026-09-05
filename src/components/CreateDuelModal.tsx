@@ -307,7 +307,7 @@ export default function CreateDuelModal({
           {/* Opponent Input */}
           <div className="space-y-3">
             <div className="space-y-1.5">
-              <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest font-mono">
+              <label htmlFor="duel-opponent-search" className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest font-mono">
                 🔍 Szukaj znajomego do pojedynku
               </label>
               <div className="relative">
@@ -315,6 +315,7 @@ export default function CreateDuelModal({
                   <Search className="w-4 h-4 text-slate-500" />
                 </span>
                 <input
+                  id="duel-opponent-search"
                   type="text"
                   placeholder="Wpisz imię lub nick..."
                   value={searchQuery}
@@ -325,10 +326,12 @@ export default function CreateDuelModal({
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest font-mono">
+              {/* audit H5: labels a list of buttons, not one input -- heading
+                  + role="group"/aria-labelledby instead of htmlFor. */}
+              <div id="lbl-duel-friend-list" className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest font-mono">
                 👥 Wybierz rywala z listy znajomych
-              </label>
-              <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1 scrollbar-thin">
+              </div>
+              <div role="group" aria-labelledby="lbl-duel-friend-list" className="max-h-36 overflow-y-auto space-y-1.5 pr-1 scrollbar-thin">
                 {filteredFriends.length > 0 ? (
                   filteredFriends.map((friend) => {
                     const isSelected = newDuelOpponent.toLowerCase() === friend.nickname.toLowerCase();
@@ -397,7 +400,7 @@ export default function CreateDuelModal({
           {/* Challenge Title */}
           <div className="space-y-1.5">
             <div className="flex justify-between items-center">
-              <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest font-mono">
+              <label htmlFor="duel-challenge-title" className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest font-mono">
                 🎯 Nazwa wyzwania rozwojowego
               </label>
               <span className="text-[10px] text-slate-500 font-mono">
@@ -405,6 +408,7 @@ export default function CreateDuelModal({
               </span>
             </div>
             <input
+              id="duel-challenge-title"
               type="text"
               maxLength={60}
               placeholder="Wpisz własną nazwę wyzwania..."
@@ -489,10 +493,10 @@ export default function CreateDuelModal({
 
           {/* A. Duration Selector */}
           <div className="space-y-1.5">
-            <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest font-mono">
+            <div id="lbl-duel-duration" className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest font-mono">
               ⏱️ Czas trwania pojedynku
-            </label>
-            <div className="grid grid-cols-3 gap-2">
+            </div>
+            <div role="group" aria-labelledby="lbl-duel-duration" className="grid grid-cols-3 gap-2">
               {([1, 7, 30] as const).map((days) => (
                 <button
                   key={days}
@@ -516,10 +520,10 @@ export default function CreateDuelModal({
 
           {/* B. Verification Type Selector */}
           <div className="space-y-1.5">
-            <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest font-mono">
+            <div id="lbl-duel-verification" className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest font-mono">
               ✅ Typ wymaganej weryfikacji
-            </label>
-            <div className="flex flex-col gap-1.5">
+            </div>
+            <div role="group" aria-labelledby="lbl-duel-verification" className="flex flex-col gap-1.5">
               {(["photo", "note", "honor"] as const).map((type) => (
                 <button
                   key={type}
@@ -547,7 +551,7 @@ export default function CreateDuelModal({
           {/* XP Stake Slider */}
           <div className="space-y-2">
             <div className="flex justify-between items-center">
-              <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest font-mono">
+              <label htmlFor="duel-xp-stake" className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest font-mono">
                 💰 Zakład XP (od każdego gracza)
               </label>
               {selectedRival && (
@@ -560,7 +564,8 @@ export default function CreateDuelModal({
               <span className="text-[11px] text-slate-400 font-bold">Wkład własny:</span>
               <span className="text-xs font-black text-white">{newDuelXpStake} XP</span>
             </div>
-            <input 
+            <input
+              id="duel-xp-stake"
               type="range"
               min="50"
               max={maxLimit}
@@ -580,10 +585,11 @@ export default function CreateDuelModal({
 
           {/* Physical Stake Text with Predefined Chips */}
           <div className="space-y-1.5">
-            <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest font-mono">
+            <label htmlFor="duel-physical-stake" className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest font-mono">
               🤝 Stawka fizyczna / zobowiązanie (opcjonalne)
             </label>
             <input
+              id="duel-physical-stake"
               type="text"
               placeholder="Np. Przegrany stawia dobrą kawę rano"
               value={newDuelPhysicalStake}

@@ -84,11 +84,11 @@ function ReflectionPanel({ challenge, existing, onSubmit, onOpenNotifications, a
           </div>
 
           <div className="space-y-2">
-            <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider font-mono">
+            <div id="lbl-reflection-sharing" className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider font-mono">
               Udostępnianie refleksji
-            </label>
-            
-            <div className="grid grid-cols-2 gap-3">
+            </div>
+
+            <div role="group" aria-labelledby="lbl-reflection-sharing" className="grid grid-cols-2 gap-3">
               <button
                 id="btn-share-partner"
                 type="button"
@@ -967,9 +967,9 @@ export default function Dashboard({
                       {reqUser.name.charAt(0).toUpperCase()}
                     </div>
                     <div className="text-left">
-                      <p onClick={() => onViewUserProfile?.(reqUser.nickname || reqUser.name)} className="text-xs font-bold text-white cursor-pointer hover:text-indigo-400">
+                      <button type="button" onClick={() => onViewUserProfile?.(reqUser.nickname || reqUser.name)} className="text-xs font-bold text-white cursor-pointer hover:text-indigo-400 bg-transparent border-0 p-0 text-left">
                         {reqUser.name} <span className="text-slate-500 font-normal">@{reqUser.nickname}</span>
-                      </p>
+                      </button>
                       <p className="text-[10px] text-slate-400">Poziom {reqUser.level} • {reqUser.interests?.slice(0, 2).join(", ") || "Nawyki"}</p>
                     </div>
                   </div>
@@ -1455,10 +1455,10 @@ export default function Dashboard({
           </p>
           {/* Daily Category Selector */}
           <div className="mb-8 w-full max-w-lg bg-slate-900/40 p-5 rounded-3xl border border-slate-800/60">
-            <label className="block text-slate-350 text-xs font-bold uppercase tracking-wider mb-3.5 font-sans">
+            <div id="lbl-daily-category" className="block text-slate-400 text-xs font-bold uppercase tracking-wider mb-3.5 font-sans">
               🎯 Wybierz kategorię dzisiejszego wyzwania:
-            </label>
-            <div className="flex flex-wrap gap-2 justify-center">
+            </div>
+            <div role="group" aria-labelledby="lbl-daily-category" className="flex flex-wrap gap-2 justify-center">
               {renderCategoriesList.map((cat) => {
                 const isSelected = selectedCat === cat;
                 return (
@@ -1525,11 +1525,12 @@ export default function Dashboard({
 
               {/* Drag and Drop Zone / Native file loader */}
               <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5 font-mono">
+                <label htmlFor="challenge-media-upload" className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5 font-mono">
                   Dodaj własne media (zdjęcie lub wideo)
                 </label>
-                
+
                 <input
+                  id="challenge-media-upload"
                   type="file"
                   ref={fileInputRef}
                   onChange={(e) => {
@@ -1588,6 +1589,9 @@ export default function Dashboard({
                       {/* Visual Preview */}
                       <div className="mt-3.5 max-h-36 rounded-lg overflow-hidden border border-slate-800 flex items-center justify-center bg-slate-950">
                         {uploadedMediaType === "video" ? (
+                          // audit H5: user-uploaded proof video, no transcript
+                          // source available -- see the same note in Community.tsx.
+                          // eslint-disable-next-line jsx-a11y/media-has-caption
                           <video src={uploadedMediaUrl} controls className="max-h-36 object-contain" />
                         ) : (
                           <img src={uploadedMediaUrl} alt="Preview proof" className="max-h-36 object-contain" referrerPolicy="no-referrer" />
@@ -1618,10 +1622,10 @@ export default function Dashboard({
 
               {/* Opcje Publikacji */}
               <div className="bg-slate-950 p-4 rounded-xl border border-slate-850 mt-2">
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2 font-mono">
+                <div id="lbl-completion-visibility" className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2 font-mono">
                   Ustawienia publikacji (Widoczność)
-                </label>
-                <div className="grid grid-cols-2 gap-2">
+                </div>
+                <div role="group" aria-labelledby="lbl-completion-visibility" className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => setCompletionVisibility("private")}

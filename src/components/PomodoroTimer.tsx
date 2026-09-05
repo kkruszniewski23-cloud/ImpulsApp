@@ -604,10 +604,10 @@ export default function PomodoroTimer({
 
       {/* 1. Timer Mode Selector (Focus vs Breaks) */}
       <div className="space-y-2">
-        <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest font-mono">
+        <div id="lbl-pomodoro-mode" className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest font-mono">
           ⏱️ Wybierz tryb sesji
-        </label>
-        <div className="grid grid-cols-3 gap-2 p-1 bg-slate-950 rounded-xl border border-slate-900">
+        </div>
+        <div role="group" aria-labelledby="lbl-pomodoro-mode" className="grid grid-cols-3 gap-2 p-1 bg-slate-950 rounded-xl border border-slate-900">
           <button
             type="button"
             onClick={() => {
@@ -664,12 +664,12 @@ export default function PomodoroTimer({
       {/* 2. Selector for Active Challenge / SMART Goal / Custom Task */}
       {timerMode === "work" ? (
         <div className="space-y-3.5">
-          <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest font-mono">
+          <div id="lbl-pomodoro-task" className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest font-mono">
             🎯 Nad czym chcesz teraz pracować?
-          </label>
-          
+          </div>
+
           {/* Toggle Pills */}
-          <div className="grid grid-cols-3 gap-2 p-1 bg-slate-950 rounded-xl border border-slate-900">
+          <div role="group" aria-labelledby="lbl-pomodoro-task" className="grid grid-cols-3 gap-2 p-1 bg-slate-950 rounded-xl border border-slate-900">
             <button
               type="button"
               onClick={() => setSelectedTaskType("challenge")}
@@ -971,10 +971,10 @@ export default function PomodoroTimer({
 
       {/* 4. Preset Time Quick Selectors */}
       {timerMode === "work" && (
-        <div className="space-y-2">
-          <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-widest font-mono text-center">
+        <div role="group" aria-labelledby="lbl-pomodoro-duration" className="space-y-2">
+          <div id="lbl-pomodoro-duration" className="block text-[10px] font-bold text-slate-500 uppercase tracking-widest font-mono text-center">
             ⚡ Szybka zmiana czasu sesji (minuty)
-          </label>
+          </div>
           <div className="flex justify-center items-center gap-2">
             {[5, 10, 15, 25, 45].map((mins) => {
               const isActive = durationMinutes === mins;

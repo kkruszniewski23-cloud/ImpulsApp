@@ -1335,10 +1335,10 @@ export default function Community({
             <form onSubmit={handleCreatePost} className="space-y-4">
               {/* Category picker */}
               <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2 font-mono">
+                <div id="lbl-post-category" className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2 font-mono">
                   Kategoria postu
-                </label>
-                <div className="flex gap-1.5 flex-wrap">
+                </div>
+                <div role="group" aria-labelledby="lbl-post-category" className="flex gap-1.5 flex-wrap">
                   {categories.map((cat) => (
                     <button
                       key={cat}
@@ -1359,10 +1359,10 @@ export default function Community({
 
               {/* Visibility picker */}
               <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2 font-mono">
+                <div id="lbl-post-visibility" className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2 font-mono">
                   Widoczność wpisu
-                </label>
-                <div className="grid grid-cols-2 gap-2">
+                </div>
+                <div role="group" aria-labelledby="lbl-post-visibility" className="grid grid-cols-2 gap-2">
                   {[
                     { id: "friends", label: "Znajomi", icon: Users },
                     { id: "private", label: "Prywatny", icon: Lock }
@@ -1391,7 +1391,7 @@ export default function Community({
 
               {/* Text Area */}
               <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
+                <label htmlFor="textarea-post" className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
                   Podziel się refleksją
                 </label>
                 <textarea
@@ -1492,10 +1492,11 @@ export default function Community({
               </div>
 
               <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2 font-mono">
+                <label htmlFor="report-post-explanation" className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2 font-mono">
                   Dodatkowe wyjaśnienie (opcjonalnie)
                 </label>
                 <textarea
+                  id="report-post-explanation"
                   rows={3}
                   placeholder="Napisz dlaczego ten post narusza zasady..."
                   value={reportExplanation}

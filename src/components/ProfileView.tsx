@@ -1667,13 +1667,13 @@ export default function ProfileView({
 
                 <div className="space-y-3">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-400 mb-1.5">Wybierz powód z listy:</label>
+                    <label htmlFor="delete-reason-select" className="block text-xs font-semibold text-slate-400 mb-1.5">Wybierz powód z listy:</label>
                     <div className="relative">
                       <select
                         id="delete-reason-select"
                         value={deleteReason}
                         onChange={(e) => setDeleteReason(e.target.value)}
-                        className="w-full p-3 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-205 text-slate-200 focus:outline-none focus:border-indigo-500 cursor-pointer appearance-none"
+                        className="w-full p-3 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-indigo-500 cursor-pointer appearance-none"
                       >
                         <option value="">-- Wybierz powód --</option>
                         <option value="Brak czasu na codzienne wyzwania">Brak czasu na codzienne wyzwania</option>
@@ -1690,7 +1690,7 @@ export default function ProfileView({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-400 mb-1.5">Dodatkowe uwagi (opcjonalnie):</label>
+                    <label htmlFor="delete-details-textarea" className="block text-xs font-semibold text-slate-400 mb-1.5">Dodatkowe uwagi (opcjonalnie):</label>
                     <textarea
                       id="delete-details-textarea"
                       value={deleteDetails}

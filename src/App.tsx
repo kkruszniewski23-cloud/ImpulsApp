@@ -4474,7 +4474,7 @@ export default function App() {
                   )}
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5 font-mono">
+                    <label htmlFor="input-login-email" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5 font-mono">
                       Adres e-mail
                     </label>
                     <input
@@ -4492,7 +4492,7 @@ export default function App() {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5 font-mono">
+                    <label htmlFor="input-login-password" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5 font-mono">
                       Hasło
                     </label>
                     <input
@@ -5155,10 +5155,11 @@ export default function App() {
                       </p>
                       
                       <div className="my-4 bg-slate-950/60 p-4 rounded-xl border border-slate-850 text-left">
-                        <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5 font-mono">
+                        <label htmlFor="challenge-reflection-text" className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5 font-mono">
                           Czy chcesz podzielić się przemyśleniami w Społeczności?
                         </label>
                         <textarea
+                          id="challenge-reflection-text"
                           rows={4}
                           value={reflectionText}
                           onChange={(e) => setReflectionText(e.target.value)}

@@ -483,7 +483,7 @@ export default function GoalsView({
             <form onSubmit={handleSubmitGoal} className="space-y-4">
               {/* S: Title */}
               <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">
+                <label htmlFor="form-goal-title" className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">
                   S - Cel Specyficzny (Tytuł celu) *
                 </label>
                 <input
@@ -499,7 +499,7 @@ export default function GoalsView({
 
               {/* M: Measurable */}
               <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">
+                <label htmlFor="form-goal-measurable" className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">
                   M - Jak zmierzysz postęp? (Mierzalność) *
                 </label>
                 <input
@@ -516,7 +516,7 @@ export default function GoalsView({
               {/* Category picker & T */}
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">
+                  <label htmlFor="form-goal-category" className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">
                     Kategoria
                   </label>
                   <select
@@ -533,7 +533,7 @@ export default function GoalsView({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">
+                  <label htmlFor="form-goal-date" className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">
                     T - Termin realizacji *
                   </label>
                   <input
@@ -549,7 +549,7 @@ export default function GoalsView({
 
               {/* A: Achievable (Optional details) */}
               <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">
+                <label htmlFor="form-goal-achievable" className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">
                   A - Jakie kroki sprawią, że cel jest osiągalny?
                 </label>
                 <input
@@ -564,7 +564,7 @@ export default function GoalsView({
 
               {/* R: Relevant (Optional details) */}
               <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">
+                <label htmlFor="form-goal-relevance" className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">
                   R - Dlaczego ten cel jest dla Ciebie istotny?
                 </label>
                 <input
@@ -579,7 +579,7 @@ export default function GoalsView({
 
               {/* Actionable items list init */}
               <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">
+                <label htmlFor="form-goal-steps" className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">
                   Początkowe kroki (Rozbij zadanie, osobne linie)
                 </label>
                 <textarea

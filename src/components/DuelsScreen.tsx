@@ -1099,10 +1099,10 @@ export default function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreen
             <form onSubmit={handleRaiseSubmit} className="space-y-4">
               
               {/* XP Slider Input */}
-              <div className="space-y-2.5">
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest font-mono">
+              <div role="group" aria-labelledby="lbl-raise-xp" className="space-y-2.5">
+                <div id="lbl-raise-xp" className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest font-mono">
                   💰 Dodatkowe XP do postawienia
-                </label>
+                </div>
                 <div className="flex items-center justify-between bg-slate-950 px-3.5 py-2.5 rounded-xl border border-slate-800">
                   <span className="text-[11px] font-bold text-slate-400">Stawiasz dodatkowo:</span>
                   <span className="text-xs font-black text-white">+{xpRaiseAmount} XP</span>
@@ -1169,11 +1169,11 @@ export default function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreen
               </div>
 
               {/* Reward selection & input */}
-              <div className="space-y-2">
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest font-mono">
+              <div role="group" aria-labelledby="lbl-raise-reward" className="space-y-2">
+                <div id="lbl-raise-reward" className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest font-mono">
                   🤝 Dodaj stawkę fizyczną / zobowiązanie
-                </label>
-                
+                </div>
+
                 {/* Predefined dropdown */}
                 <select
                   value={selectedPredefinedReward}

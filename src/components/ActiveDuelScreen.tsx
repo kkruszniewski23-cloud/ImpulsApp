@@ -397,10 +397,10 @@ export default function ActiveDuelScreen({ duel, onClose, onOpenNotifications }:
 
         {/* Horizontal Calendar / Day Navigator selector */}
         <div className="space-y-2 relative z-10">
-          <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider font-mono">
+          <div id="lbl-duel-day-selector" className="text-[10px] font-bold text-slate-500 uppercase tracking-wider font-mono">
             Wybierz dzień wyzwania:
-          </label>
-          <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-thin scrollbar-thumb-slate-800">
+          </div>
+          <div role="group" aria-labelledby="lbl-duel-day-selector" className="flex gap-2 overflow-x-auto pb-2 scrollbar-thin scrollbar-thumb-slate-800">
             {Array.from({ length: Math.max(durationDays, currentChallengeDay) }, (_, idx) => {
               const dayNum = idx + 1;
               const isSelected = selectedDay === dayNum;
@@ -693,17 +693,20 @@ export default function ActiveDuelScreen({ duel, onClose, onOpenNotifications }:
                     
                     {/* Photo Proof */}
                     {verificationType === 'PHOTO' && currentOpponentDayLog.proofUrl && (
-                      <div className="relative rounded-xl border border-slate-800 overflow-hidden bg-slate-950 h-32 w-full">
-                        <img 
-                          src={currentOpponentDayLog.proofUrl} 
-                          alt="Dowód rywala" 
-                          className="w-full h-full object-cover cursor-zoom-in"
-                          onClick={() => {
-                            const w = window.open();
-                            if (w) w.document.write(`<img src="${currentOpponentDayLog.proofUrl}" style="max-width:100%; height:auto;" />`);
-                          }}
+                      <button
+                        type="button"
+                        className="relative rounded-xl border border-slate-800 overflow-hidden bg-slate-950 h-32 w-full p-0 cursor-zoom-in"
+                        onClick={() => {
+                          const w = window.open();
+                          if (w) w.document.write(`<img src="${currentOpponentDayLog.proofUrl}" style="max-width:100%; height:auto;" />`);
+                        }}
+                      >
+                        <img
+                          src={currentOpponentDayLog.proofUrl}
+                          alt="Dowód rywala"
+                          className="w-full h-full object-cover"
                         />
-                      </div>
+                      </button>
                     )}
 
                     {/* Note Proof */}

@@ -313,14 +313,15 @@ export default function Leaderboard({ allRegisteredUsers = [], onViewUserProfile
                 {/* Username label & level goals indicator */}
                 <div className="flex-1 min-w-0 text-left">
                   <div className="flex items-center gap-1.5">
-                    <p
+                    <button
+                      type="button"
                       onClick={() => onViewUserProfile?.(leaderUser.nickname || leaderUser.name)}
-                      className={`text-xs font-black truncate cursor-pointer hover:underline transition-colors ${
+                      className={`text-xs font-black truncate cursor-pointer hover:underline transition-colors bg-transparent border-0 p-0 text-left ${
                         isMe ? "text-indigo-300" : "text-slate-100 hover:text-indigo-400"
                       }`}
                     >
                       {leaderUser.name}
-                    </p>
+                    </button>
                     {isMe && (
                       <span className="px-1.5 py-0.5 rounded text-[8px] bg-indigo-500 text-white uppercase tracking-wider font-extrabold font-mono shrink-0">
                         TY
