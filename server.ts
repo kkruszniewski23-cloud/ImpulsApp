@@ -397,8 +397,24 @@ function clampCategoryBreakdown(value: unknown, maxItems: number, maxLen: number
 
 // API Routes
 
+// audit (post-merge review finding #11): both Gemini endpoints below only
+// required a valid signed-in caller, with no limit on how many times one
+// account could call them -- unlike the OTP/reset endpoints, a real Gemini
+// API call is a real, per-call cost, so an account looping either of these
+// runs up a real bill with nothing to stop it. Keyed by uid (from the
+// verified ID token requireAuth already checks), not IP, so it can't be
+// evaded by rotating addresses the way the pre-finding-#8 per-IP limits
+// could.
+const geminiAttemptsByUid = new Map<string, { count: number; windowStart: number }>();
+const GEMINI_UID_WINDOW_MS = 15 * 60 * 1000;
+const GEMINI_UID_MAX = 20;
+
 // 1. Generate challenge with Gemini (or proceed with beautiful procedural generation)
-app.post("/api/challenge/generate", requireAuth, async (req, res) => {
+app.post("/api/challenge/generate", requireAuth, async (req: AuthedRequest, res) => {
+  if (!checkIpRateLimit(geminiAttemptsByUid, req.uid!, GEMINI_UID_WINDOW_MS, GEMINI_UID_MAX)) {
+    console.warn(`[GEMINI] challenge/generate rate limit exceeded for uid ${req.uid}.`);
+    return res.status(429).json({ error: "Zbyt wiele wygenerowanych wyzwań. Spróbuj ponownie za kilka minut." });
+  }
   const { interests, goals, ageRange, difficulty, streak, completedCount, history, reflections } = req.body;
 
   const interestsList = clampStringList(interests, 15, 60).length > 0 ? clampStringList(interests, 15, 60) : ["Produktywność", "Biznes", "Fitness"];
@@ -509,7 +525,11 @@ Zwróć odpowiedź w ścisłym formacie JSON zgodnym ze strukturą.`;
 });
 
 // 1b. Generate AI Insight for Analytics
-app.post("/api/analytics/ai-insight", requireAuth, async (req, res) => {
+app.post("/api/analytics/ai-insight", requireAuth, async (req: AuthedRequest, res) => {
+  if (!checkIpRateLimit(geminiAttemptsByUid, req.uid!, GEMINI_UID_WINDOW_MS, GEMINI_UID_MAX)) {
+    console.warn(`[GEMINI] analytics/ai-insight rate limit exceeded for uid ${req.uid}.`);
+    return res.status(429).json({ error: "Zbyt wiele wygenerowanych analiz. Spróbuj ponownie za kilka minut." });
+  }
   const { name, difficulty, streak, completedCount, interests, goals, habits, categoryBreakdown } = req.body;
 
   const safeName = typeof name === "string" ? name.slice(0, 60) : "";
@@ -1030,6 +1050,9 @@ function pruneExpiredMemoryState() {
   }
   for (const [key, ts] of passwordResetLastSentByEmail) {
     if (now - ts > PASSWORD_RESET_EMAIL_COOLDOWN_MS) passwordResetLastSentByEmail.delete(key);
+  }
+  for (const [key, rec] of geminiAttemptsByUid) {
+    if (now - rec.windowStart > GEMINI_UID_WINDOW_MS) geminiAttemptsByUid.delete(key);
   }
 }
 const memoryPruneInterval = setInterval(pruneExpiredMemoryState, 5 * 60 * 1000);
