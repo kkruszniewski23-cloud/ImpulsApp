@@ -10,6 +10,17 @@ const MAX_MEMORY_CACHE_ENTRIES = 200;
 // Keep track of URLs that failed to fetch due to CORS or other network issues, so we don't retry them
 const failedUrls = new Set<string>();
 
+// audit (post-merge review, finding #19): multiple simultaneous callers for
+// the SAME url (e.g. the same avatar rendered in a feed post, a friend-list
+// row, and a notification at once) used to each independently race through
+// the whole fetch+cache+createObjectURL sequence below -- only the last one
+// to finish ever got remembered in memoryCache (a plain overwrite), so every
+// other concurrent call's blob URL was created and then never revoked, a
+// real (if slow) blob URL leak on any screen with duplicate avatars. This
+// map lets concurrent callers for the same url share one in-flight request
+// instead of each starting their own.
+const inFlightRequests = new Map<string, Promise<string>>();
+
 const CACHE_NAME = "user-avatars-v1";
 
 function rememberObjectUrl(url: string, objectUrl: string) {
@@ -31,27 +42,7 @@ function isCacheSupported(): boolean {
   return typeof caches !== "undefined";
 }
 
-/**
- * Fetches and caches an image URL. Returns a cached object URL or the original URL on failure.
- */
-export async function getCachedAvatarUrl(url: string): Promise<string> {
-  if (!url) return "";
-
-  // If it's a data URL (Base64), no caching needed, return as is
-  if (url.startsWith("data:")) {
-    return url;
-  }
-
-  // Check if we have it in memory already (object URL)
-  if (memoryCache.has(url)) {
-    return memoryCache.get(url)!;
-  }
-
-  // If it failed before, return original url directly to avoid console noise
-  if (failedUrls.has(url)) {
-    return url;
-  }
-
+async function fetchAndCacheAvatarUrl(url: string): Promise<string> {
   try {
     if (isCacheSupported()) {
       const cache = await caches.open(CACHE_NAME);
@@ -91,6 +82,41 @@ export async function getCachedAvatarUrl(url: string): Promise<string> {
 
   // Fallback to original URL
   return url;
+}
+
+/**
+ * Fetches and caches an image URL. Returns a cached object URL or the original URL on failure.
+ */
+export async function getCachedAvatarUrl(url: string): Promise<string> {
+  if (!url) return "";
+
+  // If it's a data URL (Base64), no caching needed, return as is
+  if (url.startsWith("data:")) {
+    return url;
+  }
+
+  // Check if we have it in memory already (object URL)
+  if (memoryCache.has(url)) {
+    return memoryCache.get(url)!;
+  }
+
+  // If it failed before, return original url directly to avoid console noise
+  if (failedUrls.has(url)) {
+    return url;
+  }
+
+  // A request for this exact url is already in flight -- share its result
+  // instead of starting a second, redundant fetch+cache+createObjectURL.
+  const inFlight = inFlightRequests.get(url);
+  if (inFlight) {
+    return inFlight;
+  }
+
+  const requestPromise = fetchAndCacheAvatarUrl(url).finally(() => {
+    inFlightRequests.delete(url);
+  });
+  inFlightRequests.set(url, requestPromise);
+  return requestPromise;
 }
 
 /**
