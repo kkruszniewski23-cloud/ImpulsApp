@@ -1080,101 +1080,45 @@ function pruneExpiredMemoryState() {
 const memoryPruneInterval = setInterval(pruneExpiredMemoryState, 5 * 60 * 1000);
 memoryPruneInterval.unref();
 
-// Custom Password Reset Endpoint using Email, Nickname and Resend
-app.post("/api/password-reset", async (req, res) => {
-  const { email, nickname } = req.body;
-  if (!email || !nickname) {
-    return res.status(400).json({ error: "E-mail oraz pseudonim są wymagane." });
-  }
-
-  const clientIp = req.ip || req.socket.remoteAddress || "unknown";
-  const nowTs = Date.now();
-  const ipRecord = passwordResetAttemptsByIp.get(clientIp);
-  if (ipRecord && nowTs - ipRecord.windowStart < PASSWORD_RESET_IP_WINDOW_MS) {
-    if (ipRecord.count >= PASSWORD_RESET_IP_MAX) {
-      console.warn(`[PASSWORD-RESET] Rate limit exceeded for IP ${clientIp}.`);
-      return res.status(429).json({ error: "Zbyt wiele prób. Spróbuj ponownie za kilka minut." });
-    }
-    ipRecord.count += 1;
-  } else {
-    passwordResetAttemptsByIp.set(clientIp, { count: 1, windowStart: nowTs });
-  }
-
-  const cleanEmail = email.toLowerCase().trim();
-  const cleanNickname = nickname.toLowerCase().trim();
-
-  // Always respond with the same generic message whether or not the account
-  // exists, so this endpoint cannot be used to enumerate registered accounts.
-  const genericSuccess = () => res.json({
-    success: true,
-    message: "Jeśli podane dane są poprawne, wysłaliśmy link do zresetowania hasła na powiązany adres e-mail."
-  });
-
-  // Per-email cooldown, checked after the generic-response helper exists above
-  // so a rate-limited request looks identical to a normal one either way.
-  const lastSentForEmail = passwordResetLastSentByEmail.get(cleanEmail);
-  if (lastSentForEmail && nowTs - lastSentForEmail < PASSWORD_RESET_EMAIL_COOLDOWN_MS) {
-    console.warn(`[PASSWORD-RESET] Cooldown active for ${cleanEmail}, not resending.`);
-    return genericSuccess();
-  }
-
-  let uid: string | null = null;
-  let userData: Record<string, unknown> = { nickname: cleanNickname, name: cleanNickname };
-  let resetLink: string;
-
+// audit finding #26: generatePasswordResetLink (a call to Google's Identity
+// Platform) and resend.emails.send (a call to Resend) both used to be
+// awaited INSIDE the request, before responding -- so a request for a real,
+// matched account took measurably longer (two real network round trips)
+// than one for an unknown nickname or mismatched email (which returned
+// after Firestore reads alone). The response body is identical either way,
+// but response TIME wasn't, which is its own account-enumeration
+// side-channel. Both calls now run here, after the route handler has
+// already sent its generic response -- any failure is still logged/
+// reported to Sentry for operators, just never surfaced to the requester,
+// which is consistent with this endpoint's whole design (same response
+// regardless of outcome).
+async function deliverPasswordResetEmail(
+  uid: string,
+  cleanEmail: string,
+  userData: Record<string, unknown>,
+  cleanNickname: string
+): Promise<void> {
   try {
-    const firestore = getFirestoreInstance();
-    if (!firestore) {
-      throw new Error("Baza danych Firestore nie została zainicjalizowana pomyślnie.");
-    }
-
-    // 1. Query the users collection where nicknameLowercase equals the cleanNickname
-    const usersRef = firestore.collection("users");
-    const snapshot = await usersRef.where("nicknameLowercase", "==", cleanNickname).get();
-
-    if (snapshot.empty) {
-      console.warn(`[PASSWORD-RESET] Attempt for unknown nickname: ${cleanNickname}`);
-      return genericSuccess();
-    }
-
-    // 2. We found the user public profile, now retrieve the UID
-    uid = snapshot.docs[0].id;
-    userData = snapshot.docs[0].data();
-
-    // 3. Fetch the private subcollection document /users/{uid}/private/pii to verify email matches
-    const piiDoc = await usersRef.doc(uid).collection("private").doc("pii").get();
-    const piiData = piiDoc.data();
-    const storedEmail = String(piiData?.email || "").trim().toLowerCase();
-
-    if (!piiDoc.exists || storedEmail !== cleanEmail) {
-      console.warn(`[PASSWORD-RESET] Email mismatch for nickname: ${cleanNickname}`);
-      return genericSuccess();
-    }
-
-    // 4. Generate a signed, short-lived password reset link via Firebase Admin SDK.
-    // Only whoever controls the account's actual inbox can complete the reset —
-    // knowing the (public) nickname + email pair is no longer sufficient by itself.
     const adminAppInstance = getFirebaseAdmin();
     if (!adminAppInstance) {
       throw new Error("Usługa autoryzacji Admin SDK nie jest dostępna.");
     }
-    resetLink = await getAuth(adminAppInstance).generatePasswordResetLink(cleanEmail);
-    passwordResetLastSentByEmail.set(cleanEmail, nowTs);
+    // Only whoever controls the account's actual inbox can complete the
+    // reset -- knowing the (public) nickname + email pair is no longer
+    // sufficient by itself.
+    const resetLink = await getAuth(adminAppInstance).generatePasswordResetLink(cleanEmail);
     console.log(`[PASSWORD-RESET] Reset link generated for user ${uid}.`);
 
-  } catch (err: unknown) {
-    console.error("[PASSWORD-RESET] Error generating reset link:", err);
-    Sentry.captureException(err);
-    return res.status(500).json({
-      error: "Wystąpił błąd podczas przetwarzania żądania. Spróbuj ponownie później."
-    });
-  }
+    const resendKey = process.env.RESEND_API_KEY;
+    const senderEmail = "password@impulsapp.pl";
 
-  // 5. Send email using Resend
-  const resendKey = process.env.RESEND_API_KEY;
-  const senderEmail = "password@impulsapp.pl";
+    if (!resendKey || resendKey.trim() === "" || resendKey === "MY_RESEND_API_KEY") {
+      console.error("[PASSWORD-RESET] Resend API Key is missing or invalid; cannot deliver reset link.");
+      Sentry.captureMessage("[PASSWORD-RESET] Resend API Key is missing or invalid; cannot deliver reset link", "error");
+      return;
+    }
 
-  const emailHtml = `
+    const emailHtml = `
     <div style="background-color: #F5F0E6; padding: 40px 10px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; text-align: center;">
       <div style="max-width: 480px; margin: 0 auto; background-color: #FAF6F0; border: 1.5px solid #C5A059; border-radius: 24px; padding: 40px 32px; text-align: center; box-shadow: 0 8px 30px rgba(197, 160, 89, 0.08);">
         <!-- Logo -->
@@ -1221,26 +1165,99 @@ app.post("/api/password-reset", async (req, res) => {
     </div>
   `;
 
-  if (resendKey && resendKey.trim() !== "" && resendKey !== "MY_RESEND_API_KEY") {
-    try {
-      const resend = new Resend(resendKey);
-      await resend.emails.send({
-        from: senderEmail,
-        to: cleanEmail,
-        subject: "Impuls: Zresetuj swoje hasło",
-        text: `Witaj!\n\nKliknij w link, aby zresetować hasło: ${resetLink}\n\nJeżeli to nie Ty wysłałeś tę prośbę, zignoruj tę wiadomość.`,
-        html: emailHtml
-      });
-      return genericSuccess();
-    } catch (sendError: unknown) {
-      console.error("[PASSWORD-RESET] Error sending reset email via Resend:", sendError);
-      Sentry.captureException(sendError);
-      return res.status(500).json({ error: "Nie udało się wysłać wiadomości e-mail. Spróbuj ponownie później." });
+    const resend = new Resend(resendKey);
+    await resend.emails.send({
+      from: senderEmail,
+      to: cleanEmail,
+      subject: "Impuls: Zresetuj swoje hasło",
+      text: `Witaj!\n\nKliknij w link, aby zresetować hasło: ${resetLink}\n\nJeżeli to nie Ty wysłałeś tę prośbę, zignoruj tę wiadomość.`,
+      html: emailHtml
+    });
+  } catch (err: unknown) {
+    console.error("[PASSWORD-RESET] Error generating/sending reset email:", err);
+    Sentry.captureException(err);
+  }
+}
+
+// Custom Password Reset Endpoint using Email, Nickname and Resend
+app.post("/api/password-reset", async (req, res) => {
+  const { email, nickname } = req.body;
+  if (!email || !nickname) {
+    return res.status(400).json({ error: "E-mail oraz pseudonim są wymagane." });
+  }
+
+  const clientIp = req.ip || req.socket.remoteAddress || "unknown";
+  const nowTs = Date.now();
+  const ipRecord = passwordResetAttemptsByIp.get(clientIp);
+  if (ipRecord && nowTs - ipRecord.windowStart < PASSWORD_RESET_IP_WINDOW_MS) {
+    if (ipRecord.count >= PASSWORD_RESET_IP_MAX) {
+      console.warn(`[PASSWORD-RESET] Rate limit exceeded for IP ${clientIp}.`);
+      return res.status(429).json({ error: "Zbyt wiele prób. Spróbuj ponownie za kilka minut." });
     }
+    ipRecord.count += 1;
   } else {
-    console.error("[PASSWORD-RESET] Resend API Key is missing or invalid; cannot deliver reset link.");
-    Sentry.captureMessage("[PASSWORD-RESET] Resend API Key is missing or invalid; cannot deliver reset link", "error");
-    return res.status(500).json({ error: "Usługa e-mail nie jest obecnie skonfigurowana. Skontaktuj się z pomocą techniczną." });
+    passwordResetAttemptsByIp.set(clientIp, { count: 1, windowStart: nowTs });
+  }
+
+  const cleanEmail = email.toLowerCase().trim();
+  const cleanNickname = nickname.toLowerCase().trim();
+
+  // Always respond with the same generic message whether or not the account
+  // exists, so this endpoint cannot be used to enumerate registered accounts.
+  const genericSuccess = () => res.json({
+    success: true,
+    message: "Jeśli podane dane są poprawne, wysłaliśmy link do zresetowania hasła na powiązany adres e-mail."
+  });
+
+  // Per-email cooldown, checked after the generic-response helper exists above
+  // so a rate-limited request looks identical to a normal one either way.
+  const lastSentForEmail = passwordResetLastSentByEmail.get(cleanEmail);
+  if (lastSentForEmail && nowTs - lastSentForEmail < PASSWORD_RESET_EMAIL_COOLDOWN_MS) {
+    console.warn(`[PASSWORD-RESET] Cooldown active for ${cleanEmail}, not resending.`);
+    return genericSuccess();
+  }
+
+  try {
+    const firestore = getFirestoreInstance();
+    if (!firestore) {
+      throw new Error("Baza danych Firestore nie została zainicjalizowana pomyślnie.");
+    }
+
+    // 1. Query the users collection where nicknameLowercase equals the cleanNickname
+    const usersRef = firestore.collection("users");
+    const snapshot = await usersRef.where("nicknameLowercase", "==", cleanNickname).get();
+
+    if (snapshot.empty) {
+      console.warn(`[PASSWORD-RESET] Attempt for unknown nickname: ${cleanNickname}`);
+      return genericSuccess();
+    }
+
+    // 2. We found the user public profile, now retrieve the UID
+    const uid = snapshot.docs[0].id;
+    const userData = snapshot.docs[0].data();
+
+    // 3. Fetch the private subcollection document /users/{uid}/private/pii to verify email matches
+    const piiDoc = await usersRef.doc(uid).collection("private").doc("pii").get();
+    const piiData = piiDoc.data();
+    const storedEmail = String(piiData?.email || "").trim().toLowerCase();
+
+    if (!piiDoc.exists || storedEmail !== cleanEmail) {
+      console.warn(`[PASSWORD-RESET] Email mismatch for nickname: ${cleanNickname}`);
+      return genericSuccess();
+    }
+
+    // 4/5. Generating the reset link and sending the email are both real
+    // network calls -- deliberately NOT awaited here (see
+    // deliverPasswordResetEmail's comment above, audit finding #26).
+    passwordResetLastSentByEmail.set(cleanEmail, nowTs);
+    void deliverPasswordResetEmail(uid, cleanEmail, userData, cleanNickname);
+    return genericSuccess();
+  } catch (err: unknown) {
+    console.error("[PASSWORD-RESET] Error looking up account for reset:", err);
+    Sentry.captureException(err);
+    return res.status(500).json({
+      error: "Wystąpił błąd podczas przetwarzania żądania. Spróbuj ponownie później."
+    });
   }
 });
 
