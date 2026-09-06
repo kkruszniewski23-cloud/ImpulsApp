@@ -72,6 +72,15 @@ async function requestNativePushPermission(uid: string): Promise<PushPermissionR
     return { status: "denied" };
   }
 
+  // audit finding #42: no timeout here before this fix -- if the native
+  // plugin never fired either "registration" or "registrationError" (a
+  // hung native call, a platform quirk that swallows the event), this
+  // Promise never resolved and both listeners stayed registered forever.
+  // The caller's await never returned either, so anything awaiting
+  // requestPushPermission() (e.g. the onboarding flow) would hang
+  // indefinitely too.
+  const REGISTRATION_TIMEOUT_MS = 15000;
+
   return new Promise((resolve) => {
     let settled = false;
     let registrationHandle: { remove: () => void } | null = null;
@@ -79,7 +88,17 @@ async function requestNativePushPermission(uid: string): Promise<PushPermissionR
     const cleanup = () => {
       registrationHandle?.remove();
       errorHandle?.remove();
+      clearTimeout(timeoutHandle);
     };
+
+    const timeoutHandle = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      const error = new Error(`Native push registration timed out after ${REGISTRATION_TIMEOUT_MS}ms.`);
+      console.error("[PushNotification]", error.message);
+      resolve({ status: "error", error });
+    }, REGISTRATION_TIMEOUT_MS);
 
     PushNotifications.addListener("registration", async (token) => {
       if (settled) return;
