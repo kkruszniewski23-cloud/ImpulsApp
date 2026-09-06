@@ -6,6 +6,18 @@ interface ModalProps {
   className?: string;
   ariaLabel?: string;
   id?: string;
+  /**
+   * Set false for a modal whose onClose performs a real, consequential
+   * action rather than a neutral "just close this" (audit: post-merge
+   * review finding #9) -- e.g. NotificationConsentModal's onClose is wired
+   * to onDecline, which persists a formal "notifications declined" choice
+   * to Firestore. Without this, pressing Escape to dismiss the dialog (a
+   * reasonable, common expectation) silently recorded a real decision the
+   * user never actually made by clicking either button. Defaults to true
+   * (Escape closes) for every other modal, matching the original audit H5
+   * behavior.
+   */
+  closeOnEscape?: boolean;
 }
 
 const FOCUSABLE_SELECTOR =
@@ -28,7 +40,7 @@ const FOCUSABLE_SELECTOR =
  * Not a redesign of any modal's visuals -- pass the same className the
  * backdrop <div> already had.
  */
-export default function Modal({ onClose, children, className, ariaLabel, id }: ModalProps) {
+export default function Modal({ onClose, children, className, ariaLabel, id, closeOnEscape = true }: ModalProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const previouslyFocused = useRef<HTMLElement | null>(null);
 
@@ -51,9 +63,12 @@ export default function Modal({ onClose, children, className, ariaLabel, id }: M
         // opened from within an already-open profile modal). Both listeners
         // sit on `document`, so without this an Escape press would fire
         // both handlers and close both modals at once instead of just the
-        // topmost one.
+        // topmost one. Still swallowed (not just skipped) when
+        // closeOnEscape is false -- this modal is meant to require an
+        // explicit choice, so Escape shouldn't fall through to whatever's
+        // behind it either.
         e.stopImmediatePropagation();
-        onClose();
+        if (closeOnEscape) onClose();
         return;
       }
       if (e.key !== "Tab") return;
@@ -75,7 +90,7 @@ export default function Modal({ onClose, children, className, ariaLabel, id }: M
     };
     document.addEventListener("keydown", handleKeyDown, true);
     return () => document.removeEventListener("keydown", handleKeyDown, true);
-  }, [onClose]);
+  }, [onClose, closeOnEscape]);
 
   return (
     <div id={id} ref={containerRef} role="dialog" aria-modal="true" aria-label={ariaLabel} tabIndex={-1} className={className}>

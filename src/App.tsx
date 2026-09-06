@@ -3740,11 +3740,22 @@ export default function App() {
     }
   }, [triggerAlert]);
 
-  const handlePublishAutomaticReflectionPost = useCallback(async (title: string, content: string) => {
+  // audit (post-merge review, finding #8): this used to swallow a failed
+  // createPost/fanOutPostToTimelines call with only a console.error -- no
+  // rollback of the optimistic setFeedPosts insert, and no way for its
+  // caller (handleSubmitReflection) to know it had failed, so that caller
+  // unconditionally showed "Pomyślnie zapisano dzisiejszą refleksję!" even
+  // when the share-to-feed half had silently failed (e.g. the 10s
+  // lastPostAt rate-limit cooldown, if the user had just manually posted).
+  // Now mirrors handleAddPost's audit H9 pattern: roll back the optimistic
+  // insert on failure and report the actual outcome to the caller instead
+  // of hiding it.
+  const handlePublishAutomaticReflectionPost = useCallback(async (title: string, content: string): Promise<boolean> => {
     if (!auth.currentUser) {
       console.warn("No authenticated user found for automatic reflection post.");
-      return;
+      return false;
     }
+    const localPostId = `local_post_reflection_${Date.now()}`;
     try {
       const activePseudonim = user?.nickname || user?.name?.toLowerCase().replace(/\s+/g, "") || auth.currentUser?.email?.split("@")[0] || "uzytkownik";
       const newPost = {
@@ -3771,7 +3782,7 @@ export default function App() {
 
       setFeedPosts(prev => [
         {
-          id: `local_post_reflection_${Date.now()}`,
+          id: localPostId,
           ...newPost
         } as unknown as FeedPost,
         ...prev
@@ -3779,8 +3790,11 @@ export default function App() {
 
       const postId = await createPost(newPost);
       await fanOutPostToTimelines(postId, newPost);
+      return true;
     } catch (err) {
       console.error(err);
+      setFeedPosts(prev => prev.filter(p => p.id !== localPostId));
+      return false;
     }
   }, [user, stats.level, resolveFriendUserIds, createPost, fanOutPostToTimelines]);
 
@@ -3811,11 +3825,21 @@ export default function App() {
           userId: auth.currentUser.uid
         });
 
-        // If shared with partner, post it to the community feed too!
+        // If shared with partner, post it to the community feed too! The
+        // reflection document itself (above) already persisted successfully
+        // by this point regardless -- only the optional feed-share half can
+        // fail here, so a failure gets its own, separate message rather
+        // than silently claiming full success (audit H9-style, finding #8).
+        let feedShareFailed = false;
         if (sharedWithPartner) {
-          await handlePublishAutomaticReflectionPost(currentChallenge.title, content);
+          const publishedToFeed = await handlePublishAutomaticReflectionPost(currentChallenge.title, content);
+          feedShareFailed = !publishedToFeed;
         }
-        triggerAlert("Pomyślnie zapisano dzisiejszą refleksję! 💭");
+        if (feedShareFailed) {
+          triggerAlert("Zapisano refleksję, ale nie udało się udostępnić jej na tablicy. Spróbuj udostępnić ponownie później.");
+        } else {
+          triggerAlert("Pomyślnie zapisano dzisiejszą refleksję! 💭");
+        }
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `reflections/${refId}`);
       }

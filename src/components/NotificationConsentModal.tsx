@@ -20,6 +20,7 @@ export default function NotificationConsentModal({
         <Modal
           id="notification-consent-overlay"
           onClose={onDecline}
+          closeOnEscape={false}
           ariaLabel="Zgoda na powiadomienia"
           className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md"
         >
