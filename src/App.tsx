@@ -26,7 +26,7 @@ const DuelsScreen = lazy(() => import("./components/DuelsScreen"));
 import { markAppOpened } from "./utils/notificationsService";
 import { requestPushPermission, persistPushDenial } from "./utils/pushNotificationUtils";
 import { getWeekKey, getWarsawMonthKey, getWarsawDayKey, isGoldenDayForUser } from "./utils/dateUtils";
-import { UserPreferences, UserStats, Challenge, FeedPost, Badge, SmartGoal, GoalStep, DailyReflection, InAppNotification, Habit } from "./types";
+import { UserPreferences, UserStats, Challenge, FeedPost, Badge, SmartGoal, GoalStep, DailyReflection, InAppNotification, Habit, RewardXpReason } from "./types";
 import { checkBadgeUnlocks } from "./domain/badges";
 import { applyMainXp } from "./domain/xp";
 import { buildSessionFromUserData } from "./domain/session";
@@ -75,6 +75,16 @@ import {
 // past acceptance record stays tied to the version actually accepted
 // (audit E5).
 const PRIVACY_POLICY_VERSION = "2026-07-08";
+
+// Fixed reward reasons for the awardRewardXp Cloud Function (see
+// handleAwardXp) -- the server looks up its own XP amount per reason; this
+// table only drives this client's optimistic UI update.
+const REWARD_XP: Record<RewardXpReason, number> = {
+  habit_complete: 15,
+  habit_levelup: 50,
+  daily_review: 20,
+  pomodoro_session: 10
+};
 
 const DEFAULT_BADGES: Badge[] = [
   // BRONZE (Łatwe - Pierwsze interakcje)
@@ -1400,16 +1410,37 @@ export default function App() {
         }, 100);
       }
 
+      // audit (post-merge review, finding #3): this used to write
+      // {xp, level, badges} straight to Firestore via updateDoc --
+      // firestore.rules only type-checked xp/level, with no upper bound, so
+      // any signed-in user could set them to anything directly. XP for a
+      // badge unlock is now computed and bounded server-side in
+      // awardBadgeUnlocks (fixed per-badge amounts from its own catalog,
+      // never whatever this client-side extraXpEarned/finalBadges computed
+      // -- this call's `badges` list is still trusted for which ids/
+      // timestamps to store, just not for how much XP that's worth).
       if (auth.currentUser) {
-        const userId = auth.currentUser.uid;
-        updateDoc(doc(db, "users", userId), {
-          xp: totalXp,
-          level: newLevel,
-          badges: finalBadges,
-          updatedAt: new Date().toISOString()
-        }).catch(err => {
-          console.error("Failed to sync new badge state to firestore:", err);
-        });
+        const callAwardBadgeUnlocks = httpsCallable(functions, "awardBadgeUnlocks");
+        callAwardBadgeUnlocks({ badges: finalBadges })
+          .then((response) => {
+            const result = response.data as {
+              xp: number; level: number; monthlyXp?: number; lastXpUpdateMonth?: string;
+              weeklyXp?: number; lastXpUpdateWeek?: string; badges: Badge[];
+            };
+            setStats(prev => ({
+              ...prev,
+              xp: result.xp,
+              level: result.level,
+              monthlyXp: result.monthlyXp ?? prev.monthlyXp,
+              lastXpUpdateMonth: result.lastXpUpdateMonth ?? prev.lastXpUpdateMonth,
+              weeklyXp: result.weeklyXp ?? prev.weeklyXp,
+              lastXpUpdateWeek: result.lastXpUpdateWeek ?? prev.lastXpUpdateWeek,
+              badges: result.badges
+            }));
+          })
+          .catch(err => {
+            console.error("Failed to sync new badge state to firestore:", err);
+          });
       }
     }
     // audit H2: this used to depend on the whole `user` object, which gets a
@@ -2078,11 +2109,25 @@ export default function App() {
   // unlock) used to both compute from the same stale `stats.xp` and the
   // second setStats() call would silently clobber the first's result --
   // "zapisują wartość absolutną" from a closure, one reward lost.
-  const handleAwardXp = useCallback(async (amount: number) => {
+  // audit (post-merge review, finding #3): this used to take a raw `amount`
+  // and write xp/level/monthlyXp/weeklyXp straight to Firestore via
+  // updateDoc -- firestore.rules only type-checked those fields, with no
+  // upper bound, so any signed-in user could open devtools and call
+  // updateDoc(doc(db,"users",uid), {xp: 999999999}) directly, bypassing this
+  // function (and every other XP-awarding Cloud Function) entirely. Now
+  // takes a fixed `reason` instead of a client-chosen amount; the actual XP
+  // value is looked up server-side in awardRewardXp and this local
+  // REWARD_XP table exists only to drive the optimistic UI update, which
+  // gets reconciled against the Cloud Function's authoritative result (or
+  // rolled back if the call fails).
+  const handleAwardXp = useCallback(async (reason: RewardXpReason) => {
+    if (!auth.currentUser) return;
+    const amount = REWARD_XP[reason];
     const currentMonthStr = getWarsawMonthKey();
     const currentWeekStr = getWeekKey();
     const XP_PER_LEVEL = 200;
 
+    const previousStats = stats;
     let capturedStats: UserStats | null = null;
     let levelsGained = 0;
 
@@ -2091,22 +2136,11 @@ export default function App() {
       let newLevel = prev.level || 1;
       const startingLevel = newLevel;
 
-      if (amount > 0) {
-        while (totalXP >= XP_PER_LEVEL) {
-          totalXP -= XP_PER_LEVEL;
-          newLevel += 1;
-        }
-        levelsGained = newLevel - startingLevel;
-      } else {
-        // Handle negative XP values (e.g., placing stakes in duels)
-        while (totalXP < 0 && newLevel > 1) {
-          newLevel -= 1;
-          totalXP += XP_PER_LEVEL;
-        }
-        if (totalXP < 0) {
-          totalXP = 0;
-        }
+      while (totalXP >= XP_PER_LEVEL) {
+        totalXP -= XP_PER_LEVEL;
+        newLevel += 1;
       }
+      levelsGained = newLevel - startingLevel;
 
       const isSameMonth = prev.lastXpUpdateMonth === currentMonthStr;
       const newMonthlyXp = isSameMonth
@@ -2140,23 +2174,34 @@ export default function App() {
       setUser(prev => prev ? { ...prev, weeklyXp: finalStats.weeklyXp, lastXpUpdateWeek: currentWeekStr } : null);
     }
 
-    if (auth.currentUser) {
-      const userId = auth.currentUser.uid;
-      try {
-        await updateDoc(doc(db, "users", userId), {
-          xp: finalStats.xp,
-          level: finalStats.level,
-          monthlyXp: finalStats.monthlyXp,
-          lastXpUpdateMonth: finalStats.lastXpUpdateMonth,
-          weeklyXp: finalStats.weeklyXp,
-          lastXpUpdateWeek: finalStats.lastXpUpdateWeek,
-          updatedAt: new Date().toISOString()
-        });
-      } catch (error) {
-        console.error("Failed to sync focus XP to firestore:", error);
-      }
+    try {
+      const callAwardRewardXp = httpsCallable(functions, "awardRewardXp");
+      const response = await callAwardRewardXp({ reason });
+      const result = response.data as {
+        xp: number; level: number; monthlyXp: number; lastXpUpdateMonth: string;
+        weeklyXp: number; lastXpUpdateWeek: string;
+      };
+      // Reconcile the optimistic local update with the authoritative
+      // server result (e.g. a concurrent award that rolled monthly/weekly
+      // counters differently than this optimistic guess assumed).
+      setStats(prev => ({
+        ...prev,
+        xp: result.xp,
+        level: result.level,
+        monthlyXp: result.monthlyXp,
+        lastXpUpdateMonth: result.lastXpUpdateMonth,
+        weeklyXp: result.weeklyXp,
+        lastXpUpdateWeek: result.lastXpUpdateWeek
+      }));
+      setUser(prev => prev ? { ...prev, weeklyXp: result.weeklyXp, lastXpUpdateWeek: result.lastXpUpdateWeek } : null);
+    } catch (error) {
+      console.error("Failed to award XP via Cloud Function:", error);
+      // audit H9-style rollback: don't leave the optimistic (unpersisted)
+      // XP/level showing as if it succeeded.
+      setStats(previousStats);
+      triggerAlert("Nie udało się zapisać nagrody XP. Spróbuj ponownie.");
     }
-  }, [user, triggerAlert]);
+  }, [user, stats, triggerAlert]);
 
   const handleUpdateUserStats = useCallback(async (updated: Partial<UserStats>) => {
     // Functional update (audit F9/F10): reading `stats` from the render
@@ -2169,9 +2214,25 @@ export default function App() {
 
     if (auth.currentUser) {
       const userId = auth.currentUser.uid;
+      // xp/level/monthlyXp/weeklyXp/availableRestDays/isRestDayActive/
+      // restDayDate are now Admin-SDK-only (awardRewardXp/activateRestDay
+      // Cloud Functions) -- firestore.rules rejects a direct client write
+      // to any of them. The only caller that ever included them
+      // (StreakCounterWidget's rest-day activation) now calls
+      // activateRestDay itself and passes its authoritative result here
+      // purely for the local setStats merge above; stripping them before
+      // the write below avoids a doomed permission-denied call for a write
+      // that already happened server-side.
+      const {
+        xp: _xp, level: _level, monthlyXp: _monthlyXp, lastXpUpdateMonth: _lastXpUpdateMonth,
+        weeklyXp: _weeklyXp, lastXpUpdateWeek: _lastXpUpdateWeek, availableRestDays: _availableRestDays,
+        isRestDayActive: _isRestDayActive, restDayDate: _restDayDate,
+        ...firestoreSafeUpdate
+      } = updated;
+      if (Object.keys(firestoreSafeUpdate).length === 0) return;
       try {
         await updateDoc(doc(db, "users", userId), {
-          ...updated,
+          ...firestoreSafeUpdate,
           updatedAt: new Date().toISOString()
         });
       } catch (error) {
@@ -3465,7 +3526,7 @@ export default function App() {
     });
 
     // Award XP
-    handleAwardXp(15);
+    handleAwardXp("habit_complete");
     triggerAlert(`Nawyk "${completedHabitTitle}" zaliczony na dziś! +15 XP ⚡`);
 
     if (auth.currentUser) {
@@ -3508,7 +3569,7 @@ export default function App() {
     });
 
     // Award bonus XP for level-up
-    handleAwardXp(50);
+    handleAwardXp("habit_levelup");
     triggerAlert(`Gratulacje! Nawyk "${habitTitle}" wszedł na Poziom ${nextLevel}! Cel wzrósł o 10%. +50 XP bonusu! 🚀🎯`);
 
     if (auth.currentUser) {

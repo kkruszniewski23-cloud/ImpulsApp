@@ -132,6 +132,31 @@ service cloud.firestore {
         || before.currentChallenge.get('focusMinutesSpent', 0) == after.currentChallenge.get('focusMinutesSpent', 0);
     }
 
+    // isRestDayActive/restDayDate stay client-writable, but ONLY in the
+    // "expire my own rest day" direction (audit: post-merge review finding
+    // #3) -- activateRestDay (Admin SDK) is the only writer that may ever
+    // set isRestDayActive to true or restDayDate to a real date, after
+    // checking availableRestDays server-side. Without this, a client could
+    // write {isRestDayActive: true, restDayDate: <any>} directly and get
+    // free streak protection with no cost.
+    //
+    // Deliberately compares before.get(...) == after.get(...) directly
+    // instead of after.diff(before).affectedKeys() -- the main hasOnly()
+    // check below already does one full-document diff() per write, and a
+    // second one here (diff() walks every field of both documents, not just
+    // these two) was enough to push some writes on larger documents right up
+    // against Firestore rules' 1000-subexpression evaluation cap in testing.
+    // Direct field comparison is equivalent for "did this key change" and
+    // much cheaper: if the value is unchanged, no constraint applies (an
+    // unrelated update, e.g. changing avatarUrl, while a rest day is
+    // genuinely active must not be blocked just because the untouched
+    // isRestDayActive on the existing document happens to be true); if it
+    // changed, the new value must be the "expired" one.
+    function onlyExpiresRestDay(before, after) {
+      return (before.get('isRestDayActive', null) == after.get('isRestDayActive', null) || after.get('isRestDayActive', null) == false)
+        && (before.get('restDayDate', null) == after.get('restDayDate', null) || after.get('restDayDate', null) == "");
+    }
+
     // Isolated PII split collection
     function isValidUserPrivate(data) {
       return (!data.keys().hasAny(['email']) || (data.email is string && data.email.size() <= 200))
@@ -309,6 +334,7 @@ service cloud.firestore {
                     && (!request.resource.data.keys().hasAny(['paymentPlan']) || request.resource.data.paymentPlan == 'none');
       allow update: if isAdmin() || (isOwner(userId) && isValidId(userId) && isValidUserPublic(request.resource.data)
                     && preservesFocusMinutes(resource.data, request.resource.data)
+                    && onlyExpiresRestDay(resource.data, request.resource.data)
                     // paymentPlan/premiumPlan/subscription* are deliberately absent
                     // from this list -- only the RevenueCat webhook (Admin SDK) may
                     // write them now. See Milestone B of the audit remediation plan.
@@ -317,12 +343,20 @@ service cloud.firestore {
                     // bodyXp/mindXp/workXp/bodyLevel/mindLevel/workLevel/
                     // totalBodyXp/totalMindXp/totalWorkXp are ALSO absent --
                     // the completeChallenge Cloud Function (Admin SDK) is now
-                    // the only writer of these. xp/level/monthlyXp/weeklyXp/
-                    // availableRestDays/isRestDayActive/restDayDate stay
-                    // client-writable for now: Pomodoro/focus rewards and duel
-                    // staking (handleAwardXp) and the manual rest-day toggle
-                    // still write them directly and haven't been migrated yet
-                    // (Milestone D). See Milestone C of the remediation plan.
+                    // the only writer of these.
+                    //
+                    // xp/level/monthlyXp/lastXpUpdateMonth/weeklyXp/
+                    // lastXpUpdateWeek/availableRestDays are ALSO absent now
+                    // (Milestone C/D of the remediation plan, closed in a
+                    // post-merge review): the awardRewardXp Cloud Function
+                    // (habit/Pomodoro/daily-review rewards) and
+                    // activateRestDay Cloud Function (Admin SDK, both) are
+                    // the only writers left. Before this, any signed-in user
+                    // could call updateDoc(doc(db,"users",uid), {xp: anything})
+                    // directly -- these fields were only type-checked, never
+                    // bounded, by isValidUserPublic. isRestDayActive/
+                    // restDayDate stay client-writable in the "expire only"
+                    // direction -- see onlyExpiresRestDay above.
                     //
                     // isGoldenDay/xpMultiplier/goldenDayDate are ALSO absent now
                     // (audit B14/G4): completeChallenge recomputes this
@@ -344,10 +378,9 @@ service cloud.firestore {
                     // every future update from such an account, not just ones
                     // touching PII.
                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-                      'name', 'level', 'xp', 'interests', 'goals', 'difficulty', 'ageRange', 'updatedAt', 'badges', 'nickname', 'currentChallenge', 'drawnChallengesThisDay', 'contactsShared', 'friends', 'savedQuotes',
+                      'name', 'badges', 'interests', 'goals', 'difficulty', 'ageRange', 'updatedAt', 'nickname', 'currentChallenge', 'drawnChallengesThisDay', 'contactsShared', 'friends', 'savedQuotes',
                       'notifications_enabled', 'last_app_open_date', 'created_at', 'avatarUrl', 'notification_time', 'isBanned',
-                      'monthlyXp', 'lastXpUpdateMonth', 'weeklyXp', 'lastXpUpdateWeek',
-                      'walkthroughCompleted', 'isRestDayActive', 'restDayDate', 'availableRestDays', 'leagueTier', 'leagueGroupId',
+                      'walkthroughCompleted', 'isRestDayActive', 'restDayDate', 'leagueTier', 'leagueGroupId',
                       'photoURL', 'photoUrl'
                     ]));
       // The previous version of this rule also allowed any signed-in user to

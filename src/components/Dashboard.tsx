@@ -1,7 +1,7 @@
 import React, { useState, memo } from "react";
 import { motion } from "motion/react";
 import confetti from "canvas-confetti";
-import { Challenge, UserPreferences, UserStats, Habit } from "../types";
+import { Challenge, UserPreferences, UserStats, Habit, RewardXpReason } from "../types";
 import { getQuoteOfTheDay } from "../utils/quotes";
 import PomodoroTimer, { getRequiredMinutesForChallenge } from "./PomodoroTimer";
 import HabitCard from "./HabitCard";
@@ -228,7 +228,7 @@ interface DashboardProps {
   onRejectFriendRequest?: (nickname: string) => void;
   onViewUserProfile?: (nickname: string) => void;
   feedPosts?: any[];
-  onAddXp: (amount: number) => void;
+  onAddXp: (reason: RewardXpReason) => void;
   onUpdateStats?: (updated: Partial<UserStats>) => void;
   onNavigateToTab?: (tab: "home" | "community" | "leaderboard" | "goals" | "profile" | "admin" | "duels", subtab?: "profile" | "analytics") => void;
   onFocusMinutesUpdated?: (newFocusMinutesSpent: number) => void;
@@ -348,7 +348,7 @@ function Dashboard({
 
   const handleDailyReviewSubmit = async (energyLevel: number) => {
     // Reward the user with some XP for completing the review
-    onAddXp(20);
+    onAddXp("daily_review");
     
     // Add custom feedback
     let feedbackMsg = "Zapisano podsumowanie energii! ";

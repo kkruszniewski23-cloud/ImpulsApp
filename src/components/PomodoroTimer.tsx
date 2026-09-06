@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import confetti from "canvas-confetti";
-import { Challenge, SmartGoal } from "../types";
+import { Challenge, SmartGoal, RewardXpReason } from "../types";
 import { feedback } from "../utils/feedbackUtils";
 import { functions } from "../firebase";
 import { httpsCallable } from "firebase/functions";
@@ -24,7 +24,7 @@ import {
 interface PomodoroTimerProps {
   currentChallenge: Challenge | null;
   goals: SmartGoal[];
-  onAddXp: (amount: number) => void;
+  onAddXp: (reason: RewardXpReason) => void;
   onOpenNotifications: (text: string) => void;
   onFocusMinutesUpdated?: (newFocusMinutesSpent: number) => void;
 }
@@ -481,7 +481,7 @@ export default function PomodoroTimer({
     if (timerMode === "work") {
       // Award +10 XP to user
       const focusXPBonus = 10;
-      onAddXp(focusXPBonus);
+      onAddXp("pomodoro_session");
       
       // Credit focus minutes if we focused on a challenge in lock/Forest mode.
       // Ends the server-tracked session started in toggleTimer -- the

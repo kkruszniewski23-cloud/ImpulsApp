@@ -29,15 +29,36 @@ export const startFocusSession = onCall(async (request) => {
     throw new HttpsError("invalid-argument", "Brak challengeId.");
   }
 
-  const sessionRef = db.collection("users").doc(uid).collection("focusSessions").doc();
-  await sessionRef.set({
-    challengeId,
-    status: "active",
-    startedAt: Timestamp.now(),
+  const sessionsRef = db.collection("users").doc(uid).collection("focusSessions");
+
+  // audit (post-merge review, finding #4): this used to create a brand-new
+  // session doc on every call with no check for one already active. Since
+  // endFocusSession credits each session's own independently-measured
+  // elapsed time with no cap tying it to real wall-clock time since the
+  // challenge was assigned, starting N overlapping sessions and ending them
+  // all after T real minutes credited roughly N*T focus minutes instead of
+  // T -- each session's own elapsed-time measurement is honest, but nothing
+  // stopped there being more than one at once. Abandoning any still-active
+  // session for this user before starting a new one caps it at one live
+  // session at a time; an abandoned session's status is no longer "active",
+  // so a subsequent endFocusSession call on it is rejected below.
+  const sessionId = await db.runTransaction(async (tx) => {
+    const activeSnap = await tx.get(sessionsRef.where("status", "==", "active"));
+    const newSessionRef = sessionsRef.doc();
+    const now = Timestamp.now();
+    for (const activeDoc of activeSnap.docs) {
+      tx.update(activeDoc.ref, { status: "abandoned", endedAt: now });
+    }
+    tx.set(newSessionRef, {
+      challengeId,
+      status: "active",
+      startedAt: now,
+    });
+    return newSessionRef.id;
   });
 
-  logger.info(`startFocusSession: ${uid} started session ${sessionRef.id} for challenge ${challengeId}.`);
-  return { sessionId: sessionRef.id };
+  logger.info(`startFocusSession: ${uid} started session ${sessionId} for challenge ${challengeId}.`);
+  return { sessionId };
 });
 
 interface EndFocusSessionRequest {

@@ -217,3 +217,8 @@ export interface Habit {
   lastCompletedAt?: string | null;
 }
 
+// Fixed reward reasons for the awardRewardXp Cloud Function (App.tsx's
+// handleAwardXp) -- the server looks up its own fixed XP amount per reason,
+// never a client-supplied number.
+export type RewardXpReason = "habit_complete" | "habit_levelup" | "daily_review" | "pomodoro_session";
+

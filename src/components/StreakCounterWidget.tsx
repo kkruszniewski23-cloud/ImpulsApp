@@ -1,7 +1,9 @@
-import React from "react";
+import React, { useState } from "react";
 import { Flame, Battery, BatteryCharging, ShieldAlert } from "lucide-react";
 import { motion } from "motion/react";
 import { UserStats } from "../types";
+import { functions } from "../firebase";
+import { httpsCallable } from "firebase/functions";
 
 interface StreakCounterWidgetProps {
   stats: UserStats;
@@ -18,30 +20,30 @@ export default function StreakCounterWidget({
   const streak = stats.streak ?? 0;
   const availableRestDays = stats.availableRestDays !== undefined ? stats.availableRestDays : 1;
   const isRestDayActive = !!stats.isRestDayActive;
+  const [isActivating, setIsActivating] = useState(false);
 
-  const handleActivateRestDay = () => {
-    if (isRestDayActive) {
-      if (onOpenNotifications) {
-        onOpenNotifications("Dzień regeneracji jest już aktywny!");
-      }
-      return;
-    }
-
-    if (availableRestDays <= 0) {
-      if (onOpenNotifications) {
-        onOpenNotifications("Nie masz dostępnych dni regeneracji!");
-      }
-      return;
-    }
-
-    onUpdateStats({
-      availableRestDays: availableRestDays - 1,
-      isRestDayActive: true,
-      restDayDate: new Date().toDateString(),
-    });
-
-    if (onOpenNotifications) {
-      onOpenNotifications("Aktywowano dzień regeneracji! Twoja seria jest dziś bezpieczna. 🧘🔋");
+  // audit (post-merge review, finding #3): this used to write
+  // {availableRestDays: availableRestDays - 1, isRestDayActive: true,
+  // restDayDate: ...} directly via onUpdateStats -- the `availableRestDays
+  // <= 0` guard just above was only ever a client-side UI check, never
+  // enforced by firestore.rules, so any signed-in user could grant
+  // themselves infinite streak protection by calling the Firestore SDK
+  // directly. activateRestDay (Admin SDK) now re-checks both preconditions
+  // server-side and is the only writer of these fields; this only reflects
+  // its authoritative result into local state via onUpdateStats.
+  const handleActivateRestDay = async () => {
+    if (isActivating) return;
+    setIsActivating(true);
+    try {
+      const callActivateRestDay = httpsCallable(functions, "activateRestDay");
+      const response = await callActivateRestDay();
+      const result = response.data as { availableRestDays: number; isRestDayActive: boolean; restDayDate: string };
+      onUpdateStats(result);
+      onOpenNotifications?.("Aktywowano dzień regeneracji! Twoja seria jest dziś bezpieczna. 🧘🔋");
+    } catch (error: any) {
+      onOpenNotifications?.(error?.message || "Nie udało się aktywować dnia regeneracji. Spróbuj ponownie.");
+    } finally {
+      setIsActivating(false);
     }
   };
 
@@ -130,10 +132,11 @@ export default function StreakCounterWidget({
             {availableRestDays > 0 ? (
               <button
                 onClick={handleActivateRestDay}
-                className="w-full py-2.5 px-4 rounded-xl text-xs font-bold bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white shadow-md transition-all active:scale-[0.98] flex items-center justify-center gap-1.5"
+                disabled={isActivating}
+                className="w-full py-2.5 px-4 rounded-xl text-xs font-bold bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white shadow-md transition-all active:scale-[0.98] flex items-center justify-center gap-1.5 disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 <Battery className="w-4 h-4" />
-                Użyj dnia regeneracji
+                {isActivating ? "Aktywowanie..." : "Użyj dnia regeneracji"}
               </button>
             ) : (
               <div className="w-full p-2.5 rounded-xl bg-slate-950/40 border border-slate-800 text-slate-500 text-center text-xs font-medium flex items-center justify-center gap-1.5">
