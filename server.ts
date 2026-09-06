@@ -42,7 +42,25 @@ const app = express();
 // Cloud Run always sits behind a proxy, so req.ip is the load balancer's own
 // address unless this is set -- needed for req.ip to reflect the real client
 // (via X-Forwarded-For) instead of everyone landing in one IP bucket.
-app.set("trust proxy", true);
+//
+// audit (post-merge review finding #8): this was `true`, which tells Express
+// to trust the ENTIRE X-Forwarded-For chain and take its leftmost entry as
+// req.ip. Google's load balancer in front of Cloud Run doesn't replace an
+// incoming X-Forwarded-For header, it APPENDS the real connecting IP to
+// whatever the client already sent -- so a client sending its own
+// `X-Forwarded-For: 1.2.3.4` arrives as `1.2.3.4, <real client IP>`, and
+// `true` reads the spoofed leftmost value as req.ip, defeating every
+// per-IP rate limit in this file (send-code/verify-code/password-reset)
+// since each request can claim a different fake IP. `1` is the correct
+// value here, not `true`: with exactly one real proxy in front (Cloud
+// Run's own load balancer, which is the only hop that ever appends to this
+// header), Express then reads the RIGHTMOST entry -- the one the load
+// balancer itself appended -- discarding anything the client prepended.
+// Verified empirically (not just by the docs) with a standalone Express
+// instance simulating this exact append behavior: `true` and `2` both
+// still read the attacker's spoofed value here; only `1` correctly
+// resolves to the real one.
+app.set("trust proxy", 1);
 
 // Cloud Run always injects K_SERVICE into every container it runs (both the
 // production service and the AI Studio share/preview one), so requiring its
