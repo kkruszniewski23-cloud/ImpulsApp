@@ -1,5 +1,6 @@
 import { readFileSync } from "fs";
-import { beforeAll, afterAll, beforeEach, describe, it } from "vitest";
+import { beforeAll, afterAll, beforeEach, describe, it, expect } from "vitest";
+import { arrayUnion, increment } from "firebase/firestore";
 import {
   assertFails,
   assertSucceeds,
@@ -338,6 +339,63 @@ describe("audit C8 -- Tier 2 post update (likes/comments/reactions) had no valid
           comments: [{ id: "c1", authorId: USER_B, authorName: "User B", content: "hi" }],
         })
     );
+  });
+
+  // audit (post-merge review finding #15): App.tsx's handleAddComment used
+  // to build this update by reading the post, splicing a new element onto
+  // its `comments` array client-side, then writing the whole reconstructed
+  // array back -- a read-modify-write race between two commenters. Now
+  // uses arrayUnion()/increment(), which Firestore resolves against the
+  // document's actual current value at commit time, not a client-side
+  // snapshot. This rule was never rejecting these transforms (it evaluates
+  // the RESULTING document either way) -- these tests exist to prove that
+  // directly, and specifically that two such writes issued back-to-back
+  // (simulating two near-simultaneous commenters) BOTH succeed and BOTH
+  // end up in the final array, unlike the old plain-array-literal approach
+  // where the second would have been rejected by the checks above.
+  it("succeeds using arrayUnion()/increment() (the mechanism the client now uses)", async () => {
+    await seedPost("post-1", { authorId: USER_A, comments: [], commentsCount: 0 });
+    await assertSucceeds(
+      asUser(USER_B)
+        .collection("posts")
+        .doc("post-1")
+        .update({
+          commentsCount: increment(1),
+          comments: arrayUnion({ id: "c1", authorId: USER_B, authorName: "User B", content: "hi" }),
+        })
+    );
+  });
+
+  it("two concurrent-style arrayUnion()/increment() comments both land, unlike the old race-prone approach", async () => {
+    await seedPost("post-1", { authorId: USER_A, comments: [], commentsCount: 0 });
+    await assertSucceeds(
+      asUser(USER_A)
+        .collection("posts")
+        .doc("post-1")
+        .update({
+          commentsCount: increment(1),
+          comments: arrayUnion({ id: "c1", authorId: USER_A, authorName: "User A", content: "first" }),
+        })
+    );
+    await assertSucceeds(
+      asUser(USER_B)
+        .collection("posts")
+        .doc("post-1")
+        .update({
+          commentsCount: increment(1),
+          comments: arrayUnion({ id: "c2", authorId: USER_B, authorName: "User B", content: "second" }),
+        })
+    );
+
+    let finalDoc: Record<string, unknown> | undefined;
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const snap = await ctx.firestore().collection("posts").doc("post-1").get();
+      finalDoc = snap.data();
+    });
+    const finalComments = finalDoc?.comments as { id: string }[] | undefined;
+    expect(finalDoc?.commentsCount).toBe(2);
+    expect(finalComments).toHaveLength(2);
+    expect(finalComments?.map((c) => c.id)).toEqual(["c1", "c2"]);
   });
 });
 

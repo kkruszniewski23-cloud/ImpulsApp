@@ -66,7 +66,9 @@ import {
   onSnapshot,
   getDocFromServer,
   writeBatch,
-  serverTimestamp
+  serverTimestamp,
+  arrayUnion,
+  increment
 } from "firebase/firestore";
 
 // Matches the "Aktualizacja: 8 lipca 2026 r." date shown on both
@@ -3242,6 +3244,12 @@ export default function App() {
       createdAt: timestampStr
     };
 
+    // Capture pre-comment state for rollback (audit H9-style, post-merge
+    // review finding #15), the same shape as finding #14's fix above --
+    // read directly from `feedPosts`, not extracted from inside a setState
+    // updater.
+    const previousPost = feedPosts.find(p => p.id === postId);
+
     // Update local state immediately
     setFeedPosts(prev => prev.map(post => {
       if (post.id === postId) {
@@ -3261,28 +3269,42 @@ export default function App() {
 
     try {
       const postRef = doc(db, "posts", postId);
+      // audit (post-merge review finding #15): this used to getDoc() the
+      // post, manually splice a new element onto its `comments` array in
+      // memory, and updateDoc() the whole reconstructed array back --a
+      // classic read-modify-write race. Two users commenting on the same
+      // post at nearly the same moment could both read the same snapshot,
+      // and firestore.rules' own comments.size()==old+1 check (needed to
+      // stop a client from also rewriting/dropping existing comments, audit
+      // C8) meant the SECOND write was rejected outright rather than merely
+      // overwriting the first -- but silently, with the second commenter's
+      // UI still showing their comment as posted. arrayUnion()/increment()
+      // are resolved server-side against whatever the document's current
+      // value actually is at commit time, not a client-side snapshot, so
+      // two concurrent comments now both succeed and both end up in the
+      // array, with no race window at all.
+      await updateDoc(postRef, {
+        commentsCount: increment(1),
+        // authorId is required by firestore.rules (audit C8) so a comment
+        // can't be appended under someone else's name -- the rule checks
+        // the appended entry's authorId against request.auth.uid.
+        comments: arrayUnion({
+          id: newCommentLocal.id,
+          authorId: auth.currentUser.uid,
+          authorName: newCommentLocal.authorName,
+          content: newCommentLocal.content,
+          timeString: "przed chwilą",
+          createdAt: timestampStr
+        })
+      });
+
+      // Trigger in-app notification. This read doesn't need to be the same
+      // one used to build the write above (there isn't one anymore) --
+      // authorId/content practically never change after a post is created,
+      // so a fresh read here is both simpler and no less accurate.
       const postSnap = await getDoc(postRef);
       if (postSnap.exists()) {
         const postData = postSnap.data();
-        const currentComments = postData.comments || [];
-        const currentCommentsCount = postData.commentsCount || 0;
-        
-        await updateDoc(postRef, {
-          commentsCount: currentCommentsCount + 1,
-          // authorId is required by firestore.rules (audit C8) so a comment
-          // can't be appended under someone else's name -- the rule checks
-          // the appended entry's authorId against request.auth.uid.
-          comments: [...currentComments, {
-            id: newCommentLocal.id,
-            authorId: auth.currentUser.uid,
-            authorName: newCommentLocal.authorName,
-            content: newCommentLocal.content,
-            timeString: "przed chwilą",
-            createdAt: timestampStr
-          }]
-        });
-
-        // Trigger in-app notification
         const postAuthorId = postData.authorId;
         const postContent = postData.content || "";
         const currentUserUid = auth.currentUser?.uid;
@@ -3302,10 +3324,17 @@ export default function App() {
         }
       }
     } catch (err) {
+      // audit H9-style rollback (post-merge review finding #15): this used
+      // to only log the error, leaving the optimistic comment showing in
+      // the UI as if it had posted even though nothing was saved.
       console.error("Failed persisting comment to Firestore:", err);
       handleFirestoreError(err, OperationType.CREATE, `posts/${postId}/comments`);
+      if (previousPost) {
+        setFeedPosts(prev => prev.map(post => (post.id === postId ? previousPost : post)));
+      }
+      triggerAlert("❌ Nie udało się zapisać komentarza. Spróbuj ponownie.");
     }
-  }, [user, createNotification]);
+  }, [user, feedPosts, createNotification, triggerAlert]);
 
   // Creates a post doc while also stamping rate_limits/{uid}.lastPostAt in
   // the same batch (audit C16, same pattern as createNotification below).
