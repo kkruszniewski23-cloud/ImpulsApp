@@ -3658,11 +3658,15 @@ export default function App() {
 
   // Habit Tracking and Progressive Overload Management
   const handleCompleteHabit = useCallback(async (habitId: string) => {
-    let completedHabitTitle = "";
+    // audit finding #18: read from current `habits` state directly instead
+    // of a variable assigned inside the setHabits updater below and read
+    // right after -- that assignment isn't guaranteed to have run yet by
+    // the time this line executes, so the toast always showed "" (same
+    // stale-read pattern as findings #1/#2, but only cosmetic here).
+    const completedHabitTitle = habits.find(h => h.id === habitId)?.title ?? "";
     setHabits(prev => {
       const updated = prev.map(h => {
         if (h.id === habitId) {
-          completedHabitTitle = h.title;
           const nextStreak = h.currentStreak + 1;
           return {
             ...h,
@@ -3699,16 +3703,18 @@ export default function App() {
         console.error("Error completing habit:", err);
       }
     }
-  }, [triggerAlert, handleAwardXp]);
+  }, [habits, triggerAlert, handleAwardXp]);
 
   const handleLevelUpHabit = useCallback(async (habitId: string) => {
-    let habitTitle = "";
-    let nextLevel = 2;
+    // audit finding #18: same fix as handleCompleteHabit above -- read from
+    // current `habits` state before the setHabits call, not from a variable
+    // assigned inside its updater.
+    const currentHabit = habits.find(h => h.id === habitId);
+    const habitTitle = currentHabit?.title ?? "";
+    const nextLevel = (currentHabit?.level ?? 1) + 1;
     setHabits(prev => {
       const updated = prev.map(h => {
         if (h.id === habitId) {
-          habitTitle = h.title;
-          nextLevel = h.level + 1;
           return {
             ...h,
             level: nextLevel,
@@ -3747,7 +3753,7 @@ export default function App() {
         console.error("Error leveling up habit:", err);
       }
     }
-  }, [triggerAlert, handleAwardXp]);
+  }, [habits, triggerAlert, handleAwardXp]);
 
   const handleKeepCurrentHabit = useCallback(async (habitId: string) => {
     let habitTitle = "";
