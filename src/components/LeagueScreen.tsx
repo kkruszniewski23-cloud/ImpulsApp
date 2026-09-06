@@ -1,5 +1,5 @@
 import React, { useState, useEffect, memo } from "react";
-import { collection, query, where, orderBy, limit, onSnapshot, doc, updateDoc } from "firebase/firestore";
+import { collection, query, where, orderBy, limit, onSnapshot } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import { UserPreferences, UserStats } from "../types";
 import { ArrowUpCircle, ArrowDownCircle, Sparkles, HelpCircle, Clock, Users } from "lucide-react";
@@ -146,18 +146,16 @@ function LeagueScreen({ user, stats: _stats, onUpdateUserStats: _onUpdateUserSta
     const myGroupId = user.leagueGroupId || `bronze_group_1`;
     const myWeeklyXp = user.weeklyXp || 0;
 
-    // Ensure the initial fields are set in Firestore if not already present
-    if (!user.leagueTier || !user.leagueGroupId || user.weeklyXp === undefined) {
-      const userRef = doc(db, "users", currentUserUid);
-      updateDoc(userRef, {
-        leagueTier: myTier,
-        leagueGroupId: myGroupId,
-        weeklyXp: myWeeklyXp,
-        updatedAt: new Date().toISOString()
-      }).catch((e) => {
-        console.warn("Failed to initialize user's league settings in Firestore:", e);
-      });
-    }
+    // There used to be an updateDoc() here trying to initialize
+    // leagueTier/leagueGroupId/weeklyXp on the user's own doc when missing --
+    // firestore.rules doesn't allow the client to write any of those three
+    // fields (leagueTier/leagueGroupId: post-merge review finding #5;
+    // weeklyXp: never client-writable at all), so that write always failed
+    // with permission-denied, silently caught here. The only thing that
+    // ever actually persists these fields is processWeeklyLeagues (Admin
+    // SDK) -- a brand-new account genuinely has none of them until its
+    // first Sunday run, and myTier/myGroupId/myWeeklyXp below exist purely
+    // to give this screen sensible defaults to render in the meantime.
 
     // Set up Firestore query & real-time snapshot
     const usersRef = collection(db, "users");
@@ -262,14 +260,22 @@ function LeagueScreen({ user, stats: _stats, onUpdateUserStats: _onUpdateUserSta
     let icon: React.ReactNode = null;
     let zone = "safe";
 
-    // Top 5 (Promotion Zone)
-    if (rankIndex < 5) {
+    // Mirrors functions/src/leagues.ts's classifyCohort exactly: fixed
+    // 5-person zones overlap for cohorts of 6-9 (both zones would claim the
+    // same rows), so the promotion/demotion zone size scales down
+    // proportionally for small cohorts instead, reducing to the normal
+    // top-5/bottom-5 split once the cohort has 10+ members (the common
+    // case now that groups target ~30 people).
+    const zoneSize = Math.min(5, Math.floor(leagueUsers.length / 2));
+
+    // Promotion Zone
+    if (zoneSize > 0 && rankIndex < zoneSize) {
       style = "bg-emerald-950/15 border-emerald-500/20 hover:bg-emerald-950/25";
       icon = <ArrowUpCircle className="w-4 h-4 text-emerald-400 shrink-0" />;
       zone = "promotion";
-    } 
-    // Bottom 5 (Demotion Zone, only if cohort size > 5)
-    else if (rankIndex >= leagueUsers.length - 5 && leagueUsers.length > 5) {
+    }
+    // Demotion Zone
+    else if (zoneSize > 0 && rankIndex >= leagueUsers.length - zoneSize) {
       style = "bg-red-950/15 border-red-500/20 hover:bg-red-950/25";
       icon = <ArrowDownCircle className="w-4 h-4 text-red-400 shrink-0" />;
       zone = "demotion";

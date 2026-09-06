@@ -16,6 +16,11 @@ import { db } from "./admin";
 // smaller ones, each individually far less likely to time out or fail.
 const USERS_PAGE_SIZE = 1000;
 
+// LeagueScreen.tsx's own explanatory copy already promises "System Lig to
+// 30-osobowe cotygodniowe zmagania" -- this was never actually true before
+// this fix (see TARGET_GROUP_SIZE's comment on distributeGroupSizes below).
+const TARGET_GROUP_SIZE = 30;
+
 const TIERS_IN_ORDER = ["BRONZE", "SILVER", "GOLD", "PLATINUM", "DIAMOND"];
 
 function getPromotedTier(currentTier: string): string {
@@ -38,17 +43,81 @@ interface LeagueMember {
   weeklyXp: number;
 }
 
+interface RankedMember extends LeagueMember {
+  newTier: string;
+}
+
+/**
+ * Classifies one already-weeklyXp-sorted cohort into promoted/unchanged/
+ * demoted, returning each member's new tier.
+ *
+ * Previously used fixed 5-person zones (`i < 5` promoted, `i >= size - 5`
+ * demoted) -- for cohorts of 6-9 members those two zones overlap, and since
+ * promotion was checked first (`if`/`else if`), some of the genuinely
+ * worst performers (rightfully in the bottom 5 by rank) got PROMOTED
+ * instead of demoted purely because their index also satisfied `i < 5`.
+ * Confirmed empirically for every size 1-9; only sizes >= 10 ever gave the
+ * intended top-5/bottom-5 split. Fixed by scaling the zone size down
+ * proportionally (`min(5, floor(size / 2))`), which is mathematically
+ * guaranteed to keep the two zones disjoint at every cohort size and
+ * reduces to the original top-5/bottom-5 behavior once size >= 10.
+ */
+function classifyCohort(sortedMembers: LeagueMember[]): RankedMember[] {
+  const size = sortedMembers.length;
+  const zoneSize = Math.min(5, Math.floor(size / 2));
+  return sortedMembers.map((member, i) => {
+    let newTier = member.tier;
+    if (zoneSize > 0 && i < zoneSize) {
+      newTier = getPromotedTier(member.tier);
+    } else if (zoneSize > 0 && i >= size - zoneSize) {
+      newTier = getDemotedTier(member.tier);
+    }
+    return { ...member, newTier };
+  });
+}
+
+/**
+ * Splits `total` members into as-even-as-possible group sizes clustered
+ * around TARGET_GROUP_SIZE, instead of e.g. chunks of exactly
+ * TARGET_GROUP_SIZE with a small leftover remainder group (28 = 30 + 2).
+ * Rounds to the nearest whole number of groups first, then distributes the
+ * remainder across them one each, so no group differs from another by more
+ * than one member.
+ */
+function distributeGroupSizes(total: number): number[] {
+  if (total <= 0) return [];
+  const numGroups = Math.max(1, Math.round(total / TARGET_GROUP_SIZE));
+  const base = Math.floor(total / numGroups);
+  const remainder = total % numGroups;
+  const sizes: number[] = [];
+  for (let g = 0; g < numGroups; g++) {
+    sizes.push(base + (g < remainder ? 1 : 0));
+  }
+  return sizes;
+}
+
 /**
  * Every Sunday 23:59 Europe/Warsaw: ranks each league cohort by weeklyXp,
- * promotes the top 5 / demotes the bottom 5, and resets weeklyXp.
+ * promotes the top / demotes the bottom of each cohort (see
+ * classifyCohort), and re-shards every tier's membership into fresh
+ * ~30-person groups for the coming week (see distributeGroupSizes).
  *
- * Fixes two bugs found in the pre-migration version (functions/index.js):
+ * Fixes three bugs found in the pre-migration version (functions/index.js)
+ * plus one found in the first Cloud Functions migration of this file:
  * - no `timeZone` meant this ran in UTC, closing the week ~1-2h into Monday
  *   Warsaw time and clawing back XP earned in that window (audit G6).
  * - `batch` was never replaced with a fresh `db.batch()` after `commit()`,
  *   so any cohort large enough to need a second batch would throw
  *   "Cannot modify a WriteBatch that has been committed" and abort the run
  *   partway through, leaving some users reset and others not (audit D3).
+ * - every promoted/demoted/unchanged member was always written back to
+ *   `${tier}_group_1` -- literally the same single group id for the tier,
+ *   forever. With no code anywhere that ever created a `_group_2`, every
+ *   account eventually funneled into one of exactly 5 groups total (one
+ *   per tier) for the entire app, each capable of growing to any size, at
+ *   which point "top 5 / bottom 5" promotion only ever moved 5 people out
+ *   of a cohort that could be arbitrarily large -- not the "30-person
+ *   weekly cohort" LeagueScreen.tsx's own copy has always described.
  */
 export const processWeeklyLeagues = onSchedule(
   // memory/timeoutSeconds give this real headroom over the 256MiB/60s
@@ -106,63 +175,79 @@ export const processWeeklyLeagues = onSchedule(
         return;
       }
 
+      // Phase 1: rank each EXISTING cohort by weeklyXp and classify every
+      // member's new tier (promoted/unchanged/demoted).
+      const rankedByOldGroup: RankedMember[] = [];
+      for (const groupId in groups) {
+        const sortedMembers = groups[groupId].sort((a, b) => b.weeklyXp - a.weeklyXp);
+        logger.info(`Ranked group ${groupId} with ${sortedMembers.length} members.`);
+        rankedByOldGroup.push(...classifyCohort(sortedMembers));
+      }
+
+      // Phase 2: re-shard every tier's membership (pooled across however
+      // many old groups fed into it) into fresh ~TARGET_GROUP_SIZE groups
+      // for the coming week, ordered by weeklyXp so similar performers land
+      // together rather than purely by registration order.
+      const byNewTier: Record<string, RankedMember[]> = {};
+      for (const member of rankedByOldGroup) {
+        (byNewTier[member.newTier] ??= []).push(member);
+      }
+
       let batch = db.batch();
       let writeCount = 0;
 
-      for (const groupId in groups) {
-        const sortedMembers = groups[groupId].sort((a, b) => b.weeklyXp - a.weeklyXp);
-        const groupSize = sortedMembers.length;
-        logger.info(`Processing group ${groupId} with ${groupSize} members.`);
+      for (const tier in byNewTier) {
+        const tierMembers = byNewTier[tier].sort((a, b) => b.weeklyXp - a.weeklyXp);
+        const groupSizes = distributeGroupSizes(tierMembers.length);
+        const tierLower = tier.toLowerCase();
+        let cursor = 0;
 
-        for (let i = 0; i < groupSize; i++) {
-          const member = sortedMembers[i];
-          let newTier = member.tier;
+        for (let groupIndex = 0; groupIndex < groupSizes.length; groupIndex++) {
+          const newGroupId = `${tierLower}_group_${groupIndex + 1}`;
+          const chunk = tierMembers.slice(cursor, cursor + groupSizes[groupIndex]);
+          cursor += groupSizes[groupIndex];
+          logger.info(`Assigning ${chunk.length} members to ${newGroupId}.`);
 
-          if (i < 5) {
-            newTier = getPromotedTier(member.tier);
-          } else if (i >= groupSize - 5 && groupSize > 5) {
-            newTier = getDemotedTier(member.tier);
-          }
+          for (const member of chunk) {
+            const userRef = db.collection("users").doc(member.id);
+            batch.update(userRef, {
+              leagueTier: member.newTier,
+              leagueGroupId: newGroupId,
+              weeklyXp: 0,
+              lastLeagueResetAt: new Date().toISOString(),
+            });
+            writeCount++;
 
-          const newGroupId = `${newTier.toLowerCase()}_group_1`;
-          const userRef = db.collection("users").doc(member.id);
-          batch.update(userRef, {
-            leagueTier: newTier,
-            leagueGroupId: newGroupId,
-            weeklyXp: 0,
-            lastLeagueResetAt: new Date().toISOString(),
-          });
-          writeCount++;
+            const notificationId = `notif-league-${member.id}-${Date.now()}`;
+            let notifTitle = "🏆 Koniec Sezonu Ligowego!";
+            let notifBody = `Dobra robota! Utrzymałeś się w lidze: ${member.tier} zdobywając w sumie ${member.weeklyXp} XP.`;
 
-          const notificationId = `notif-league-${member.id}-${Date.now()}`;
-          let notifTitle = "🏆 Koniec Sezonu Ligowego!";
-          let notifBody = `Dobra robota! Utrzymałeś się w lidze: ${member.tier} zdobywając w sumie ${member.weeklyXp} XP.`;
+            if (member.newTier !== member.tier) {
+              const promoted = TIERS_IN_ORDER.indexOf(member.newTier) > TIERS_IN_ORDER.indexOf(member.tier);
+              notifTitle = promoted ? "🎉 AWANS W LIDZE!" : "🔻 Spadek w lidze";
+              notifBody = promoted
+                ? `Gratulacje! Zająłeś miejsce w strefie awansu z ${member.weeklyXp} XP i awansowałeś do ligi: ${member.newTier}!`
+                : `Niestety wylądowałeś w dolnej strefie spadkowej. W tym tygodniu rywalizujesz w lidze: ${member.newTier}. Walcz dalej!`;
+            }
 
-          if (newTier !== member.tier) {
-            const promoted = TIERS_IN_ORDER.indexOf(newTier) > TIERS_IN_ORDER.indexOf(member.tier);
-            notifTitle = promoted ? "🎉 AWANS W LIDZE!" : "🔻 Spadek w lidze";
-            notifBody = promoted
-              ? `Gratulacje! Zająłeś miejsce w TOP 5 z ${member.weeklyXp} XP i awansowałeś do ligi: ${newTier}!`
-              : `Niestety wylądowałeś w dolnej strefie spadkowej. W tym tygodniu rywalizujesz w lidze: ${newTier}. Walcz dalej!`;
-          }
+            batch.set(db.collection("notifications").doc(notificationId), {
+              id: notificationId,
+              recipientId: member.id,
+              senderId: "system_league",
+              title: notifTitle,
+              content: notifBody,
+              createdAt: new Date().toISOString(),
+              read: false,
+              type: "league_announcement",
+            });
+            writeCount++;
 
-          batch.set(db.collection("notifications").doc(notificationId), {
-            id: notificationId,
-            recipientId: member.id,
-            senderId: "system_league",
-            title: notifTitle,
-            content: notifBody,
-            createdAt: new Date().toISOString(),
-            read: false,
-            type: "league_announcement",
-          });
-          writeCount++;
-
-          if (writeCount >= 450) {
-            await batch.commit();
-            logger.info(`Committed batch of ${writeCount} writes.`);
-            batch = db.batch();
-            writeCount = 0;
+            if (writeCount >= 450) {
+              await batch.commit();
+              logger.info(`Committed batch of ${writeCount} writes.`);
+              batch = db.batch();
+              writeCount = 0;
+            }
           }
         }
       }
