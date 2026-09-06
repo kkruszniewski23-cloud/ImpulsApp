@@ -1,3 +1,5 @@
+import { getWarsawDayKey } from "./dateUtils";
+
 export interface Quote {
   text: string;
   author: string;
@@ -127,7 +129,13 @@ export const MOTIVATIONAL_QUOTES: Quote[] = [
 ];
 
 export function getQuoteOfTheDay(userId?: string): Quote {
-  const dateStr = new Date().toDateString(); // Keeps it constant for the whole day
+  // audit finding #38: was new Date().toDateString() (device-local day) --
+  // inconsistent with the rest of the app, which deliberately unifies day
+  // boundaries on Europe/Warsaw (getWarsawDayKey, used everywhere from
+  // streak/XP rollover to golden-day rolls). Purely cosmetic effect (a
+  // different quote picked around midnight in some timezones), but there's
+  // no reason for this one spot to disagree.
+  const dateStr = getWarsawDayKey(); // Keeps it constant for the whole Warsaw calendar day
   const combined = userId ? `${dateStr}_${userId}` : dateStr;
   let hash = 0;
   for (let i = 0; i < combined.length; i++) {
