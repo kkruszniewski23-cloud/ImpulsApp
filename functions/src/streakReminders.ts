@@ -33,6 +33,10 @@ export const sendStreakReminders = onSchedule(
 
     const usersSnap = await db.collection("users").where("notifications_enabled", "==", true).get();
 
+    // First pass: apply the cheap, synchronous filters (notification_time
+    // match, streak, already-opened-today) with no I/O, collecting only the
+    // users who actually need their (PII) push token looked up.
+    const candidates: Array<{ userId: string; currentStreak: number }> = [];
     for (const userDoc of usersSnap.docs) {
       const u = userDoc.data();
 
@@ -58,9 +62,22 @@ export const sendStreakReminders = onSchedule(
       // Already opened the app today -- nothing to remind them about.
       if (u.last_app_open_date === todayDate) continue;
 
-      // notification_token is PII (audit C1): it lives in private/pii, not
-      // the public users doc this loop is already iterating.
-      const piiSnap = await db.collection("users").doc(userDoc.id).collection("private").doc("pii").get();
+      candidates.push({ userId: userDoc.id, currentStreak });
+    }
+
+    // audit finding #27: this used to be one sequentially-awaited
+    // users/{uid}/private/pii read per candidate inside the loop below --
+    // at a large enough candidate list (many users sharing the same
+    // notification_time hour), that risked running past this function's own
+    // timeoutSeconds: 300. notification_token is PII (audit C1): it lives in
+    // private/pii, not the public users doc iterated above.
+    const piiSnaps = await Promise.all(
+      candidates.map((c) => db.collection("users").doc(c.userId).collection("private").doc("pii").get())
+    );
+
+    for (let i = 0; i < candidates.length; i++) {
+      const { userId, currentStreak } = candidates[i];
+      const piiSnap = piiSnaps[i];
       const token = piiSnap.exists ? (piiSnap.data()?.notification_token as string | undefined) : undefined;
       if (!token) continue;
 
@@ -75,10 +92,10 @@ export const sendStreakReminders = onSchedule(
         });
         sent++;
 
-        const logId = `log-streak-${userDoc.id}-${todayDate}`;
+        const logId = `log-streak-${userId}-${todayDate}`;
         await db.collection("notification_logs").doc(logId).set({
           id: logId,
-          user_id: userDoc.id,
+          user_id: userId,
           notification_type: "streak_reminder",
           title,
           body,
@@ -87,7 +104,7 @@ export const sendStreakReminders = onSchedule(
           fcm_message_id: response,
         });
       } catch (err) {
-        logger.warn(`sendStreakReminders: failed to send to ${userDoc.id}:`, err);
+        logger.warn(`sendStreakReminders: failed to send to ${userId}:`, err);
       }
     }
 
