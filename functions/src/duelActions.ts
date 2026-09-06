@@ -558,8 +558,25 @@ export const adminResolveDuel = onCall(async (request) => {
       }
 
       case "cancel_with_refund": {
+        // audit (post-merge review finding #16): the only guard used to be
+        // "not already completed" -- which a "pending" duel (created via
+        // createDuel, never accepted) also satisfies. createDuel sets
+        // player2XpBet to the full stake at creation time even though
+        // player 2 hasn't paid anything yet (that debit only happens in
+        // resolveDuelAction's "accept_invite"), so calling this on a
+        // pending invite refunded player 2 XP they never spent -- a free
+        // windfall. Both stakes are only genuinely at risk once the duel
+        // is active/disputed; a still-pending invite has its own, correct,
+        // player1-only refund path already (resolveDuelAction's "cancel"),
+        // callable by the challenger themselves.
         if (duel.status === "completed") {
           throw new HttpsError("failed-precondition", "Ten pojedynek jest już zakończony.");
+        }
+        if (duel.status !== "active" && duel.status !== "pending_ultimatum" && duel.status !== "disputed") {
+          throw new HttpsError(
+            "failed-precondition",
+            "Ta akcja jest dostępna tylko dla aktywnych lub spornych pojedynków. Zaproszenie, które nie zostało jeszcze zaakceptowane, może anulować sam wyzywający."
+          );
         }
         const p1Bet = duel.player1XpBet || 0;
         const p2Bet = duel.player2XpBet || 0;

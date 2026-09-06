@@ -457,6 +457,33 @@ describe("adminResolveDuel", () => {
     expect((await getDuel(duel.id))?.winnerId).toBe("cancelled");
   });
 
+  it("cancel_with_refund rejects a still-pending (never accepted) duel -- audit finding #16", async () => {
+    // createDuel sets player2XpBet to the full stake at creation time even
+    // though player 2 hasn't paid anything yet (only accept_invite debits
+    // it) -- refunding both here would hand player 2 XP they never spent.
+    const p1 = await seedUser({ level: 1, xp: 0 });
+    const p2 = await seedUser({ level: 1, xp: 0 });
+    const duel = await seedDuel({
+      status: "pending",
+      player1Id: p1,
+      player2Id: p2,
+      player1XpBet: 200,
+      player2XpBet: 200,
+    });
+
+    await expect(
+      adminResolveDuel.run(
+        callableRequest({ duelId: duel.id, action: "cancel_with_refund" as const }, "admin-uid", ADMIN_EMAIL)
+      )
+    ).rejects.toThrow(/aktywnych lub spornych/);
+
+    const p1After = await getUser(p1);
+    const p2After = await getUser(p2);
+    expect(toTotalXp(p1After.level, p1After.xp)).toBe(0);
+    expect(toTotalXp(p2After.level, p2After.xp)).toBe(0); // no windfall
+    expect((await getDuel(duel.id))?.status).toBe("pending"); // untouched
+  });
+
   it("restore_to_active reopens a resolved duel without re-crediting XP, and refuses an already-active one", async () => {
     const p1 = await seedUser();
     const p2 = await seedUser();
