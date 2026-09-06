@@ -3147,6 +3147,15 @@ export default function App() {
 
     const activeNick = (user?.nickname || user?.name?.replace(/\s+/g, "").toLowerCase() || currentUser.email?.split("@")[0] || "uzytkownik").trim().toLowerCase();
 
+    // Capture the post's pre-reaction state for rollback (audit H9-style,
+    // post-merge review finding #14) -- read directly from `feedPosts`
+    // (a dependency of this callback) rather than trying to extract it from
+    // inside the setFeedPosts updater below, for the same reason finding #1
+    // moved handleAwardXp off that pattern: React doesn't guarantee a
+    // setState updater runs synchronously, so a value assigned inside one
+    // and read right after can still be stale/unset.
+    const previousPost = feedPosts.find(p => p.id === postId);
+
     // 1. Immediately update local state for fast UI reactivity (no optimistic user stats updates!)
     setFeedPosts(prev => prev.map(post => {
       if (post.id !== postId) return post;
@@ -3208,9 +3217,18 @@ export default function App() {
       const callAwardReactionXp = httpsCallable(functions, "awardReactionXp");
       await callAwardReactionXp({ postId, reactionType });
     } catch (error) {
+      // audit H9-style rollback (post-merge review finding #14): this used
+      // to only log the error, leaving the optimistic reaction showing in
+      // the UI as if it had succeeded -- nothing was actually saved
+      // server-side, and the reaction silently reverted on the next
+      // refresh/Firestore sync with no explanation.
       console.error("Failed to process reaction and XP:", error);
+      if (previousPost) {
+        setFeedPosts(prev => prev.map(post => (post.id === postId ? previousPost : post)));
+      }
+      triggerAlert("❌ Nie udało się zapisać reakcji. Spróbuj ponownie.");
     }
-  }, [user]);
+  }, [user, feedPosts, triggerAlert]);
 
   const handleAddComment = useCallback(async (postId: string, commentText: string) => {
     // 1. Generate local comment object for instantaneous responsive feedback
