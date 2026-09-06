@@ -4,6 +4,7 @@ import { db } from "./admin";
 import {
   applyMainXp,
   applyAttributeXp,
+  calculateLevelData,
   applyPeriodRollover,
   computeStreak,
   mapCategoryToAttribute,
@@ -197,9 +198,15 @@ export const completeChallenge = onCall(async (request) => {
       bodyXp: totals["Ciało"],
       mindXp: totals["Umysł"],
       workXp: totals["Praca"],
-      bodyLevel: applyAttributeXp(totals["Ciało"], 0).level,
-      mindLevel: applyAttributeXp(totals["Umysł"], 0).level,
-      workLevel: applyAttributeXp(totals["Praca"], 0).level,
+      // audit finding #43: was applyAttributeXp(totals[...], 0).level --
+      // applyAttributeXp computes a level BEFORE and AFTER adding its amount
+      // (to derive leveledUp), so calling it with 0 just to read .level ran
+      // that whole before/after comparison twice for nothing.
+      // calculateLevelData(totalXp).currentLevel is the direct way to get a
+      // level from a cumulative XP total.
+      bodyLevel: calculateLevelData(totals["Ciało"]).currentLevel,
+      mindLevel: calculateLevelData(totals["Umysł"]).currentLevel,
+      workLevel: calculateLevelData(totals["Praca"]).currentLevel,
       totalBodyXp: totals["Ciało"],
       totalMindXp: totals["Umysł"],
       totalWorkXp: totals["Praca"],
