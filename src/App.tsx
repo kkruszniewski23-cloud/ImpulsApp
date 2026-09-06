@@ -26,6 +26,7 @@ const DuelsScreen = lazy(() => import("./components/DuelsScreen"));
 import { markAppOpened } from "./utils/notificationsService";
 import { requestPushPermission, persistPushDenial } from "./utils/pushNotificationUtils";
 import { getWeekKey, getWarsawMonthKey, getWarsawDayKey, isGoldenDayForUser } from "./utils/dateUtils";
+import { clearAvatarCache } from "./utils/imageCache";
 import { UserPreferences, UserStats, Challenge, FeedPost, Badge, SmartGoal, GoalStep, DailyReflection, InAppNotification, Habit, RewardXpReason, RewardXpProof } from "./types";
 import { checkBadgeUnlocks } from "./domain/badges";
 import { applyMainXp } from "./domain/xp";
@@ -4023,6 +4024,11 @@ export default function App() {
   const handleLogout = useCallback(async () => {
     try {
       await signOut(auth);
+      // audit finding #40: clearAvatarCache() existed but nothing ever
+      // called it -- a device switching between accounts kept the previous
+      // account's cached avatar blob URLs alive in memory for the rest of
+      // the session.
+      void clearAvatarCache();
       setUser(null);
       setGoals([]);
       setReflections([]);

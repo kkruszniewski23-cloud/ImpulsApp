@@ -7,8 +7,22 @@
 // is added past the cap.
 const memoryCache = new Map<string, string>();
 const MAX_MEMORY_CACHE_ENTRIES = 200;
-// Keep track of URLs that failed to fetch due to CORS or other network issues, so we don't retry them
+// Keep track of URLs that failed to fetch due to CORS or other network issues, so we don't retry them.
+// audit finding #40: had no size cap (unlike memoryCache above) -- a
+// session that scrolls past many broken/expired avatar URLs (a common
+// long-lived state on e.g. a leaderboard or friends list) grew this
+// forever. Bounded the same way: Sets preserve insertion order too, so the
+// oldest entry is evicted before a new one is added past the cap.
 const failedUrls = new Set<string>();
+const MAX_FAILED_URLS_ENTRIES = 200;
+
+function rememberFailedUrl(url: string) {
+  if (failedUrls.size >= MAX_FAILED_URLS_ENTRIES) {
+    const oldestUrl = failedUrls.values().next().value;
+    if (oldestUrl !== undefined) failedUrls.delete(oldestUrl);
+  }
+  failedUrls.add(url);
+}
 
 // audit (post-merge review, finding #19): multiple simultaneous callers for
 // the SAME url (e.g. the same avatar rendered in a feed post, a friend-list
@@ -73,11 +87,11 @@ async function fetchAndCacheAvatarUrl(url: string): Promise<string> {
       // render calling this for the same broken URL re-fetched it from
       // scratch -- a ranking list re-rendering 60 times a minute meant 60
       // requests for one dead avatar.
-      failedUrls.add(url);
+      rememberFailedUrl(url);
     }
   } catch (error) {
     console.warn(`[ImageCache] Failed to cache/fetch: ${url}. Falling back to direct load.`, error);
-    failedUrls.add(url);
+    rememberFailedUrl(url);
   }
 
   // Fallback to original URL
