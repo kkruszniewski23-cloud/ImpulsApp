@@ -1,6 +1,33 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { db } from "./admin";
 
+// audit finding #35: this endpoint has no auth requirement by design (it
+// must work before the caller has an account), which also means it has no
+// per-user identity to rate-limit by -- the only signal available is the
+// caller's IP. Per-instance, in-memory Map, same tradeoff every other rate
+// limiter in this codebase already accepts (server.ts's send-code/
+// password-reset/Gemini limiters, functions/src/duelActions.ts's
+// createDuel): not shared across concurrently warm instances, but still a
+// real bound on a single scripted client hammering this from one IP,
+// closing the cheapest version of the cost/enumeration vector the audit
+// flagged. The window is short and the cap generous enough that normal
+// onboarding (typing a few nickname attempts) never gets close to it.
+const nicknameCheckAttemptsByIp = new Map<string, { count: number; windowStart: number }>();
+const NICKNAME_CHECK_IP_WINDOW_MS = 60 * 1000;
+const NICKNAME_CHECK_IP_MAX = 20;
+
+function checkIpRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const rec = nicknameCheckAttemptsByIp.get(ip);
+  if (!rec || now - rec.windowStart > NICKNAME_CHECK_IP_WINDOW_MS) {
+    nicknameCheckAttemptsByIp.set(ip, { count: 1, windowStart: now });
+    return true;
+  }
+  if (rec.count >= NICKNAME_CHECK_IP_MAX) return false;
+  rec.count += 1;
+  return true;
+}
+
 /**
  * Found while live-testing account registration against the Firestore
  * emulator: Onboarding.tsx's client-side nickname-availability check queries
@@ -16,10 +43,16 @@ import { db } from "./admin";
  * Advisory only, same as the check it replaces -- it doesn't atomically
  * reserve the nickname, so a genuine race between two signups for the same
  * nickname is still possible in principle. No auth/App Check requirement is
- * enforced here since the whole point is to work pre-signup; basic input
- * validation is the only abuse guard.
+ * enforced here since the whole point is to work pre-signup; input
+ * validation and a per-IP rate limit (audit finding #35) are the abuse
+ * guards.
  */
 export const checkNicknameAvailable = onCall(async (request) => {
+  const ip = request.rawRequest.ip || (request.rawRequest.headers["x-forwarded-for"] as string) || "unknown";
+  if (!checkIpRateLimit(ip)) {
+    throw new HttpsError("resource-exhausted", "Zbyt wiele zapytań. Spróbuj ponownie za chwilę.");
+  }
+
   const nickname = request.data?.nickname;
   if (typeof nickname !== "string") {
     throw new HttpsError("invalid-argument", "Nickname jest wymagany.");
