@@ -14,6 +14,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test:rules": "firebase emulators:exec --only firestore,storage \"vitest run tests/\"",
+    "test:functions": "firebase emulators:exec --only firestore \"npm --prefix functions run test:integration\"",
     "test:unit": "vitest run src/",
     "cap:sync": "vite build && node scripts/strip-mobile-only-assets.js && npx cap sync",
     "prepare": "husky"

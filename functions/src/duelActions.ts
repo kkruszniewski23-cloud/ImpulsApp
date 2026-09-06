@@ -564,13 +564,22 @@ export const adminResolveDuel = onCall(async (request) => {
         const p1Bet = duel.player1XpBet || 0;
         const p2Bet = duel.player2XpBet || 0;
 
-        if (p1Bet > 0) {
-          const { ref: p1Ref, data: p1 } = await getUserOrThrow(tx, duel.player1Id);
-          tx.update(p1Ref, applyXpDelta(p1, p1Bet, now));
+        // Firestore transactions require every read to happen before any
+        // write -- both refund gets must run first, THEN both updates.
+        // The previous get(p1)-write(p1)-get(p2)-write(p2) interleaving threw
+        // "Firestore transactions require all reads to be executed before
+        // all writes" on every real duel (both bets are non-zero for any
+        // duel actually created via createDuel), making this action
+        // completely non-functional in production. Caught by a new
+        // integration test, not by any manual QA pass.
+        const p1Refund = p1Bet > 0 ? await getUserOrThrow(tx, duel.player1Id) : null;
+        const p2Refund = p2Bet > 0 ? await getUserOrThrow(tx, duel.player2Id) : null;
+
+        if (p1Refund) {
+          tx.update(p1Refund.ref, applyXpDelta(p1Refund.data, p1Bet, now));
         }
-        if (p2Bet > 0) {
-          const { ref: p2Ref, data: p2 } = await getUserOrThrow(tx, duel.player2Id);
-          tx.update(p2Ref, applyXpDelta(p2, p2Bet, now));
+        if (p2Refund) {
+          tx.update(p2Refund.ref, applyXpDelta(p2Refund.data, p2Bet, now));
         }
 
         tx.update(duelRef, {

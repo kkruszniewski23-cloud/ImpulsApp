@@ -1,0 +1,476 @@
+import { describe, it, expect, beforeAll } from "vitest";
+import type { CallableRequest } from "firebase-functions/v2/https";
+import { createDuel, resolveDuelAction, submitDuelDay, adminResolveDuel } from "./duelActions";
+import { db } from "./admin";
+import { toTotalXp } from "./domain/xp";
+
+/**
+ * Integration tests for the duel Cloud Functions -- the biggest and most
+ * economically-sensitive handler in functions/src (603 lines, moves XP
+ * between real user accounts) had zero direct test coverage: only the pure
+ * logic it calls (domain/duel.ts's evaluateDuel) was tested. These call the
+ * actual onCall handlers (via their .run() method, the documented way to
+ * unit-test a firebase-functions v2 callable without deploying it) against
+ * a real Firestore instance -- redirected to the local emulator by
+ * FIRESTORE_EMULATOR_HOST, which `npm run test:integration` sets via
+ * `firebase emulators:exec` (see vitest.integration.config.ts).
+ *
+ * Every test uses a fresh, uniquely-suffixed user/duel id instead of
+ * clearing the emulator between tests -- simpler than a global reset, and
+ * safe because nothing here reads any document it didn't itself just seed.
+ */
+
+let seq = 0;
+function freshId(label: string): string {
+  seq += 1;
+  return `${label}-${Date.now()}-${seq}`;
+}
+
+async function seedUser(overrides: Record<string, unknown> = {}): Promise<string> {
+  const id = freshId("user");
+  await db.collection("users").doc(id).set({
+    name: "Test User",
+    level: 1,
+    xp: 0,
+    monthlyXp: 0,
+    lastXpUpdateMonth: "",
+    weeklyXp: 0,
+    lastXpUpdateWeek: "",
+    ...overrides,
+  });
+  return id;
+}
+
+async function getUser(id: string) {
+  const snap = await db.collection("users").doc(id).get();
+  return snap.data()!;
+}
+
+async function seedDuel(data: Record<string, unknown>) {
+  const ref = db.collection("duels").doc();
+  await ref.set(data);
+  return ref;
+}
+
+async function getDuel(id: string) {
+  const snap = await db.collection("duels").doc(id).get();
+  return snap.data();
+}
+
+// Deliberately loose typing here (as any / as CallableRequest<T>): a real
+// CallableRequest's auth.token is a full DecodedIdToken and rawRequest a real
+// Express Request, neither of which duelActions.ts's handlers ever read --
+// they only touch request.auth?.uid and (for isAdminUser) auth.token?.email.
+function callableRequest<T>(data: T, uid: string, email?: string): CallableRequest<T> {
+  return {
+    data,
+    auth: { uid, token: { email } as any, rawToken: "" },
+    rawRequest: {} as any,
+    acceptsStreaming: false,
+  } as CallableRequest<T>;
+}
+
+beforeAll(async () => {
+  if (!process.env.FIRESTORE_EMULATOR_HOST) {
+    throw new Error(
+      "FIRESTORE_EMULATOR_HOST is not set -- these tests talk to a real Firestore instance and must only " +
+      "ever run against the local emulator. Use `npm run test:integration` (from functions/) or " +
+      "`npm run test:functions` (from the repo root), not `vitest run` directly."
+    );
+  }
+});
+
+describe("createDuel", () => {
+  it("debits both stakes' worth of XP from the challenger only and creates a pending duel", async () => {
+    // level 3, xp 100 -> total 500; stake 200 leaves total 300 (level 2, xp 100).
+    const p1 = await seedUser({ level: 3, xp: 100 });
+    const p2 = await seedUser({ level: 5, xp: 50, nickname: "rywal" });
+
+    const result = await createDuel.run(
+      callableRequest({ opponentId: p2, challengeTitle: "Poranny bieg", stakeXp: 200 }, p1)
+    );
+
+    expect(result.duelId).toBeTruthy();
+    const p1After = await getUser(p1);
+    expect(toTotalXp(p1After.level, p1After.xp)).toBe(300);
+
+    const duel = await getDuel(result.duelId);
+    expect(duel).toMatchObject({
+      status: "pending",
+      player1Id: p1,
+      player2Id: p2,
+      xpPool: 400,
+      player1XpBet: 200,
+      player2XpBet: 200,
+    });
+
+    // Opponent's own balance must be untouched -- only checked, never debited,
+    // until they actually accept.
+    const p2After = await getUser(p2);
+    expect(toTotalXp(p2After.level, p2After.xp)).toBe(toTotalXp(5, 50));
+  });
+
+  it("rejects a stake the challenger can't cover", async () => {
+    const p1 = await seedUser({ level: 1, xp: 10 });
+    const p2 = await seedUser({ level: 10, xp: 0 });
+    await expect(
+      createDuel.run(callableRequest({ opponentId: p2, challengeTitle: "X", stakeXp: 5000 }, p1))
+    ).rejects.toThrow(/za mało XP/);
+  });
+
+  it("rejects a stake the opponent can't cover", async () => {
+    const p1 = await seedUser({ level: 20, xp: 0 });
+    const p2 = await seedUser({ level: 1, xp: 5 });
+    await expect(
+      createDuel.run(callableRequest({ opponentId: p2, challengeTitle: "X", stakeXp: 500 }, p1))
+    ).rejects.toThrow(/mało XP/);
+  });
+
+  it("rejects challenging yourself", async () => {
+    const p1 = await seedUser({ level: 5, xp: 0 });
+    await expect(
+      createDuel.run(callableRequest({ opponentId: p1, challengeTitle: "X", stakeXp: 10 }, p1))
+    ).rejects.toThrow(/samego siebie/);
+  });
+
+  it("rejects a non-positive or absurdly large stake", async () => {
+    const p1 = await seedUser({ level: 50, xp: 0 });
+    const p2 = await seedUser({ level: 50, xp: 0 });
+    await expect(
+      createDuel.run(callableRequest({ opponentId: p2, challengeTitle: "X", stakeXp: 0 }, p1))
+    ).rejects.toThrow(/wysokość stawki/);
+    await expect(
+      createDuel.run(callableRequest({ opponentId: p2, challengeTitle: "X", stakeXp: 10_000_000 }, p1))
+    ).rejects.toThrow(/wysokość stawki/);
+  });
+
+  it("rejects an opponent that doesn't exist", async () => {
+    const p1 = await seedUser({ level: 50, xp: 0 });
+    await expect(
+      createDuel.run(callableRequest({ opponentId: "no-such-user", challengeTitle: "X", stakeXp: 10 }, p1))
+    ).rejects.toThrow(/Nie znaleziono profilu/);
+  });
+});
+
+describe("resolveDuelAction -- accept/decline/cancel", () => {
+  it("accept_invite debits player2 and activates the duel", async () => {
+    const p1 = await seedUser();
+    const p2 = await seedUser({ level: 2, xp: 50 }); // total 250
+    const duel = await seedDuel({
+      status: "pending",
+      player1Id: p1,
+      player2Id: p2,
+      player1XpBet: 200,
+      player2XpBet: 200,
+    });
+
+    await resolveDuelAction.run(callableRequest({ duelId: duel.id, action: "accept_invite" as const }, p2));
+
+    const p2After = await getUser(p2);
+    expect(toTotalXp(p2After.level, p2After.xp)).toBe(50);
+    const duelAfter = await getDuel(duel.id);
+    expect(duelAfter?.status).toBe("active");
+    expect(duelAfter?.startedAt).toBeTruthy();
+  });
+
+  it("only the challenged player (player2) can accept", async () => {
+    const p1 = await seedUser();
+    const p2 = await seedUser({ level: 5, xp: 0 });
+    const duel = await seedDuel({ status: "pending", player1Id: p1, player2Id: p2, player2XpBet: 10 });
+    await expect(
+      resolveDuelAction.run(callableRequest({ duelId: duel.id, action: "accept_invite" as const }, p1))
+    ).rejects.toThrow(/Tylko wyzwany gracz/);
+  });
+
+  it("decline_invite refunds player1's stake and completes the duel", async () => {
+    const p1 = await seedUser({ level: 1, xp: 0 }); // already debited when the duel was created
+    const p2 = await seedUser();
+    const duel = await seedDuel({ status: "pending", player1Id: p1, player2Id: p2, player1XpBet: 150 });
+
+    await resolveDuelAction.run(callableRequest({ duelId: duel.id, action: "decline_invite" as const }, p2));
+
+    const p1After = await getUser(p1);
+    expect(toTotalXp(p1After.level, p1After.xp)).toBe(150);
+    const duelAfter = await getDuel(duel.id);
+    expect(duelAfter?.status).toBe("completed");
+    expect(duelAfter?.winnerId).toBe("declined");
+  });
+
+  it("cancel refunds player1 and deletes the duel outright", async () => {
+    const p1 = await seedUser({ level: 1, xp: 0 });
+    const p2 = await seedUser();
+    const duel = await seedDuel({ status: "pending", player1Id: p1, player2Id: p2, player1XpBet: 80 });
+
+    await resolveDuelAction.run(callableRequest({ duelId: duel.id, action: "cancel" as const }, p1));
+
+    const p1After = await getUser(p1);
+    expect(toTotalXp(p1After.level, p1After.xp)).toBe(80);
+    expect((await db.collection("duels").doc(duel.id).get()).exists).toBe(false);
+  });
+});
+
+describe("resolveDuelAction -- raise_stake / accept_ultimatum", () => {
+  it("raising then accepting an ultimatum grows the pool and both bets, and resumes the duel", async () => {
+    const p1 = await seedUser({ level: 5, xp: 0 }); // total 800
+    const p2 = await seedUser({ level: 5, xp: 0 });
+    const duel = await seedDuel({
+      status: "active",
+      player1Id: p1,
+      player2Id: p2,
+      xpPool: 400,
+      player1XpBet: 200,
+      player2XpBet: 200,
+    });
+
+    await resolveDuelAction.run(callableRequest({ duelId: duel.id, action: "raise_stake" as const, addedXp: 100 }, p1));
+    let duelAfter = await getDuel(duel.id);
+    expect(duelAfter?.status).toBe("pending_ultimatum");
+    expect(duelAfter?.lastActionBy).toBe(p1);
+    expect(duelAfter?.proposedAddedXp).toBe(100);
+
+    // The player who raised the stake can't accept their own ultimatum.
+    await expect(
+      resolveDuelAction.run(callableRequest({ duelId: duel.id, action: "accept_ultimatum" as const }, p1))
+    ).rejects.toThrow(/własnego podbicia/);
+
+    await resolveDuelAction.run(callableRequest({ duelId: duel.id, action: "accept_ultimatum" as const }, p2));
+    duelAfter = await getDuel(duel.id);
+    expect(duelAfter?.status).toBe("active");
+    expect(duelAfter?.xpPool).toBe(600);
+    expect(duelAfter?.player1XpBet).toBe(300);
+    expect(duelAfter?.player2XpBet).toBe(300);
+  });
+});
+
+describe("resolveDuelAction -- surrender / report_dispute", () => {
+  it("surrender pays the entire pool to the opponent and cannot be repeated (no double payout)", async () => {
+    const p1 = await seedUser({ level: 1, xp: 0 });
+    const p2 = await seedUser({ level: 1, xp: 0 });
+    const duel = await seedDuel({ status: "active", player1Id: p1, player2Id: p2, player2Name: "Rywal", xpPool: 500 });
+
+    await resolveDuelAction.run(callableRequest({ duelId: duel.id, action: "surrender" as const }, p1));
+
+    const p2After = await getUser(p2);
+    expect(toTotalXp(p2After.level, p2After.xp)).toBe(500);
+    let duelAfter = await getDuel(duel.id);
+    expect(duelAfter?.status).toBe("completed");
+    expect(duelAfter?.winnerId).toBe(p2);
+
+    // Same call again on the now-completed duel must not pay out a second time.
+    await expect(
+      resolveDuelAction.run(callableRequest({ duelId: duel.id, action: "surrender" as const }, p1))
+    ).rejects.toThrow(/nie jest już w toku/);
+    const p2Final = await getUser(p2);
+    expect(toTotalXp(p2Final.level, p2Final.xp)).toBe(500); // unchanged
+  });
+
+  it("report_dispute freezes an active duel, and only an active/pending_ultimatum duel can be reported", async () => {
+    const p1 = await seedUser();
+    const p2 = await seedUser();
+    const duel = await seedDuel({ status: "active", player1Id: p1, player2Id: p2 });
+
+    await resolveDuelAction.run(callableRequest({ duelId: duel.id, action: "report_dispute" as const, reason: "podejrzane zdjęcie" }, p1));
+    const duelAfter = await getDuel(duel.id);
+    expect(duelAfter?.status).toBe("disputed");
+    expect(duelAfter?.disputeReportedBy).toBe(p1);
+
+    await expect(
+      resolveDuelAction.run(callableRequest({ duelId: duel.id, action: "report_dispute" as const }, p1))
+    ).rejects.toThrow(/aktywny pojedynek/);
+  });
+});
+
+describe("submitDuelDay -- full submit/approve/reject cycle and payout", () => {
+  it("finishes a 1-day duel and pays the winner exactly once", async () => {
+    const p1 = await seedUser({ level: 1, xp: 0 });
+    const p2 = await seedUser({ level: 1, xp: 0 });
+    const duel = await seedDuel({
+      status: "active",
+      phase: "ONGOING",
+      currentDay: 1,
+      durationDays: 1,
+      player1Id: p1,
+      player1Name: "P1",
+      player2Id: p2,
+      player2Name: "P2",
+      xpPool: 300,
+    });
+
+    // Both submit their own day 1 (HONOR verification -- no proof required).
+    await submitDuelDay.run(callableRequest({ duelId: duel.id, action: "submit" as const, dayNumber: 1 }, p1));
+    await submitDuelDay.run(callableRequest({ duelId: duel.id, action: "submit" as const, dayNumber: 1 }, p2));
+
+    // p2 approves p1's day 1.
+    let stepResult = await submitDuelDay.run(callableRequest({ duelId: duel.id, action: "approve" as const, dayNumber: 1 }, p2));
+    expect(stepResult.isDuelFinished).toBe(false);
+
+    // p1 rejects p2's day 1 -- this is the deciding action: p1 ends up with
+    // 1 approved day, p2 with 0, so p1 wins outright (no sudden death, since
+    // p2 didn't also go perfect).
+    stepResult = await submitDuelDay.run(
+      callableRequest({ duelId: duel.id, action: "reject" as const, dayNumber: 1, rejectReason: "brak dowodu" }, p1)
+    );
+    expect(stepResult.isDuelFinished).toBe(true);
+    expect(stepResult.winnerId).toBe(p1);
+
+    const p1After = await getUser(p1);
+    expect(toTotalXp(p1After.level, p1After.xp)).toBe(300);
+    const duelAfter = await getDuel(duel.id);
+    expect(duelAfter?.status).toBe("completed");
+    expect(duelAfter?.winnerId).toBe(p1);
+
+    // The duel is no longer active -- no further submitDuelDay call may run
+    // the payout logic again (audit B10: no separate payoutDone flag needed
+    // because this check-then-write happens inside the same transaction).
+    await expect(
+      submitDuelDay.run(callableRequest({ duelId: duel.id, action: "submit" as const, dayNumber: 2 }, p1))
+    ).rejects.toThrow(/nie jest aktywny/);
+    const p1Final = await getUser(p1);
+    expect(toTotalXp(p1Final.level, p1Final.xp)).toBe(300); // unchanged by the rejected second call
+  });
+
+  it("reject requires a reason", async () => {
+    const p1 = await seedUser();
+    const p2 = await seedUser();
+    const duel = await seedDuel({
+      status: "active",
+      phase: "ONGOING",
+      currentDay: 1,
+      durationDays: 3,
+      player1Id: p1,
+      player2Id: p2,
+      player2DailyLogs: [{ dayNumber: 1, status: "submitted_for_review" }],
+    });
+    await expect(
+      submitDuelDay.run(callableRequest({ duelId: duel.id, action: "reject" as const, dayNumber: 1 }, p1))
+    ).rejects.toThrow(/Podanie powodu odrzucenia/);
+  });
+});
+
+describe("submitDuelDay -- claim_missed_opponent's 24h deadline gate", () => {
+  it("blocks the claim before the opponent's 24h window has elapsed", async () => {
+    const p1 = await seedUser();
+    const p2 = await seedUser();
+    const duel = await seedDuel({
+      status: "active",
+      phase: "SUDDEN_DEATH",
+      currentDay: 2,
+      durationDays: 1,
+      player1Id: p1,
+      player2Id: p2,
+      startedAt: new Date().toISOString(), // window for day 2 closes long from now
+    });
+    await expect(
+      submitDuelDay.run(callableRequest({ duelId: duel.id, action: "claim_missed_opponent" as const, dayNumber: 2 }, p1))
+    ).rejects.toThrow(/24h/);
+  });
+
+  it("allows the claim once the window has elapsed and pays out the claimant", async () => {
+    const p1 = await seedUser({ level: 1, xp: 0 });
+    const p2 = await seedUser({ level: 1, xp: 0 });
+    const duel = await seedDuel({
+      status: "active",
+      phase: "SUDDEN_DEATH",
+      currentDay: 2,
+      durationDays: 1,
+      player1Id: p1,
+      player1Name: "P1",
+      player2Id: p2,
+      player2Name: "P2",
+      xpPool: 200,
+      startedAt: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString(),
+    });
+
+    const result = await submitDuelDay.run(
+      callableRequest({ duelId: duel.id, action: "claim_missed_opponent" as const, dayNumber: 2 }, p1)
+    );
+    expect(result.isDuelFinished).toBe(true);
+    expect(result.winnerId).toBe(p1);
+
+    const p1After = await getUser(p1);
+    expect(toTotalXp(p1After.level, p1After.xp)).toBe(200);
+  });
+});
+
+describe("adminResolveDuel", () => {
+  const ADMIN_EMAIL = "k.kruszniewski23@gmail.com"; // matches admin.ts's ADMIN_EMAILS allowlist
+
+  it("rejects a non-admin caller", async () => {
+    const p1 = await seedUser();
+    const p2 = await seedUser();
+    const duel = await seedDuel({ status: "disputed", player1Id: p1, player2Id: p2 });
+    await expect(
+      adminResolveDuel.run(callableRequest({ duelId: duel.id, action: "resolve_winner" as const, winnerId: p1 }, p1))
+    ).rejects.toThrow(/uprawnień administratora/);
+  });
+
+  it("resolve_winner pays the declared winner and blocks a second resolution", async () => {
+    const p1 = await seedUser({ level: 1, xp: 0 });
+    const p2 = await seedUser({ level: 1, xp: 0 });
+    const duel = await seedDuel({ status: "disputed", player1Id: p1, player1Name: "P1", player2Id: p2, xpPool: 400 });
+
+    await adminResolveDuel.run(
+      callableRequest({ duelId: duel.id, action: "resolve_winner" as const, winnerId: p1 }, "admin-uid", ADMIN_EMAIL)
+    );
+    const p1After = await getUser(p1);
+    expect(toTotalXp(p1After.level, p1After.xp)).toBe(400);
+    expect((await getDuel(duel.id))?.status).toBe("completed");
+
+    await expect(
+      adminResolveDuel.run(
+        callableRequest({ duelId: duel.id, action: "resolve_winner" as const, winnerId: p1 }, "admin-uid", ADMIN_EMAIL)
+      )
+    ).rejects.toThrow(/już zakończony/);
+  });
+
+  it("resolve_winner rejects a winnerId that isn't one of the two participants", async () => {
+    const p1 = await seedUser();
+    const p2 = await seedUser();
+    const outsider = await seedUser();
+    const duel = await seedDuel({ status: "disputed", player1Id: p1, player2Id: p2 });
+    await expect(
+      adminResolveDuel.run(
+        callableRequest({ duelId: duel.id, action: "resolve_winner" as const, winnerId: outsider }, "admin-uid", ADMIN_EMAIL)
+      )
+    ).rejects.toThrow(/jednym z uczestników/);
+  });
+
+  it("cancel_with_refund returns both stakes to their owners", async () => {
+    const p1 = await seedUser({ level: 1, xp: 0 });
+    const p2 = await seedUser({ level: 1, xp: 0 });
+    const duel = await seedDuel({
+      status: "disputed",
+      player1Id: p1,
+      player2Id: p2,
+      player1XpBet: 120,
+      player2XpBet: 90,
+    });
+
+    await adminResolveDuel.run(
+      callableRequest({ duelId: duel.id, action: "cancel_with_refund" as const }, "admin-uid", ADMIN_EMAIL)
+    );
+
+    const p1After = await getUser(p1);
+    const p2After = await getUser(p2);
+    expect(toTotalXp(p1After.level, p1After.xp)).toBe(120);
+    expect(toTotalXp(p2After.level, p2After.xp)).toBe(90);
+    expect((await getDuel(duel.id))?.winnerId).toBe("cancelled");
+  });
+
+  it("restore_to_active reopens a resolved duel without re-crediting XP, and refuses an already-active one", async () => {
+    const p1 = await seedUser();
+    const p2 = await seedUser();
+    const duel = await seedDuel({ status: "disputed", player1Id: p1, player2Id: p2 });
+
+    await adminResolveDuel.run(
+      callableRequest({ duelId: duel.id, action: "restore_to_active" as const }, "admin-uid", ADMIN_EMAIL)
+    );
+    expect((await getDuel(duel.id))?.status).toBe("active");
+
+    await expect(
+      adminResolveDuel.run(
+        callableRequest({ duelId: duel.id, action: "restore_to_active" as const }, "admin-uid", ADMIN_EMAIL)
+      )
+    ).rejects.toThrow(/już aktywny/);
+  });
+});
