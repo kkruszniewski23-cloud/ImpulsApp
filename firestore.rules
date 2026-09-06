@@ -117,9 +117,18 @@ service cloud.firestore {
     // client could set currentChallenge.focusMinutesSpent directly and defeat
     // the whole server-side focus-session tracking (audit B13).
     function preservesFocusMinutes(before, after) {
+      // A changed challenge id (drawing a new daily challenge) only counts
+      // as "preserving" focusMinutesSpent if the new challenge starts at
+      // exactly 0 -- without this, the old id-changed branch below returned
+      // true unconditionally, letting a client draw a challenge with
+      // requiredFocusMinutes>0 and set ANY focusMinutesSpent on it directly,
+      // then immediately pass completeChallenge's server-side check that
+      // trusts this field. Only endFocusSession (Admin SDK, real elapsed
+      // server time) may ever increase it above 0.
       return !before.keys().hasAny(['currentChallenge'])
         || !after.keys().hasAny(['currentChallenge'])
-        || before.currentChallenge.get('id', null) != after.currentChallenge.get('id', null)
+        || (before.currentChallenge.get('id', null) != after.currentChallenge.get('id', null)
+            && after.currentChallenge.get('focusMinutesSpent', 0) == 0)
         || before.currentChallenge.get('focusMinutesSpent', 0) == after.currentChallenge.get('focusMinutesSpent', 0);
     }
 

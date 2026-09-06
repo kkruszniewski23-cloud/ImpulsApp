@@ -416,6 +416,21 @@ export const submitDuelDay = onCall(async (request) => {
       }
       case "claim_missed_opponent": {
         if (phase !== "SUDDEN_DEATH") throw new HttpsError("failed-precondition", "Zgłoszenie spóźnienia rywala jest dostępne tylko w dogrywce.");
+        // audit (post-merge review): this used to only check phase/status,
+        // with no check that the opponent's 24h submission window for
+        // `dayNumber` had actually elapsed -- the same way `submit` above
+        // gates dayNumber against unlockedDayMax. That let either player
+        // enter sudden death and immediately claim the opponent "missed"
+        // the very day sudden death started, winning the entire xpPool with
+        // zero real wait. Mirrors submit's elapsed-time gate: a day's
+        // window only closes once a full multiple of 24h since startedAt
+        // has passed for that day number.
+        if (duel.startedAt) {
+          const dayDeadlineMs = new Date(duel.startedAt).getTime() + dayNumber * 24 * 60 * 60 * 1000;
+          if (Date.now() < dayDeadlineMs) {
+            throw new HttpsError("failed-precondition", "Termin 24h na przesłanie dowodu przez rywala jeszcze nie minął.");
+          }
+        }
         const target = opponentLogs.find((l) => l.dayNumber === dayNumber);
         if (target?.status !== "pending") {
           throw new HttpsError("failed-precondition", "Przeciwnik nie przegapił jeszcze tego dnia.");

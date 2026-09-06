@@ -1135,4 +1135,21 @@ describe("audit B13 -- focus_minutes_spent used to live in localStorage, spoofab
         .update({ currentChallenge: { id: "challenge-1", title: "New title", requiredFocusMinutes: 25, focusMinutesSpent: 10 } })
     );
   });
+
+  // Regression test (found in a post-merge code review): the "different id"
+  // branch above used to return true unconditionally, with no check that the
+  // NEW challenge's focusMinutesSpent actually started at 0. That let a
+  // client draw a fresh focus-gated challenge and set an arbitrary
+  // focusMinutesSpent on it directly, then call completeChallenge (which
+  // trusts this field) to instantly pass the focus-time gate with no real
+  // Pomodoro session ever run.
+  it("blocks drawing a new challenge with a nonzero focusMinutesSpent already set", async () => {
+    await seedUser(USER_A, { currentChallenge: { id: "challenge-1", requiredFocusMinutes: 25, focusMinutesSpent: 0 } });
+    await assertFails(
+      asUser(USER_A)
+        .collection("users")
+        .doc(USER_A)
+        .update({ currentChallenge: { id: "challenge-2", requiredFocusMinutes: 30, focusMinutesSpent: 999 } })
+    );
+  });
 });
