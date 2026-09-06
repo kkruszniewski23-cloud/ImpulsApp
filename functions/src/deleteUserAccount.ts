@@ -52,6 +52,26 @@ export const deleteUserAccount = onCall(async (request) => {
   }
 
   try {
+    // audit finding #23: nicknames/{nicknameLower} (the atomic reservation
+    // doc from post-merge review finding #12 -- its id IS the nickname) was
+    // never released on account deletion, since firestore.rules denies
+    // update/delete on it to every client and deleteUserAccount didn't touch
+    // it either -- a deleted user's nickname stayed reserved forever, unable
+    // to be reused even by that same person registering again. Read it
+    // before deleting the users/{uid} doc below, and only delete the
+    // reservation if it still actually points at this uid (it always should,
+    // but this is an Admin SDK write with no rules backstop, so it's worth
+    // double-checking before deleting someone else's reservation).
+    const userSnapForNickname = await db.collection("users").doc(uid).get();
+    const nicknameLower = userSnapForNickname.data()?.nicknameLowercase;
+    if (typeof nicknameLower === "string" && nicknameLower) {
+      const nicknameRef = db.collection("nicknames").doc(nicknameLower);
+      const nicknameSnap = await nicknameRef.get();
+      if (nicknameSnap.exists && nicknameSnap.data()?.uid === uid) {
+        await nicknameRef.delete();
+      }
+    }
+
     // Matches the scope of the previous client-side implementation:
     // notifications are only cleaned up as the recipient (not also
     // wherever this user appears as senderId on someone else's

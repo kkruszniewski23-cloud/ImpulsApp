@@ -95,3 +95,41 @@ describe("audit finding #17 -- deleteUserAccount cascades users/{uid}/focusSessi
     expect(otherRemaining.docs).toHaveLength(1);
   });
 });
+
+describe("audit finding #23 -- deleteUserAccount releases the nicknames/{nicknameLower} reservation", () => {
+  it("deletes the nickname reservation doc when the account is deleted", async () => {
+    const uid = freshId("user");
+    const nicknameLower = freshId("nick").toLowerCase();
+    await db.collection("users").doc(uid).set({ name: "Test User", level: 1, xp: 0, nicknameLowercase: nicknameLower });
+    await db.collection("nicknames").doc(nicknameLower).set({ uid, createdAt: new Date().toISOString() });
+
+    await deleteUserAccount.run(callableRequest(uid));
+
+    const nicknameSnap = await db.collection("nicknames").doc(nicknameLower).get();
+    expect(nicknameSnap.exists).toBe(false);
+  });
+
+  it("does not delete someone else's nickname reservation if nicknameLowercase points at it", async () => {
+    const uid = freshId("user");
+    const otherUid = freshId("other-user");
+    const nicknameLower = freshId("nick").toLowerCase();
+    // Deliberately inconsistent data: this user's nicknameLowercase names a
+    // reservation actually owned by someone else -- the uid mismatch check
+    // must stop the delete rather than trusting the field blindly.
+    await db.collection("users").doc(uid).set({ name: "Test User", level: 1, xp: 0, nicknameLowercase: nicknameLower });
+    await db.collection("nicknames").doc(nicknameLower).set({ uid: otherUid, createdAt: new Date().toISOString() });
+
+    await deleteUserAccount.run(callableRequest(uid));
+
+    const nicknameSnap = await db.collection("nicknames").doc(nicknameLower).get();
+    expect(nicknameSnap.exists).toBe(true);
+    expect(nicknameSnap.data()?.uid).toBe(otherUid);
+  });
+
+  it("does nothing when the user has no nicknameLowercase set", async () => {
+    const uid = freshId("user");
+    await db.collection("users").doc(uid).set({ name: "Test User", level: 1, xp: 0 });
+
+    await expect(deleteUserAccount.run(callableRequest(uid))).resolves.toEqual({ success: true });
+  });
+});
