@@ -1953,8 +1953,7 @@ export default function App() {
   };
 
   // Resolves the current friendsList (names/nicknames) to actual uids from
-  // registeredUsers. Shared by fanOutPostToTimelines and post creation (the
-  // latter needs it to compute the `audience` field -- audit C10).
+  // registeredUsers. Used to compute a post's `audience` field (audit C10).
   const resolveFriendUserIds = useCallback((): string[] => {
     return registeredUsers
       .filter(u => u.id && u.id !== auth.currentUser?.uid && (
@@ -1963,40 +1962,18 @@ export default function App() {
       .map(u => u.id) as string[];
   }, [registeredUsers, friendsList]);
 
-  const fanOutPostToTimelines = useCallback(async (postId: string, postData: any) => {
-    if (!auth.currentUser) return;
-    try {
-      const batch = writeBatch(db);
-
-      // 1. Write to current user's own timeline subcollection
-      const ownTimelineRef = doc(db, "users", auth.currentUser.uid, "timeline", postId);
-      batch.set(ownTimelineRef, {
-        postId: postId,
-        createdAt: postData.createdAt || new Date().toISOString(),
-        authorId: auth.currentUser.uid,
-        authorName: postData.authorName || user?.name || "Krzysztof"
-      });
-
-      // 2. Find all friends (mapped from friendsList to registeredUsers ids)
-      const friendsUserIds = resolveFriendUserIds();
-
-      // 3. Fan out to their timeline subcollections
-      for (const friendUid of friendsUserIds) {
-        const friendTimelineRef = doc(db, "users", friendUid, "timeline", postId);
-        batch.set(friendTimelineRef, {
-          postId: postId,
-          createdAt: postData.createdAt || new Date().toISOString(),
-          authorId: auth.currentUser.uid,
-          authorName: postData.authorName || user?.name || "Krzysztof"
-        });
-      }
-
-      await batch.commit();
-      console.log(`Successfully fanned out post ${postId} in batch to ${friendsUserIds.length + 1} timelines.`);
-    } catch (err) {
-      console.error("Failed executing batched fan-out of post:", err);
-    }
-  }, [user, resolveFriendUserIds]);
+  // audit (post-merge review, finding #13): fanOutPostToTimelines used to
+  // live here, batch-writing a copy of every new post into the author's own
+  // and every friend's users/{uid}/timeline subcollection. Confirmed dead
+  // code -- fetchFeedPage (below) builds the whole feed from three direct
+  // queries against the top-level posts collection (visibility==public,
+  // authorId==me, audience array-contains me) and nothing anywhere in this
+  // codebase ever reads a users/{uid}/timeline document. It was pure wasted
+  // writes (up to N+1 docs per post, N = friend count) for a subcollection
+  // nothing displays, plus firestore.rules had to leave that subcollection's
+  // create rule permissive enough for any signed-in author to write into a
+  // friend's timeline (harmless only because nothing reads it). Removed
+  // entirely, along with its three call sites.
 
   // Complete challenge callback
   const handleCompleteChallenge = useCallback(async (
@@ -2066,7 +2043,6 @@ export default function App() {
       setUser(prev => prev ? { ...prev, weeklyXp: result.weeklyXp, lastXpUpdateWeek: getWeekKey() } : null);
 
       setFeedPosts(prev => [{ id: result.postId, ...result.post } as unknown as FeedPost, ...prev]);
-      await fanOutPostToTimelines(result.postId, { id: result.postId, ...result.post });
 
       if (result.leveledUp) {
         feedback.heavy();
@@ -2116,7 +2092,7 @@ export default function App() {
         triggerAlert("Błąd podczas zapisywania postępu. Spróbuj ponownie. ❌");
       }
     }
-  }, [currentChallenge, drawnChallengesThisDay, triggerAlert, fanOutPostToTimelines]);
+  }, [currentChallenge, drawnChallengesThisDay, triggerAlert]);
 
   // Award XP helper (e.g. for focus / Pomodoro completion). Functional
   // update throughout (audit F10): this reads `stats`/`user` fresh from the
@@ -2306,11 +2282,37 @@ export default function App() {
     }
   }, [user, currentChallenge, drawnChallengesThisDay, triggerAlert, stats.streak, stats.completedCount, generateNewChallenge]);
 
+  // audit (post-merge review, finding #12): checkNicknameAvailable only ever
+  // checked availability, never reserved anything, so two accounts
+  // completing onboarding with the same nickname in the same race window
+  // could both pass that check and both successfully create a users/{uid}
+  // doc with the identical nicknameLowercase. Reserving a
+  // nicknames/{nicknameLower} doc (id IS the nickname) makes this atomic at
+  // the Firestore storage layer -- see the matching firestore.rules comment.
+  // Returns false (and alerts) if the nickname was just taken out from under
+  // this registration attempt.
+  const reserveNickname = async (nickname: string): Promise<boolean> => {
+    const nicknameLower = nickname.trim().toLowerCase();
+    if (!auth.currentUser || !nicknameLower) return false;
+    try {
+      await setDoc(doc(db, "nicknames", nicknameLower), {
+        uid: auth.currentUser.uid,
+        createdAt: new Date().toISOString()
+      });
+      return true;
+    } catch (err) {
+      console.error("Failed to reserve nickname:", err);
+      triggerAlert(`❌ Pseudonim @${nicknameLower} został właśnie zajęty przez kogoś innego. Wróć i wybierz inny.`);
+      return false;
+    }
+  };
+
   // Complete onboarding wizard
   const handleOnboardingComplete = async (preferences: UserPreferences) => {
     if (auth.currentUser) {
       const userId = auth.currentUser.uid;
       try {
+        if (!(await reserveNickname(preferences.nickname || ""))) return;
         const newPublicProfile = {
           name: preferences.name,
           nickname: preferences.nickname || "",
@@ -2388,7 +2390,9 @@ export default function App() {
       }
       const authResult = await createUserWithEmailAndPassword(auth, tempUser.email, tempUser.password);
       const userId = authResult.user.uid;
-      
+
+      if (!(await reserveNickname(tempUser.nickname || ""))) return;
+
       const newPublicProfile = {
         name: tempUser.name,
         nickname: tempUser.nickname || "",
@@ -3328,8 +3332,7 @@ export default function App() {
 
     try {
       if (auth.currentUser) {
-        const postId = await createPost(newPost);
-        await fanOutPostToTimelines(postId, newPost);
+        await createPost(newPost);
       }
       triggerAlert("Wpis dodany pomyślnie! 🚀");
     } catch (err) {
@@ -3341,7 +3344,7 @@ export default function App() {
       setFeedPosts(prev => prev.filter(p => p.id !== localPostId));
       triggerAlert("❌ Nie udało się zapisać wpisu. Spróbuj ponownie.");
     }
-  }, [user, stats.level, resolveFriendUserIds, createPost, fanOutPostToTimelines, triggerAlert]);
+  }, [user, stats.level, resolveFriendUserIds, createPost, triggerAlert]);
 
   const handleTogglePostVisibility = useCallback(async (postId: string, nextVisibility: "private" | "friends" | "public") => {
     // 1. Update local state immediately for instant responsive feedback
@@ -3807,15 +3810,14 @@ export default function App() {
         ...prev
       ]);
 
-      const postId = await createPost(newPost);
-      await fanOutPostToTimelines(postId, newPost);
+      await createPost(newPost);
       return true;
     } catch (err) {
       console.error(err);
       setFeedPosts(prev => prev.filter(p => p.id !== localPostId));
       return false;
     }
-  }, [user, stats.level, resolveFriendUserIds, createPost, fanOutPostToTimelines]);
+  }, [user, stats.level, resolveFriendUserIds, createPost]);
 
   const handleSubmitReflection = useCallback(async (content: string, sharedWithPartner: boolean, sharedWithCoach: boolean) => {
     if (!currentChallenge) return;

@@ -731,7 +731,7 @@ describe("audit C12 -- friend_requests get/list/update had no filter or allowlis
   });
 });
 
-describe("audit C3 -- users/{userId}/timeline was `read, write: if isSignedIn()` for anyone", () => {
+describe("audit (post-merge review finding #13) -- users/{userId}/timeline removed entirely (confirmed dead code, nothing ever read it)", () => {
   it("blocks a non-owner from reading another user's timeline", async () => {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       await ctx.firestore().collection("users").doc(USER_A).collection("timeline").doc("post-1").set({
@@ -744,7 +744,7 @@ describe("audit C3 -- users/{userId}/timeline was `read, write: if isSignedIn()`
     await assertFails(asUser(USER_B).collection("users").doc(USER_A).collection("timeline").get());
   });
 
-  it("still allows the owner to read their own timeline", async () => {
+  it("blocks even the owner from reading their own timeline now -- the feature is gone, not just non-owner access", async () => {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       await ctx.firestore().collection("users").doc(USER_A).collection("timeline").doc("post-1").set({
         postId: "post-1",
@@ -753,64 +753,17 @@ describe("audit C3 -- users/{userId}/timeline was `read, write: if isSignedIn()`
         authorName: "User B",
       });
     });
-    await assertSucceeds(asUser(USER_A).collection("users").doc(USER_A).collection("timeline").get());
+    await assertFails(asUser(USER_A).collection("users").doc(USER_A).collection("timeline").get());
   });
 
-  it("blocks writing a timeline entry that forges someone else as the author", async () => {
+  it("blocks writing a timeline entry at all, even a well-formed one authored by self", async () => {
     await assertFails(
-      asUser(USER_A)
-        .collection("users")
-        .doc(USER_B)
-        .collection("timeline")
-        .doc("post-1")
-        .set({ postId: "post-1", createdAt: new Date().toISOString(), authorId: USER_B, authorName: "User B" })
-    );
-  });
-
-  it("blocks a timeline entry with extra fields beyond the validated four", async () => {
-    await assertFails(
-      asUser(USER_A)
-        .collection("users")
-        .doc(USER_B)
-        .collection("timeline")
-        .doc("post-1")
-        .set({
-          postId: "post-1",
-          createdAt: new Date().toISOString(),
-          authorId: USER_A,
-          authorName: "User A",
-          content: "<script>alert(1)</script>",
-        })
-    );
-  });
-
-  it("allows fanning a real post out to a friend's timeline (self as authorId, exactly the 4 validated fields)", async () => {
-    await assertSucceeds(
       asUser(USER_A)
         .collection("users")
         .doc(USER_B)
         .collection("timeline")
         .doc("post-1")
         .set({ postId: "post-1", createdAt: new Date().toISOString(), authorId: USER_A, authorName: "User A" })
-    );
-  });
-
-  it("blocks updating an existing timeline entry", async () => {
-    await testEnv.withSecurityRulesDisabled(async (ctx) => {
-      await ctx.firestore().collection("users").doc(USER_B).collection("timeline").doc("post-1").set({
-        postId: "post-1",
-        createdAt: new Date().toISOString(),
-        authorId: USER_A,
-        authorName: "User A",
-      });
-    });
-    await assertFails(
-      asUser(USER_A)
-        .collection("users")
-        .doc(USER_B)
-        .collection("timeline")
-        .doc("post-1")
-        .update({ authorName: "Tampered" })
     );
   });
 });
@@ -1150,6 +1103,48 @@ describe("audit B13 -- focus_minutes_spent used to live in localStorage, spoofab
         .collection("users")
         .doc(USER_A)
         .update({ currentChallenge: { id: "challenge-2", requiredFocusMinutes: 30, focusMinutesSpent: 999 } })
+    );
+  });
+});
+
+describe("audit (post-merge review finding #12) -- nickname reservations are atomic, not just best-effort-checked", () => {
+  it("allows a signed-in user to reserve a nickname for themselves", async () => {
+    await assertSucceeds(
+      asUser(USER_A).collection("nicknames").doc("kowalski").set({ uid: USER_A, createdAt: new Date().toISOString() })
+    );
+  });
+
+  it("blocks reserving a nickname on someone else's behalf", async () => {
+    await assertFails(
+      asUser(USER_A).collection("nicknames").doc("kowalski").set({ uid: USER_B, createdAt: new Date().toISOString() })
+    );
+  });
+
+  it("blocks a second user from reserving an already-taken nickname -- the race #12 was about", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("nicknames").doc("kowalski").set({ uid: USER_A, createdAt: new Date().toISOString() });
+    });
+    await assertFails(
+      asUser(USER_B).collection("nicknames").doc("kowalski").set({ uid: USER_B, createdAt: new Date().toISOString() })
+    );
+  });
+
+  it("blocks updating an existing reservation, even by its own owner", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("nicknames").doc("kowalski").set({ uid: USER_A, createdAt: new Date().toISOString() });
+    });
+    await assertFails(
+      asUser(USER_A).collection("nicknames").doc("kowalski").update({ uid: USER_A, createdAt: "tampered" })
+    );
+  });
+
+  it("blocks a reservation with extra fields beyond uid/createdAt", async () => {
+    await assertFails(
+      asUser(USER_A).collection("nicknames").doc("kowalski").set({
+        uid: USER_A,
+        createdAt: new Date().toISOString(),
+        note: "trying to sneak in an extra field",
+      })
     );
   });
 });

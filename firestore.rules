@@ -255,15 +255,6 @@ service cloud.firestore {
         && data.opened is bool;
     }
 
-    function isValidTimelineItem(data) {
-      return data.keys().hasAll(['postId', 'createdAt', 'authorId', 'authorName'])
-        && data.keys().size() == 4
-        && data.postId is string && data.postId.size() <= 128
-        && data.createdAt is string && data.createdAt.size() <= 100
-        && data.authorId is string && data.authorId.size() <= 128
-        && data.authorName is string && data.authorName.size() <= 100;
-    }
-
     // audit C11: the habits collection had no rules match block at all, so
     // the global deny-all silently rejected every read/write -- App.tsx
     // already has full Firestore sync code for it (onSnapshot/setDoc/
@@ -289,6 +280,29 @@ service cloud.firestore {
     }
 
     // Collection Level Gates
+
+    // Nickname reservations (audit: post-merge review finding #12).
+    // checkNicknameAvailable (Cloud Function) only ever checked availability
+    // -- it never reserved anything, so two accounts completing onboarding
+    // with the same nickname in the same race window could both pass that
+    // check and both successfully create a users/{uid} doc with the
+    // identical nicknameLowercase (nothing in firestore.rules' users/{userId}
+    // create rule enforced uniqueness either). This collection makes
+    // uniqueness atomic at the storage layer rather than best-effort: the
+    // document id IS the nickname, so Firestore itself (not just these
+    // rules) treats a second registration's write as an update against an
+    // already-existing document -- allow update is false below, so whichever
+    // client's create reaches the server first wins and the second is
+    // rejected outright, with no window for both to succeed.
+    match /nicknames/{nicknameLower} {
+      allow get: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(nicknameLower)
+                    && request.resource.data.keys().hasOnly(['uid', 'createdAt'])
+                    && request.resource.data.uid == request.auth.uid
+                    && request.resource.data.uid is string
+                    && request.resource.data.createdAt is string;
+      allow update, delete: if false;
+    }
 
     // A. Users collection
     match /users/{userId} {
@@ -414,31 +428,19 @@ service cloud.firestore {
         allow delete: if isOwner(userId);
       }
 
-      // Nested timeline subcollection (fan-out copies of posts.{postId} into
-      // each recipient's feed, written by fanOutPostToTimelines in App.tsx).
-      // Was `read, write: if isSignedIn()` -- the widest rule in this file,
-      // letting any signed-in user read or overwrite/delete ANY other user's
-      // timeline (audit C3: spam/phishing injection, feed wipe). The
-      // isValidTimelineItem() validator existed but was never referenced by
-      // any rule.
-      //
-      // authorId == request.auth.uid stops a client from writing an entry
-      // that impersonates someone else as the post's author; it does NOT
-      // verify the writer is actually a friend of {userId} (a rule can't
-      // afford the get() calls to check a friends list of arbitrary size --
-      // the batch limit of 10 get()s per rule evaluation already rules that
-      // out once a user has more than a handful of friends). Real
-      // friendship enforcement needs the fan-out to move server-side (a
-      // Cloud Function triggered off posts/{postId} creation, Admin SDK);
-      // until then this is the tightest rule the client-side fan-out in
-      // App.tsx can work under. No update/delete for clients -- nothing in
-      // the app needs to modify an existing timeline entry.
-      match /timeline/{postId} {
-        allow read: if isOwner(userId);
-        allow create: if isSignedIn() && isValidId(postId)
-                      && request.resource.data.authorId == request.auth.uid
-                      && isValidTimelineItem(request.resource.data);
-      }
+      // Nested timeline subcollection -- REMOVED (audit: post-merge review
+      // finding #13). Used to hold fan-out copies of posts.{postId} written
+      // by App.tsx's fanOutPostToTimelines, which turned out to be confirmed
+      // dead code: fetchFeedPage builds the whole feed from three direct
+      // queries against the top-level posts collection (visibility==public,
+      // authorId==me, audience array-contains me) and nothing anywhere in
+      // this codebase ever read a users/{uid}/timeline document. Removing
+      // the client-side writer (App.tsx) and this rule together closes the
+      // latent gap the old rule's own comment already flagged -- it could
+      // only check authorId == request.auth.uid, not real friendship, since
+      // a rule can't afford the get() calls a friends-list check would need.
+      // Deny-by-default (the top-level match /{document=**} block) now
+      // covers this path entirely; nothing writes or reads it any more.
     }
 
     // B. Posts (Community Feed)
