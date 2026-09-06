@@ -345,7 +345,16 @@ export default function App() {
 
   // Community collections loaded from API
   const [feedPosts, setFeedPosts] = useState<FeedPost[]>([]);
-  const [feedCursors, setFeedCursors] = useState<{ public: any | null; own: any | null; audience: any | null }>({ public: null, own: null, audience: null });
+  // audit finding #37: was useState -- these cursors are never rendered
+  // anywhere (only read/written inside fetchFeedPage below), so keeping
+  // them as state bought nothing but two costs: an extra re-render on every
+  // page load, and fetchFeedPage's own useCallback depending on this value,
+  // which it ALSO updates every time it runs -- giving fetchFeedPage a new
+  // reference on every single call, cascading through every useCallback
+  // that lists fetchFeedPage as a dependency (handleLoadMoreFeed,
+  // handleRefreshCommunity) and defeating their memoization too. A ref reads
+  // the latest cursors without needing to be a dependency at all.
+  const feedCursorsRef = useRef<{ public: any | null; own: any | null; audience: any | null }>({ public: null, own: null, audience: null });
   const [hasMoreFeed, setHasMoreFeed] = useState<boolean>(true);
   const [isLoadingFeedMore, setIsLoadingFeedMore] = useState<boolean>(false);
   const [registeredUsers, setRegisteredUsers] = useState<{ id?: string; name: string; nickname: string; level: number; xp?: number; streak?: number; category: string; friends?: string[]; avatarUrl?: string; isBanned?: boolean; premiumPlan?: string; isPremium?: boolean }[]>([]);
@@ -1655,7 +1664,7 @@ export default function App() {
       // whose `audience` array contains the current user (the "friends"
       // tier). Cursors are tracked per-query so "load more" can resume each
       // independently.
-      const cursors = isFirstPage ? { public: null, own: null, audience: null } : feedCursors;
+      const cursors = isFirstPage ? { public: null, own: null, audience: null } : feedCursorsRef.current;
 
       const buildQuery = (constraint: ReturnType<typeof where>, cursor: any) => {
         const postsRef = collection(db, "posts");
@@ -1675,7 +1684,7 @@ export default function App() {
         own: ownSnap.empty ? cursors.own : ownSnap.docs[ownSnap.docs.length - 1],
         audience: audienceSnap.empty ? cursors.audience : audienceSnap.docs[audienceSnap.docs.length - 1]
       };
-      setFeedCursors(nextCursors);
+      feedCursorsRef.current = nextCursors;
       setHasMoreFeed(
         publicSnap.docs.length >= limitCount || ownSnap.docs.length >= limitCount || audienceSnap.docs.length >= limitCount
       );
@@ -1736,7 +1745,7 @@ export default function App() {
     } finally {
       setIsLoadingFeedMore(false);
     }
-  }, [feedCursors, user]);
+  }, [user]);
 
   const handleLoadMoreFeed = useCallback(() => fetchFeedPage(false), [fetchFeedPage]);
 
