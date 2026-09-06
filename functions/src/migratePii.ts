@@ -16,7 +16,16 @@ const PRIVATE_PII_FIELDS = ["email", "phone", "notification_token", "fcmToken", 
  * public doc, for every existing user. Admin-only; safe to re-run (a user
  * with nothing to migrate is a no-op).
  */
-export const migratePublicUserPii = onCall(async (request) => {
+export const migratePublicUserPii = onCall(
+  // audit finding #34: this scans/rewrites the WHOLE users collection like
+  // leagues.ts's processWeeklyLeagues and streakReminders.ts's
+  // sendStreakReminders, both of which explicitly raise memory/timeoutSeconds
+  // over the 256MiB/60s onCall v2 defaults for exactly that reason -- this
+  // function was missing the same headroom despite doing the same kind of
+  // work (already paginated in 300-doc pages, but still one single
+  // invocation processing every page before returning).
+  { memory: "512MiB", timeoutSeconds: 300 },
+  async (request) => {
   if (!isAdminUser(request.auth)) {
     throw new HttpsError("permission-denied", "Ta operacja wymaga uprawnień administratora.");
   }
