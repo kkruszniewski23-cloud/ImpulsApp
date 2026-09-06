@@ -1,0 +1,80 @@
+import { describe, it, expect, beforeAll } from "vitest";
+import type { CallableRequest } from "firebase-functions/v2/https";
+import { exportUserData } from "./exportUserData";
+import { db } from "./admin";
+
+/**
+ * Integration test for audit finding #24: exportUserData's own doc comment
+ * claims it returns "every piece of data Impuls holds about the calling
+ * user" (RODO Art. 20 data portability), but it never queried `duels`
+ * (where the user is player1Id/player2Id -- contains proofUrl/proofText, the
+ * same kind of personal data notifications/friend_requests were already
+ * fixed to include for the identical reason under finding #15) or the
+ * users/{uid}/focusSessions subcollection. These verify both are now
+ * present in the export.
+ */
+
+let seq = 0;
+function freshId(label: string): string {
+  seq += 1;
+  return `exportuser-${label}-${Date.now()}-${seq}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function callableRequest(uid: string): CallableRequest<unknown> {
+  return {
+    data: {},
+    auth: { uid, token: {} as any, rawToken: "" },
+    rawRequest: {} as any,
+    acceptsStreaming: false,
+  } as CallableRequest<unknown>;
+}
+
+beforeAll(async () => {
+  if (!process.env.FIRESTORE_EMULATOR_HOST) {
+    throw new Error(
+      "FIRESTORE_EMULATOR_HOST is not set -- these tests talk to a real Firestore instance and must only " +
+      "ever run against the local emulator. Use `npm run test:integration` (from functions/) or " +
+      "`npm run test:functions` (from the repo root), not `vitest run` directly."
+    );
+  }
+});
+
+describe("exportUserData -- duels and focusSessions (audit finding #24)", () => {
+  it("includes duels where the caller is player1Id or player2Id, and their focusSessions", async () => {
+    const uid = freshId("user");
+    const other = freshId("other-user");
+    await db.collection("users").doc(uid).set({ name: "Test User", level: 1, xp: 0 });
+
+    const duelAsP1 = db.collection("duels").doc();
+    await duelAsP1.set({ status: "active", player1Id: uid, player2Id: other, proofText: "did 20 pushups" });
+    const duelAsP2 = db.collection("duels").doc();
+    await duelAsP2.set({ status: "active", player1Id: other, player2Id: uid, proofUrl: "https://example.com/p.jpg" });
+    const someoneElsesDuel = db.collection("duels").doc();
+    await someoneElsesDuel.set({ status: "active", player1Id: other, player2Id: freshId("third-party") });
+
+    await db.collection("users").doc(uid).collection("focusSessions").doc("s1").set({ durationMinutes: 25 });
+    await db.collection("users").doc(uid).collection("focusSessions").doc("s2").set({ durationMinutes: 50 });
+
+    const result = await exportUserData.run(callableRequest(uid));
+
+    const duelIds = (result.duels as Array<{ id: string }>).map((d) => d.id);
+    expect(duelIds.sort()).toEqual([duelAsP1.id, duelAsP2.id].sort());
+    expect(duelIds).not.toContain(someoneElsesDuel.id);
+
+    expect(result.focusSessions).toHaveLength(2);
+    const sessionDurations = (result.focusSessions as Array<{ durationMinutes: number }>)
+      .map((s) => s.durationMinutes)
+      .sort();
+    expect(sessionDurations).toEqual([25, 50]);
+  });
+
+  it("returns empty arrays when the user has no duels or focus sessions", async () => {
+    const uid = freshId("user");
+    await db.collection("users").doc(uid).set({ name: "Test User", level: 1, xp: 0 });
+
+    const result = await exportUserData.run(callableRequest(uid));
+
+    expect(result.duels).toEqual([]);
+    expect(result.focusSessions).toEqual([]);
+  });
+});

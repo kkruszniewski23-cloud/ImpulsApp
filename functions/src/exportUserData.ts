@@ -54,6 +54,9 @@ export const exportUserData = onCall(async (request) => {
     notificationsSnap,
     sentFriendRequestsSnap,
     receivedFriendRequestsSnap,
+    duelsAsPlayer1Snap,
+    duelsAsPlayer2Snap,
+    focusSessionsSnap,
   ] = await Promise.all([
     db.collection("users").doc(uid).get(),
     db.collection("users").doc(uid).collection("private").doc("pii").get(),
@@ -72,7 +75,20 @@ export const exportUserData = onCall(async (request) => {
     db.collection("notifications").where("recipientId", "==", uid).get(),
     db.collection("friend_requests").where("senderId", "==", uid).get(),
     db.collection("friend_requests").where("receiverId", "==", uid).get(),
+    // audit finding #24: duels (contains proofUrl/proofText -- personal data
+    // about task completion) and users/{uid}/focusSessions were both missing
+    // from this export too, for the same reason as #15 above.
+    db.collection("duels").where("player1Id", "==", uid).get(),
+    db.collection("duels").where("player2Id", "==", uid).get(),
+    db.collection("users").doc(uid).collection("focusSessions").get(),
   ]);
+
+  // A duel the user's on either side of should appear once, not duplicated
+  // if somehow both fields matched (can't happen via createDuel, which
+  // rejects challenging yourself, but this export shouldn't rely on that).
+  const duelsById = new Map<string, Record<string, unknown>>();
+  for (const d of mapDocs(duelsAsPlayer1Snap)) duelsById.set(d.id as string, d);
+  for (const d of mapDocs(duelsAsPlayer2Snap)) duelsById.set(d.id as string, d);
 
   return {
     exportedAt: new Date().toISOString(),
@@ -88,5 +104,7 @@ export const exportUserData = onCall(async (request) => {
     notifications: mapDocs(notificationsSnap),
     friendRequestsSent: mapDocs(sentFriendRequestsSnap),
     friendRequestsReceived: mapDocs(receivedFriendRequestsSnap),
+    duels: Array.from(duelsById.values()),
+    focusSessions: mapDocs(focusSessionsSnap),
   };
 });
