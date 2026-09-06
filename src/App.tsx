@@ -571,25 +571,31 @@ export default function App() {
     };
   }, [activeTab, showNotificationsModal, showShareReflectionModal, showGoogleMockSelection, showNotificationConsent, showForgotPassword, showLogin]);
 
-  // audit H5: none of the app's modals closed on Escape (or had a focus
-  // trap -- that part is a much larger retrofit across every modal
-  // component and is not attempted here). This covers the keyboard
-  // equivalent of the back-button handler just above for the same
-  // App.tsx-level modals, which is the single highest-value, lowest-risk
-  // slice of H5 available without touching every modal's own component.
+  // audit H5 (comment corrected in a post-merge review, finding #20): this
+  // originally covered Escape for all 6 App.tsx-level modals below, none of
+  // which had their own Escape handling yet. Since then, a separate H5 pass
+  // added a shared Modal.tsx wrapper (focus trap + Escape, capture-phase,
+  // with stopImmediatePropagation) that ForgotPasswordModal and
+  // NotificationConsentModal now render through -- Modal's capture-phase
+  // document listener always intercepts Escape before it can reach this
+  // window-level bubble-phase listener, so the showForgotPassword/
+  // showNotificationConsent branches that used to live here are now
+  // provably unreachable (removed below) rather than just redundant. The
+  // other 4 modals (notifications drawer, share-reflection dialog, the
+  // dev-only Google mock picker, the full-screen login replacement) are
+  // still plain markup with no Modal.tsx of their own, so this remains the
+  // only thing that closes them on Escape.
   useEffect(() => {
     const handleEscapeKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (showNotificationsModal) { setShowNotificationsModal(false); return; }
       if (showShareReflectionModal) { setShowShareReflectionModal(false); return; }
       if (showGoogleMockSelection) { setShowGoogleMockSelection(false); return; }
-      if (showNotificationConsent) { setShowNotificationConsent(false); return; }
-      if (showForgotPassword) { setShowForgotPassword(false); return; }
       if (showLogin) { setShowLogin(false); return; }
     };
     window.addEventListener("keydown", handleEscapeKey);
     return () => window.removeEventListener("keydown", handleEscapeKey);
-  }, [showNotificationsModal, showShareReflectionModal, showGoogleMockSelection, showNotificationConsent, showForgotPassword, showLogin]);
+  }, [showNotificationsModal, showShareReflectionModal, showGoogleMockSelection, showLogin]);
 
   // Sync friendsList to localStorage (as a cache/backup) and Firestore
   useEffect(() => {
