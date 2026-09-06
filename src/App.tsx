@@ -767,7 +767,7 @@ export default function App() {
             setIsEmailConfirmed(true);
 
             const firestoreDrawn = userData.drawnChallengesThisDay || [];
-            await checkDailyChallengeAndGenerateIfNeeded(loggedUser, userData.streak || 0, userData.completedCount || 0, userData.currentChallenge || null, firestoreDrawn);
+            await checkDailyChallengeAndGenerateIfNeeded(loggedUser, userData.streak || 0, userData.completedCount || 0, userData.currentChallenge || null, firestoreDrawn, !!userData.isRestDayActive, userData.restDayDate || "");
           } else {
             // Uncompleted onboarding - redirect to onboarding wizard to finish profile setup
             setUser({
@@ -1275,7 +1275,7 @@ export default function App() {
 
       // Sprawdź czy nadszedł nowy dzień dla odtworzonego stanu offline
       if (isConfirmed && parsedUser) {
-        checkDailyChallengeAndGenerateIfNeeded(parsedUser, parsedStats.streak, parsedStats.completedCount, parsedChallenge, parsedDrawn);
+        checkDailyChallengeAndGenerateIfNeeded(parsedUser, parsedStats.streak, parsedStats.completedCount, parsedChallenge, parsedDrawn, !!parsedStats.isRestDayActive, parsedStats.restDayDate || "");
       }
     }
 
@@ -1956,7 +1956,14 @@ export default function App() {
     streakVal: number,
     completedCountVal: number,
     existingChallenge: Challenge | null,
-    existingDrawn: Challenge[] = []
+    existingDrawn: Challenge[] = [],
+    // audit finding #20: required, not read from the `stats` closure below --
+    // every call site already has a fresher source for these two (the
+    // just-fetched Firestore doc, or localStorage-restored stats), and this
+    // function itself is called from effects with deps=[]/[triggerAlert]
+    // that can be holding a stale `stats` snapshot from the very first render.
+    restDayActiveVal: boolean,
+    restDayDateVal: string
   ) => {
     if (!auth.currentUser) {
       // audit G4/B14: no localStorage caching needed -- isGoldenDayForUser is
@@ -2032,7 +2039,10 @@ export default function App() {
       // level 1, XP 0). Spreading that stale `stats` here would silently
       // reset the user's real level/XP back to their starting values
       // instead of just clearing the one flag this actually means to touch.
-      if (stats.isRestDayActive && stats.restDayDate && stats.restDayDate !== todayDate) {
+      // The entry condition itself uses restDayActiveVal/restDayDateVal
+      // (audit finding #20), not stats.isRestDayActive/stats.restDayDate --
+      // those two are exactly the same closure `stats` risk, just one level up.
+      if (restDayActiveVal && restDayDateVal && restDayDateVal !== todayDate) {
         let capturedStats: UserStats | null = null;
         setStats(prev => {
           capturedStats = { ...prev, isRestDayActive: false };
@@ -2661,7 +2671,7 @@ export default function App() {
         setIsRegistered(true);
         setShowLogin(false);
         const firestoreDrawn = userData.drawnChallengesThisDay || [];
-        await checkDailyChallengeAndGenerateIfNeeded(loggedUser, userData.streak || 0, userData.completedCount || 0, userData.currentChallenge || null, firestoreDrawn);
+        await checkDailyChallengeAndGenerateIfNeeded(loggedUser, userData.streak || 0, userData.completedCount || 0, userData.currentChallenge || null, firestoreDrawn, !!userData.isRestDayActive, userData.restDayDate || "");
         triggerAlert(`Zalogowano pomyślnie przez Google! Witamy z powrotem, ${userData.name}! 🌟`);
       } else {
         const tempUserData: UserPreferences = {
@@ -2770,7 +2780,7 @@ export default function App() {
         setIsRegistered(true);
         setShowLogin(false);
         const firestoreDrawn = userData.drawnChallengesThisDay || [];
-        await checkDailyChallengeAndGenerateIfNeeded(loggedUser, userData.streak || 0, userData.completedCount || 0, userData.currentChallenge || null, firestoreDrawn);
+        await checkDailyChallengeAndGenerateIfNeeded(loggedUser, userData.streak || 0, userData.completedCount || 0, userData.currentChallenge || null, firestoreDrawn, !!userData.isRestDayActive, userData.restDayDate || "");
         triggerAlert(`Zalogowano pomyślnie przez Apple! Witamy z powrotem, ${userData.name}! 🍎`);
       } else {
         const tempUserData: UserPreferences = {
@@ -2849,7 +2859,7 @@ export default function App() {
         setIsRegistered(true);
         setShowLogin(false);
         const firestoreDrawn = userData.drawnChallengesThisDay || [];
-        await checkDailyChallengeAndGenerateIfNeeded(loggedUser, userData.streak || 0, userData.completedCount || 0, userData.currentChallenge || null, firestoreDrawn);
+        await checkDailyChallengeAndGenerateIfNeeded(loggedUser, userData.streak || 0, userData.completedCount || 0, userData.currentChallenge || null, firestoreDrawn, !!userData.isRestDayActive, userData.restDayDate || "");
         triggerAlert(`Zalogowano pomyślnie przez Google (Mock)! Witamy z powrotem, ${loggedUser.name}! 🌟`);
       } else {
         const tempUserData: UserPreferences = {
@@ -4317,7 +4327,7 @@ export default function App() {
         setIsRegistered(true);
         setShowLogin(false);
         const firestoreDrawn = userData.drawnChallengesThisDay || [];
-        await checkDailyChallengeAndGenerateIfNeeded(loggedUser, userData.streak || 0, userData.completedCount || 0, userData.currentChallenge || null, firestoreDrawn);
+        await checkDailyChallengeAndGenerateIfNeeded(loggedUser, userData.streak || 0, userData.completedCount || 0, userData.currentChallenge || null, firestoreDrawn, !!userData.isRestDayActive, userData.restDayDate || "");
         triggerAlert(`Zalogowano pomyślnie! Witamy, ${loggedUser.name}! 🎉`);
       } else {
         // No Firestore doc -> initiate onboarding
