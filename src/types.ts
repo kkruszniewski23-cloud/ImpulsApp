@@ -222,3 +222,14 @@ export interface Habit {
 // never a client-supplied number.
 export type RewardXpReason = "habit_complete" | "habit_levelup" | "daily_review" | "pomodoro_session";
 
+// audit (post-merge review finding #7): the server now requires proof that
+// the claimed event actually happened before crediting XP -- habitId so it
+// can check the habit doc's own lastCompletedAt/currentStreak, reviewDate so
+// it can check the matching dailyReviews doc's own xpAwarded flag. Neither
+// field applies to pomodoro_session (no server-tracked session record; that
+// reason is rate-limited server-side instead).
+export interface RewardXpProof {
+  habitId?: string;
+  reviewDate?: string;
+}
+

@@ -1,7 +1,7 @@
 import React, { useState, memo } from "react";
 import { motion } from "motion/react";
 import confetti from "canvas-confetti";
-import { Challenge, UserPreferences, UserStats, Habit, RewardXpReason } from "../types";
+import { Challenge, UserPreferences, UserStats, Habit, RewardXpReason, RewardXpProof } from "../types";
 import { getQuoteOfTheDay } from "../utils/quotes";
 import PomodoroTimer, { getRequiredMinutesForChallenge } from "./PomodoroTimer";
 import HabitCard from "./HabitCard";
@@ -226,7 +226,7 @@ interface DashboardProps {
   onRejectFriendRequest?: (nickname: string) => void;
   onViewUserProfile?: (nickname: string) => void;
   feedPosts?: any[];
-  onAddXp: (reason: RewardXpReason) => void;
+  onAddXp: (reason: RewardXpReason, proof?: RewardXpProof) => void;
   onUpdateStats?: (updated: Partial<UserStats>) => void;
   onNavigateToTab?: (tab: "home" | "community" | "leaderboard" | "goals" | "profile" | "admin" | "duels", subtab?: "profile" | "analytics") => void;
   onFocusMinutesUpdated?: (newFocusMinutesSpent: number) => void;
@@ -343,9 +343,6 @@ function Dashboard({
   const [isReviewOpen, setIsReviewOpen] = useState(false);
 
   const handleDailyReviewSubmit = async (energyLevel: number) => {
-    // Reward the user with some XP for completing the review
-    onAddXp("daily_review");
-    
     // Add custom feedback
     let feedbackMsg = "Zapisano podsumowanie energii! ";
     if (energyLevel <= 3) {
@@ -369,17 +366,26 @@ function Dashboard({
       console.warn("Confetti failed", e);
     }
 
-    // Save this review event to Firestore if the user is logged in
+    // Save this review event to Firestore if the user is logged in, THEN
+    // award XP -- awardRewardXp (post-merge review finding #7) requires this
+    // exact document to already exist as proof of a real submission before
+    // it will credit anything, so the write must land first, not after.
+    // {merge:true} (not a plain replace) so a same-day resubmission can
+    // never clobber the xpAwarded flag the Cloud Function sets on this doc:
+    // a plain setDoc would count that flag's removal as an unauthorized
+    // field change and firestore.rules would reject the whole resubmission.
     if (auth.currentUser) {
       const userId = auth.currentUser.uid;
-      const reviewId = `review-${userId}-${new Date().toISOString().split("T")[0]}`;
+      const reviewDate = new Date().toISOString().split("T")[0];
+      const reviewId = `review-${userId}-${reviewDate}`;
       try {
         await setDoc(doc(db, "dailyReviews", reviewId), {
           userId,
           energyLevel,
           submittedAt: new Date().toISOString(),
-          date: new Date().toISOString().split("T")[0]
-        });
+          date: reviewDate
+        }, { merge: true });
+        onAddXp("daily_review", { reviewDate });
       } catch (err) {
         console.error("Failed to save energy review to firestore:", err);
         handleFirestoreError(err, OperationType.WRITE, `dailyReviews/${reviewId}`);

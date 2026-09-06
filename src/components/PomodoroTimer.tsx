@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import confetti from "canvas-confetti";
-import { Challenge, SmartGoal, RewardXpReason } from "../types";
+import { Challenge, SmartGoal, RewardXpReason, RewardXpProof } from "../types";
 import { feedback } from "../utils/feedbackUtils";
 import { functions } from "../firebase";
 import { httpsCallable } from "firebase/functions";
@@ -24,7 +24,7 @@ import {
 interface PomodoroTimerProps {
   currentChallenge: Challenge | null;
   goals: SmartGoal[];
-  onAddXp: (reason: RewardXpReason) => void;
+  onAddXp: (reason: RewardXpReason, proof?: RewardXpProof) => void;
   onOpenNotifications: (text: string) => void;
   onFocusMinutesUpdated?: (newFocusMinutesSpent: number) => void;
 }

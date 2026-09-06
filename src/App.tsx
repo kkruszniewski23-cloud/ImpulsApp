@@ -26,7 +26,7 @@ const DuelsScreen = lazy(() => import("./components/DuelsScreen"));
 import { markAppOpened } from "./utils/notificationsService";
 import { requestPushPermission, persistPushDenial } from "./utils/pushNotificationUtils";
 import { getWeekKey, getWarsawMonthKey, getWarsawDayKey, isGoldenDayForUser } from "./utils/dateUtils";
-import { UserPreferences, UserStats, Challenge, FeedPost, Badge, SmartGoal, GoalStep, DailyReflection, InAppNotification, Habit, RewardXpReason } from "./types";
+import { UserPreferences, UserStats, Challenge, FeedPost, Badge, SmartGoal, GoalStep, DailyReflection, InAppNotification, Habit, RewardXpReason, RewardXpProof } from "./types";
 import { checkBadgeUnlocks } from "./domain/badges";
 import { applyMainXp } from "./domain/xp";
 import { buildSessionFromUserData } from "./domain/session";
@@ -2230,7 +2230,7 @@ export default function App() {
   // REWARD_XP table exists only to drive the optimistic UI update, which
   // gets reconciled against the Cloud Function's authoritative result (or
   // rolled back if the call fails).
-  const handleAwardXp = useCallback(async (reason: RewardXpReason) => {
+  const handleAwardXp = useCallback(async (reason: RewardXpReason, proof?: RewardXpProof) => {
     if (!auth.currentUser) return;
     const amount = REWARD_XP[reason];
     const currentMonthStr = getWarsawMonthKey();
@@ -2286,7 +2286,7 @@ export default function App() {
 
     try {
       const callAwardRewardXp = httpsCallable(functions, "awardRewardXp");
-      const response = await callAwardRewardXp({ reason });
+      const response = await callAwardRewardXp({ reason, ...proof });
       const result = response.data as {
         xp: number; level: number; monthlyXp: number; lastXpUpdateMonth: string;
         weeklyXp: number; lastXpUpdateWeek: string;
@@ -3621,8 +3621,6 @@ export default function App() {
       return updated;
     });
 
-    // Award XP
-    handleAwardXp("habit_complete");
     triggerAlert(`Nawyk "${completedHabitTitle}" zaliczony na dziś! +15 XP ⚡`);
 
     if (auth.currentUser) {
@@ -3636,6 +3634,11 @@ export default function App() {
             currentStreak: nextStreak,
             lastCompletedAt: new Date().toISOString()
           });
+          // Award XP only after the habit doc's lastCompletedAt genuinely
+          // reflects today -- awardRewardXp (post-merge review finding #7)
+          // now checks that server-side before crediting anything, so this
+          // must run after the write above completes, not before.
+          handleAwardXp("habit_complete", { habitId });
         }
       } catch (err) {
         console.error("Error completing habit:", err);
@@ -3664,8 +3667,13 @@ export default function App() {
       return updated;
     });
 
-    // Award bonus XP for level-up
-    handleAwardXp("habit_levelup");
+    // Award bonus XP for level-up -- awaited and run BEFORE the Firestore
+    // update below resets currentStreak to 0: awardRewardXp (post-merge
+    // review finding #7) validates the reward against the habit doc's real,
+    // still-pre-reset currentStreak server-side, so the reset write must not
+    // land first (it would otherwise race the Cloud Function's own read and
+    // could make a legitimate milestone read as streak 0 and get rejected).
+    await handleAwardXp("habit_levelup", { habitId });
     triggerAlert(`Gratulacje! Nawyk "${habitTitle}" wszedł na Poziom ${nextLevel}! Cel wzrósł o 10%. +50 XP bonusu! 🚀🎯`);
 
     if (auth.currentUser) {
