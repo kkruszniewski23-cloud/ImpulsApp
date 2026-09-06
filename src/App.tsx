@@ -2238,43 +2238,51 @@ export default function App() {
     const XP_PER_LEVEL = 200;
 
     const previousStats = stats;
-    let capturedStats: UserStats | null = null;
-    let levelsGained = 0;
 
-    setStats(prev => {
-      let totalXP = (prev.xp || 0) + amount;
-      let newLevel = prev.level || 1;
-      const startingLevel = newLevel;
+    // audit (post-merge review finding #1): this used to try to read the
+    // result of setStats(prev => {...}) back out of a `let capturedStats`
+    // variable assigned INSIDE that updater, immediately after the setStats
+    // call -- verified live (with temporary debug logging) that
+    // capturedStats was still null at that point, since React does not
+    // guarantee the updater runs synchronously here. The `if (!capturedStats)
+    // return;` right after it made this silently bail out on every single
+    // call, before ever reaching the httpsCallable below: the optimistic
+    // setState still went through (React did eventually run the updater),
+    // so the UI showed the XP gain, but it was never sent to the server and
+    // vanished on the next refresh/Firestore sync -- for all 4 reasons this
+    // function serves (habit complete/level-up, daily review, Pomodoro).
+    // Computing everything from `stats` (already a dependency of this
+    // useCallback) directly, the same way the working handleCompleteChallenge
+    // does its own optimistic update, removes the dependency on that timing
+    // entirely.
+    let totalXP = (stats.xp || 0) + amount;
+    let newLevel = stats.level || 1;
+    const startingLevel = newLevel;
+    while (totalXP >= XP_PER_LEVEL) {
+      totalXP -= XP_PER_LEVEL;
+      newLevel += 1;
+    }
+    const levelsGained = newLevel - startingLevel;
 
-      while (totalXP >= XP_PER_LEVEL) {
-        totalXP -= XP_PER_LEVEL;
-        newLevel += 1;
-      }
-      levelsGained = newLevel - startingLevel;
+    const isSameMonth = stats.lastXpUpdateMonth === currentMonthStr;
+    const newMonthlyXp = isSameMonth
+      ? Math.max(0, (stats.monthlyXp || 0) + amount)
+      : Math.max(0, amount);
 
-      const isSameMonth = prev.lastXpUpdateMonth === currentMonthStr;
-      const newMonthlyXp = isSameMonth
-        ? Math.max(0, (prev.monthlyXp || 0) + amount)
-        : Math.max(0, amount);
+    const isSameWeek = (stats.lastXpUpdateWeek || user?.lastXpUpdateWeek) === currentWeekStr;
+    const currentWeeklyXp = isSameWeek ? (user?.weeklyXp || stats.weeklyXp || 0) : 0;
+    const newWeeklyXp = Math.max(0, currentWeeklyXp + amount);
 
-      const isSameWeek = (prev.lastXpUpdateWeek || user?.lastXpUpdateWeek) === currentWeekStr;
-      const currentWeeklyXp = isSameWeek ? (user?.weeklyXp || prev.weeklyXp || 0) : 0;
-      const newWeeklyXp = Math.max(0, currentWeeklyXp + amount);
-
-      capturedStats = {
-        ...prev,
-        level: newLevel,
-        xp: totalXP,
-        monthlyXp: newMonthlyXp,
-        lastXpUpdateMonth: currentMonthStr,
-        weeklyXp: newWeeklyXp,
-        lastXpUpdateWeek: currentWeekStr
-      };
-      return capturedStats;
-    });
-
-    if (!capturedStats) return;
-    const finalStats: UserStats = capturedStats;
+    const finalStats: UserStats = {
+      ...stats,
+      level: newLevel,
+      xp: totalXP,
+      monthlyXp: newMonthlyXp,
+      lastXpUpdateMonth: currentMonthStr,
+      weeklyXp: newWeeklyXp,
+      lastXpUpdateWeek: currentWeekStr
+    };
+    setStats(finalStats);
 
     for (let i = 0; i < levelsGained; i++) {
       triggerAlert(`AWANS! Osiągnąłeś poziom ${finalStats.level - levelsGained + i + 1}! Gratulacje! 🎉`);
