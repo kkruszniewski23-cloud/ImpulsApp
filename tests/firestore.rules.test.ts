@@ -51,6 +51,9 @@ function asUser(uid: string) {
 function asAnon() {
   return testEnv.unauthenticatedContext().firestore();
 }
+function asEmail(uid: string, email: string, emailVerified: boolean) {
+  return testEnv.authenticatedContext(uid, { email, email_verified: emailVerified }).firestore();
+}
 
 async function seedUser(uid: string, data: Record<string, unknown> = {}) {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
@@ -624,6 +627,25 @@ describe("audit C10 -- post visibility (private/friends) was never enforced serv
   it("allows admin to read a private post for moderation", async () => {
     await seedPost("post-1", { authorId: USER_A, visibility: "private", audience: [USER_A] });
     await assertSucceeds(asUser("GuPt0JwGrvVRntj5gVAVDcKQZgP2").collection("posts").doc("post-1").get());
+  });
+
+  // audit finding #32: isAdmin()'s email-match branch now also requires
+  // token.email_verified -- defense-in-depth against a token whose `email`
+  // claim happens to match an admin address but was never actually
+  // confirmed as belonging to that inbox. The uid fallback (tested above)
+  // is unaffected, since it isn't based on the email claim at all.
+  it("allows admin access via a verified admin email, even with a non-admin uid", async () => {
+    await seedPost("post-1", { authorId: USER_A, visibility: "private", audience: [USER_A] });
+    await assertSucceeds(
+      asEmail("some-other-uid", "k.kruszniewski23@gmail.com", true).collection("posts").doc("post-1").get()
+    );
+  });
+
+  it("blocks admin access via an admin email that isn't verified", async () => {
+    await seedPost("post-1", { authorId: USER_A, visibility: "private", audience: [USER_A] });
+    await assertFails(
+      asEmail("some-other-uid", "k.kruszniewski23@gmail.com", false).collection("posts").doc("post-1").get()
+    );
   });
 
   it("blocks an unconstrained list query (the old loophole)", async () => {

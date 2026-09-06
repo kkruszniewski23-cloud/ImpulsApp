@@ -27,8 +27,14 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    // audit finding #32: the email-match branch requires token.email_verified
+    // -- defense-in-depth against a token whose `email` claim happens to
+    // match an admin address but was never actually confirmed as belonging
+    // to that inbox. The uid fallback is unaffected, since it isn't based on
+    // the email claim at all. Keep in sync with functions/src/admin.ts's
+    // isAdminUser() -- rules and Cloud Functions can't share code.
     function isAdmin() {
-      return isSignedIn() && (request.auth.token.email == 'krzychuproplay@gmail.com' || request.auth.token.email == 'k.kruszniewski23@gmail.com' || request.auth.token.email == 'piotreksowul@gmail.com' || request.auth.uid == 'GuPt0JwGrvVRntj5gVAVDcKQZgP2');
+      return isSignedIn() && ((request.auth.token.email_verified == true && (request.auth.token.email == 'krzychuproplay@gmail.com' || request.auth.token.email == 'k.kruszniewski23@gmail.com' || request.auth.token.email == 'piotreksowul@gmail.com')) || request.auth.uid == 'GuPt0JwGrvVRntj5gVAVDcKQZgP2');
     }
 
     function isValidId(id) {

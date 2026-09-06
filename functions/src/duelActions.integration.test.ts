@@ -67,11 +67,14 @@ async function getDuel(id: string) {
 // Deliberately loose typing here (as any / as CallableRequest<T>): a real
 // CallableRequest's auth.token is a full DecodedIdToken and rawRequest a real
 // Express Request, neither of which duelActions.ts's handlers ever read --
-// they only touch request.auth?.uid and (for isAdminUser) auth.token?.email.
+// they only touch request.auth?.uid and (for isAdminUser, post-merge review
+// finding #32) auth.token?.email/email_verified. email_verified: true
+// whenever an email is passed -- these tests only ever pass one to
+// impersonate the real admin account, which is verified in practice.
 function callableRequest<T>(data: T, uid: string, email?: string): CallableRequest<T> {
   return {
     data,
-    auth: { uid, token: { email } as any, rawToken: "" },
+    auth: { uid, token: { email, email_verified: !!email } as any, rawToken: "" },
     rawRequest: {} as any,
     acceptsStreaming: false,
   } as CallableRequest<T>;

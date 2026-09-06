@@ -26,7 +26,15 @@ export const storageBucket = getStorage(app).bucket();
 const ADMIN_EMAILS = ["krzychuproplay@gmail.com", "k.kruszniewski23@gmail.com", "piotreksowul@gmail.com"];
 const ADMIN_UID = "GuPt0JwGrvVRntj5gVAVDcKQZgP2";
 
-export function isAdminUser(auth: { uid: string; token?: { email?: string } } | undefined): boolean {
+export function isAdminUser(
+  auth: { uid: string; token?: { email?: string; email_verified?: boolean } } | undefined
+): boolean {
   if (!auth) return false;
-  return (!!auth.token?.email && ADMIN_EMAILS.includes(auth.token.email)) || auth.uid === ADMIN_UID;
+  // audit finding #32: require email_verified on the email-match branch --
+  // defense-in-depth against a token whose `email` claim matches an admin
+  // address but was never actually confirmed as belonging to that inbox
+  // (e.g. a self-service email/password signup that hasn't completed this
+  // app's own verification flow yet). The ADMIN_UID fallback is unaffected,
+  // since it isn't based on the email claim at all.
+  return (!!auth.token?.email && !!auth.token?.email_verified && ADMIN_EMAILS.includes(auth.token.email)) || auth.uid === ADMIN_UID;
 }
