@@ -2813,6 +2813,28 @@ export default function App() {
               status: "accepted"
             });
 
+            // audit (post-merge review, finding #6): if both users had
+            // invited each other before either side's onSnapshot delivered
+            // the other's pending request, accepting only ever resolved
+            // THIS direction's doc -- the reverse one (me as sender, them as
+            // receiver, still "pending") was never touched. Both accounts
+            // did become friends (recomputeFriendState unions "accepted
+            // either direction"), but the reverse doc kept showing up as a
+            // stale, unactionable pending request on both sides. Doc ids are
+            // deterministic (req_{senderId}_to_{receiverId}), so the reverse
+            // doc's id can be built directly -- no extra query needed.
+            if (d.senderId) {
+              const reverseReqRef = doc(db, "friend_requests", `req_${auth.currentUser.uid}_to_${d.senderId}`);
+              try {
+                const reverseSnap = await getDoc(reverseReqRef);
+                if (reverseSnap.exists() && reverseSnap.data().status === "pending") {
+                  await updateDoc(reverseReqRef, { status: "accepted" });
+                }
+              } catch (reverseErr) {
+                console.error("Failed to resolve reverse friend request:", reverseErr);
+              }
+            }
+
             // Notify the sender that we accepted their request
             if (d.senderId) {
               await createNotification({
@@ -2895,11 +2917,44 @@ export default function App() {
       } catch (error) {
         console.error("Failed removing friend record from DB:", error);
       }
+
+      // audit (post-merge review, finding #7): audience was only ever
+      // computed at post-creation/visibility-toggle time, never
+      // retroactively -- an ex-friend kept read access (firestore.rules:
+      // audience.hasAny([uid])) to every "friends"-tier post they were on
+      // the audience of at the time, indefinitely, even after being
+      // removed. Strips their uid from every one of my own posts' audience
+      // array now. A single equality query (authorId == me) avoids needing
+      // a new composite index for authorId+audience-array-contains; the
+      // audience-membership check happens client-side over the (bounded)
+      // result instead.
+      const exFriend = registeredUsers.find(u =>
+        u.nickname?.toLowerCase() === cleanNick || u.name?.toLowerCase() === cleanNick || u.name === cleanName
+      );
+      if (exFriend?.id) {
+        try {
+          const myPostsSnap = await getDocs(query(collection(db, "posts"), where("authorId", "==", auth.currentUser.uid), limit(500)));
+          const postsBatch = writeBatch(db);
+          let hasPostMatches = false;
+          myPostsSnap.forEach(postDoc => {
+            const audience: string[] = postDoc.data().audience || [];
+            if (audience.includes(exFriend.id!)) {
+              postsBatch.update(postDoc.ref, { audience: audience.filter(id => id !== exFriend.id) });
+              hasPostMatches = true;
+            }
+          });
+          if (hasPostMatches) {
+            await postsBatch.commit();
+          }
+        } catch (err) {
+          console.error("Failed to revoke ex-friend's access to past posts:", err);
+        }
+      }
     }
 
     setFriendsList(prev => prev.filter(f => f.toLowerCase() !== cleanNick && f !== cleanName));
     triggerAlert(`Usunięto @${cleanNick} ze znajomych.`);
-  }, [triggerAlert]);
+  }, [triggerAlert, registeredUsers]);
 
   const handleToggleSaveQuote = useCallback(async (text: string, author: string) => {
     if (!user) {
