@@ -3885,13 +3885,18 @@ export default function App() {
   // don't set local "as if it already happened" state any more.
   const handleCancelSubscription = useCallback(async (reason: string) => {
     // Feedback logging is unrelated to any payment provider -- keep it.
+    // audit (post-merge review, finding #14): this endpoint now requires
+    // auth (server.ts) and reads email/userId from the verified token
+    // itself, not the request body -- send the caller's own ID token.
     try {
+      const idToken = auth.currentUser ? await auth.currentUser.getIdToken() : null;
       await fetch(getApiUrl("/api/subscription/cancel"), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {})
+        },
         body: JSON.stringify({
-          email: auth.currentUser?.email || user?.email || "anonymous@example.com",
-          userId: auth.currentUser?.uid || "anonymous",
           reason: reason,
           cancelledAt: new Date().toISOString()
         })
@@ -3906,7 +3911,7 @@ export default function App() {
     } else {
       triggerAlert("Zarządzanie subskrypcją jest dostępne w aplikacji mobilnej (iOS/Android).");
     }
-  }, [user, triggerAlert]);
+  }, [triggerAlert]);
 
   const handleResubscribe = useCallback(async () => {
     if (isNativeApp()) {

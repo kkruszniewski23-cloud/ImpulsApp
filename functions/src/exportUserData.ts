@@ -51,6 +51,9 @@ export const exportUserData = onCall(async (request) => {
     dailyTasksSnap,
     dailyReviewsSnap,
     notificationLogsSnap,
+    notificationsSnap,
+    sentFriendRequestsSnap,
+    receivedFriendRequestsSnap,
   ] = await Promise.all([
     db.collection("users").doc(uid).get(),
     db.collection("users").doc(uid).collection("private").doc("pii").get(),
@@ -61,6 +64,14 @@ export const exportUserData = onCall(async (request) => {
     db.collection("daily_tasks").where("user_id", "==", uid).get(),
     db.collection("dailyReviews").where("userId", "==", uid).get(),
     db.collection("notification_logs").where("user_id", "==", uid).get(),
+    // audit (post-merge review, finding #15): notifications/friend_requests
+    // were missing entirely from this export despite deleteUserAccount
+    // treating both as belonging to the user (it deletes them on account
+    // removal) -- this function's own doc comment claims "every piece of
+    // data Impuls holds about the calling user", which wasn't quite true.
+    db.collection("notifications").where("recipientId", "==", uid).get(),
+    db.collection("friend_requests").where("senderId", "==", uid).get(),
+    db.collection("friend_requests").where("receiverId", "==", uid).get(),
   ]);
 
   return {
@@ -74,5 +85,8 @@ export const exportUserData = onCall(async (request) => {
     dailyTasks: mapDocs(dailyTasksSnap),
     dailyReviews: mapDocs(dailyReviewsSnap),
     notificationLogs: mapDocs(notificationLogsSnap),
+    notifications: mapDocs(notificationsSnap),
+    friendRequestsSent: mapDocs(sentFriendRequestsSnap),
+    friendRequestsReceived: mapDocs(receivedFriendRequestsSnap),
   };
 });

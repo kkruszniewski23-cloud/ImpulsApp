@@ -153,7 +153,17 @@ const PORT = Number(process.env.PORT) || 3000;
 // Firestore's own security rules) but still cost real money per call (Gemini
 // API usage) -- without this, anyone on the internet could hit them directly
 // and run up the AI bill (audit A1).
-async function requireAuth(req: express.Request, res: express.Response, next: express.NextFunction) {
+// audit (post-merge review, finding #14): requireAuth used to only verify
+// the token was valid, without exposing the decoded uid to the route --
+// fine for endpoints that don't need to know who's calling, but a route
+// that wants to act on "the caller's own" data needs the verified uid
+// itself, not whatever userId the client's request body claims.
+interface AuthedRequest extends express.Request {
+  uid?: string;
+  callerEmail?: string;
+}
+
+async function requireAuth(req: AuthedRequest, res: express.Response, next: express.NextFunction) {
   const authHeader = req.headers.authorization;
   const token = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : null;
   if (!token) {
@@ -164,7 +174,9 @@ async function requireAuth(req: express.Request, res: express.Response, next: ex
     if (!adminApp) {
       return res.status(503).json({ error: "Usługa uwierzytelniania jest chwilowo niedostępna." });
     }
-    await getAuth(adminApp).verifyIdToken(token);
+    const decoded = await getAuth(adminApp).verifyIdToken(token);
+    req.uid = decoded.uid;
+    req.callerEmail = decoded.email;
     next();
   } catch (err) {
     console.error("[AUTH] Token verification failed:", err instanceof Error ? err.message : err);
@@ -572,23 +584,40 @@ interface CancellationFeedback {
   cancelledAt: string;
 }
 const cancellationsList: CancellationFeedback[] = [];
+// audit (post-merge review, finding #14): bounds this admin-review log to a
+// fixed size regardless of call volume -- see requireAuth below for why
+// unbounded growth is no longer an open concern, this is just a second,
+// independent safeguard.
+const MAX_CANCELLATIONS_LOGGED = 1000;
 
-app.post("/api/subscription/cancel", (req, res) => {
-  const { email, userId, reason, cancelledAt } = req.body;
+// Was unauthenticated with email/userId taken straight from the request
+// body -- any anonymous caller could POST an arbitrary email/userId,
+// spoofing whoever they liked in this "admin review" log, and since nothing
+// capped or expired cancellationsList, looping such requests was an
+// unauthenticated memory-exhaustion vector against the server process.
+// requireAuth means only a real, currently-authenticated account can call
+// this at all, and email/userId now come from that verified token instead
+// of the request body, so a cancellation can no longer be misattributed to
+// someone else's account.
+app.post("/api/subscription/cancel", requireAuth, (req: AuthedRequest, res) => {
+  const { reason, cancelledAt } = req.body;
   if (!reason || reason.trim() === "") {
     return res.status(400).json({ error: "Sformułowanie powodu anulowania jest wymagane." });
   }
-  
+
   const cancellation: CancellationFeedback = {
-    email: email || "anonymous@example.com",
-    userId: userId || "anonymous",
+    email: req.callerEmail || "unknown@example.com",
+    userId: req.uid!,
     reason: reason.trim(),
     cancelledAt: cancelledAt || new Date().toISOString()
   };
-  
+
   cancellationsList.push(cancellation);
+  if (cancellationsList.length > MAX_CANCELLATIONS_LOGGED) {
+    cancellationsList.splice(0, cancellationsList.length - MAX_CANCELLATIONS_LOGGED);
+  }
   console.log(`[ADMIN REVIEW] New subscription cancellation received:`, cancellation);
-  
+
   res.json({ success: true, message: "Cancellation reason stored successfully for administration review." });
 });
 
