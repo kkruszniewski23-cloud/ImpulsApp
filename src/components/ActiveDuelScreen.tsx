@@ -15,8 +15,9 @@ import {
   Info,
   Lock
 } from "lucide-react";
-import { auth, functions } from "../firebase";
+import { auth, functions, storage } from "../firebase";
 import { httpsCallable } from "firebase/functions";
+import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { feedback } from "../utils/feedbackUtils";
 
 type VerificationType = 'PHOTO' | 'NOTE' | 'HONOR';
@@ -264,17 +265,77 @@ function ActiveDuelScreen({ duel, onClose, onOpenNotifications }: ActiveDuelScre
     }
   };
 
-  // Simulated file picker for fast, beautiful image loading
+  // audit (post-merge review finding #13): this used to read the raw camera
+  // file straight to a base64 data: URI (reader.readAsDataURL(file), no
+  // resize/compression at all) and store that whole string as proofUrl --
+  // embedded directly inside the duels/{id} document's player*DailyLogs
+  // array. A single uncompressed phone photo (2-5 MB) already risks
+  // exceeding Firestore's 1 MiB per-document limit on its own once base64
+  // overhead is added; a multi-day PHOTO-verified duel accumulates one such
+  // string per day in the SAME document, so even a modest per-photo size
+  // would add up over a long duel. Fixed the way ProfileView.tsx's avatar
+  // upload already does it (audit C4): scale down via canvas and upload the
+  // compressed blob to Firebase Storage, storing only the resulting
+  // download URL (a short string) as proofUrl -- the actual image bytes
+  // never touch Firestore at all, so document size is now independent of
+  // how many days' worth of photos a duel accumulates. Unlike the avatar
+  // flow this doesn't crop to a square: a habit-completion photo isn't
+  // reliably square-framed, so this only caps the longest side, preserving
+  // the original aspect ratio.
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    if (!auth.currentUser) {
+      onOpenNotifications("❌ Musisz być zalogowany, aby dodać zdjęcie.");
+      return;
+    }
+
     setIsUploading(true);
     const reader = new FileReader();
-    reader.onload = () => {
-      setProofUrl(reader.result as string);
-      setIsUploading(false);
-      feedback.light();
+    reader.onload = (event) => {
+      const img = new Image();
+      img.onerror = () => {
+        setIsUploading(false);
+        onOpenNotifications("❌ Nie udało się odczytać wybranego obrazu. Spróbuj innego pliku.");
+      };
+      img.onload = () => {
+        const MAX_DIMENSION = 1280;
+        const scale = Math.min(1, MAX_DIMENSION / Math.max(img.width, img.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          setIsUploading(false);
+          onOpenNotifications("❌ Błąd przetwarzania obrazu.");
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+        canvas.toBlob(async (blob) => {
+          if (!blob || !auth.currentUser) {
+            setIsUploading(false);
+            return;
+          }
+          try {
+            // Path must be duel-proofs/{userId}/{file} -- storage.rules
+            // scopes write access to the owner by the first path segment
+            // after "duel-proofs/", same convention as avatars/{userId}/.
+            const storageRef = ref(storage, `duel-proofs/${auth.currentUser.uid}/${duel.id}-${selectedDay}-${Date.now()}.jpg`);
+            await uploadBytes(storageRef, blob);
+            const downloadURL = await getDownloadURL(storageRef);
+            setProofUrl(downloadURL);
+            feedback.light();
+          } catch (err) {
+            console.error("Error uploading duel proof photo to Firebase Storage:", err);
+            onOpenNotifications("❌ Błąd podczas wgrywania zdjęcia do chmury.");
+          } finally {
+            setIsUploading(false);
+          }
+        }, "image/jpeg", 0.75);
+      };
+      img.src = event.target?.result as string;
     };
     reader.onerror = () => {
       setIsUploading(false);

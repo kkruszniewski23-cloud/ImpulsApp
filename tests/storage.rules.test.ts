@@ -88,6 +88,35 @@ describe("audit C4 -- avatars/ had no owner check, size limit, or contentType va
   });
 });
 
+describe("audit (post-merge review finding #13) -- duel-proofs/ moved duel photo proofs out of Firestore", () => {
+  it("blocks an unauthenticated write", async () => {
+    await assertFails(put(asAnon().ref(`duel-proofs/${USER_A}/1.jpg`), smallJpeg));
+  });
+
+  it("blocks a signed-in user from writing under another user's uid", async () => {
+    await assertFails(put(asUser(USER_B).ref(`duel-proofs/${USER_A}/1.jpg`), smallJpeg));
+  });
+
+  it("allows the owner to upload their own proof photo", async () => {
+    await assertSucceeds(put(asUser(USER_A).ref(`duel-proofs/${USER_A}/1.jpg`), smallJpeg));
+  });
+
+  it("blocks an oversized upload", async () => {
+    await assertFails(put(asUser(USER_A).ref(`duel-proofs/${USER_A}/1.jpg`), oversizedJpeg));
+  });
+
+  it("blocks a non-image contentType", async () => {
+    await assertFails(put(asUser(USER_A).ref(`duel-proofs/${USER_A}/1.jpg`), htmlFile));
+  });
+
+  it("allows the OPPONENT (any signed-in user) to read a proof photo, not just its owner", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await put(ctx.storage().ref(`duel-proofs/${USER_A}/1.jpg`), smallJpeg);
+    });
+    await assertSucceeds(asUser(USER_B).ref(`duel-proofs/${USER_A}/1.jpg`).getDownloadURL());
+  });
+});
+
 describe("audit C4 -- post_images/ was open to any signed-in user, unused by the app", () => {
   it("blocks a signed-in user from writing to post_images/", async () => {
     await assertFails(put(asUser(USER_A).ref("post_images/whatever.jpg"), smallJpeg));
