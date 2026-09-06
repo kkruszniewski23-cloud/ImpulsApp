@@ -853,6 +853,18 @@ describe("audit F1 -- completeChallenge-owned fields are no longer client-writab
   });
 });
 
+describe("audit (post-merge review finding #4) -- isBanned is no longer client-writable", () => {
+  it("blocks a banned user from un-banning themselves", async () => {
+    await seedUser(USER_A, { isBanned: true });
+    await assertFails(asUser(USER_A).collection("users").doc(USER_A).update({ isBanned: false }));
+  });
+
+  it("blocks setting isBanned on your own doc even to true", async () => {
+    await seedUser(USER_A);
+    await assertFails(asUser(USER_A).collection("users").doc(USER_A).update({ isBanned: true }));
+  });
+});
+
 describe("audit B14/G4 -- Golden Day fields are no longer client-writable", () => {
   // completeChallenge recomputes isGoldenDayForUser(uid, dayKey) itself and
   // never trusted these fields; the client used to roll Math.random() and

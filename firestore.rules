@@ -391,9 +391,18 @@ service cloud.firestore {
                     // (migratePublicUserPii) runs, so that check would reject
                     // every future update from such an account, not just ones
                     // touching PII.
+                    // isBanned is deliberately absent (post-merge review finding
+                    // #4): it used to sit in this owner-writable list, which let
+                    // a banned account call updateDoc(doc(db,"users",uid),
+                    // {isBanned:false}) directly and un-ban itself. The only
+                    // legitimate writer is AdminPanel.tsx's moderation flow,
+                    // which writes to the REPORTED user's doc (not its own),
+                    // so it already goes through the isAdmin() branch above,
+                    // entirely independent of this hasOnly() -- removing
+                    // isBanned here does not affect that flow at all.
                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                       'name', 'badges', 'interests', 'goals', 'difficulty', 'ageRange', 'updatedAt', 'nickname', 'currentChallenge', 'drawnChallengesThisDay', 'contactsShared', 'friends', 'savedQuotes',
-                      'notifications_enabled', 'last_app_open_date', 'created_at', 'avatarUrl', 'notification_time', 'isBanned',
+                      'notifications_enabled', 'last_app_open_date', 'created_at', 'avatarUrl', 'notification_time',
                       'walkthroughCompleted', 'isRestDayActive', 'restDayDate', 'leagueTier', 'leagueGroupId',
                       'photoURL', 'photoUrl'
                     ]));
