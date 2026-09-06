@@ -3721,66 +3721,6 @@ export default function App() {
     }
   }, [triggerAlert]);
 
-  const handleResetHabitStreak = useCallback(async (habitId: string) => {
-    setHabits(prev => {
-      const updated = prev.map(h => {
-        if (h.id === habitId) {
-          return {
-            ...h,
-            currentStreak: 0,
-            lastCompletedAt: null
-          };
-        }
-        return h;
-      });
-      localStorage.setItem("dc_habits", JSON.stringify(updated));
-      return updated;
-    });
-
-    triggerAlert("Zresetowano serię nawyku!");
-
-    if (auth.currentUser) {
-      try {
-        const habitRef = doc(db, "habits", habitId);
-        await updateDoc(habitRef, {
-          currentStreak: 0,
-          lastCompletedAt: null
-        });
-      } catch (err) {
-        console.error("Error resetting habit streak:", err);
-      }
-    }
-  }, [triggerAlert]);
-
-  const handleTestStreakSet = useCallback(async (habitId: string, streak: number) => {
-    setHabits(prev => {
-      const updated = prev.map(h => {
-        if (h.id === habitId) {
-          return {
-            ...h,
-            currentStreak: streak
-          };
-        }
-        return h;
-      });
-      localStorage.setItem("dc_habits", JSON.stringify(updated));
-      return updated;
-    });
-
-    triggerAlert(`Ustawiono serię nawyku na ${streak} dni!`);
-
-    if (auth.currentUser) {
-      try {
-        const habitRef = doc(db, "habits", habitId);
-        await updateDoc(habitRef, {
-          currentStreak: streak
-        });
-      } catch (err) {
-        console.error("Error setting test streak:", err);
-      }
-    }
-  }, [triggerAlert]);
-
   // audit (post-merge review, finding #8): this used to swallow a failed
   // createPost/fanOutPostToTimelines call with only a console.error -- no
   // rollback of the optimistic setFeedPosts insert, and no way for its
@@ -4491,8 +4431,6 @@ export default function App() {
                       onCompleteHabit={handleCompleteHabit}
                       onLevelUpHabit={handleLevelUpHabit}
                       onKeepCurrentHabit={handleKeepCurrentHabit}
-                      onResetHabitStreak={handleResetHabitStreak}
-                      onTestStreakSet={handleTestStreakSet}
                       reflections={reflections}
                       onSubmitReflection={handleSubmitReflection}
                       drawnChallengesThisDay={drawnChallengesThisDay}

@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Habit } from "../types";
-import { Flame, Check, Sparkles, ChevronUp, RefreshCw } from "lucide-react";
+import { Flame, Check, Sparkles, ChevronUp } from "lucide-react";
 import { feedback } from "../utils/feedbackUtils";
 import { getWarsawDayKey } from "../utils/dateUtils";
 
@@ -10,17 +10,13 @@ interface HabitCardProps {
   onComplete: (id: string) => void;
   onLevelUp: (id: string) => void;
   onKeepCurrent: (id: string) => void;
-  onResetStreak?: (id: string) => void; // Optional reset for testing
-  onTestStreakSet?: (id: string, streak: number) => void; // Help testing 14-day streak
 }
 
 export default function HabitCard({
   habit,
   onComplete,
   onLevelUp,
-  onKeepCurrent,
-  onResetStreak,
-  onTestStreakSet
+  onKeepCurrent
 }: HabitCardProps) {
   const isReadyForLevelUp = habit.currentStreak > 0 && habit.currentStreak % 14 === 0;
   
@@ -114,19 +110,6 @@ export default function HabitCard({
       {/* Standard Action button */}
       {!isReadyForLevelUp && (
         <div className="flex items-center justify-between gap-2.5 mt-2">
-          {/* Developer test assist tools to quickly test level-up offer without waiting 14 days */}
-          {onTestStreakSet && (
-            <div className="flex items-center gap-1">
-              <button
-                onClick={() => onTestStreakSet(habit.id, 14)}
-                className="px-2 py-1 bg-slate-950/80 border border-slate-800 text-[9px] font-mono text-slate-500 hover:text-amber-400 rounded-md transition-all cursor-pointer"
-                title="Wymuś 14 dni serii do przetestowania poziomu wyżej"
-              >
-                Test 14d ⚡
-              </button>
-            </div>
-          )}
-          
           <button
             onClick={handleComplete}
             disabled={isCompletedToday || isLoading}
@@ -178,18 +161,6 @@ export default function HabitCard({
               Zostaję przy obecnym
             </button>
           </div>
-
-          {/* Quick test reset button */}
-          {onResetStreak && (
-            <div className="mt-2.5 text-center">
-              <button
-                onClick={() => onResetStreak(habit.id)}
-                className="text-[9px] text-slate-600 hover:text-slate-400 font-mono inline-flex items-center gap-1"
-              >
-                <RefreshCw className="w-2.5 h-2.5" /> Wyzeruj streak testowo
-              </button>
-            </div>
-          )}
         </div>
       )}
     </div>

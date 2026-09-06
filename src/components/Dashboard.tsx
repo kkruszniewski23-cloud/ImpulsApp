@@ -215,8 +215,6 @@ interface DashboardProps {
   onCompleteHabit?: (id: string) => void;
   onLevelUpHabit?: (id: string) => void;
   onKeepCurrentHabit?: (id: string) => void;
-  onResetHabitStreak?: (id: string) => void;
-  onTestStreakSet?: (id: string, streak: number) => void;
   reflections: any[];
   onSubmitReflection: (content: string, sharedWithPartner: boolean, sharedWithCoach: boolean) => void;
   drawnChallengesThisDay?: Challenge[];
@@ -325,8 +323,6 @@ function Dashboard({
   onCompleteHabit,
   onLevelUpHabit,
   onKeepCurrentHabit,
-  onResetHabitStreak,
-  onTestStreakSet,
   reflections,
   onSubmitReflection,
   drawnChallengesThisDay = [],
@@ -912,8 +908,6 @@ function Dashboard({
                 onComplete={(id) => onCompleteHabit?.(id)}
                 onLevelUp={(id) => onLevelUpHabit?.(id)}
                 onKeepCurrent={(id) => onKeepCurrentHabit?.(id)}
-                onResetStreak={onResetHabitStreak ? (id) => onResetHabitStreak(id) : undefined}
-                onTestStreakSet={onTestStreakSet ? (id, streak) => onTestStreakSet(id, streak) : undefined}
               />
             ))}
           </div>
