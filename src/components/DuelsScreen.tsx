@@ -1313,8 +1313,9 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
               </button>
               <button
                 type="button"
+                disabled={!disputeReasonInput.trim()}
                 onClick={() => handleReportDispute(disputeDuelId, disputeReasonInput)}
-                className="flex-1 bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs py-3 rounded-xl cursor-pointer shadow-md transition-all text-center min-h-[44px]"
+                className="flex-1 bg-amber-600 hover:bg-amber-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs py-3 rounded-xl cursor-pointer shadow-md transition-all text-center min-h-[44px]"
               >
                 Zgłoś spór
               </button>
