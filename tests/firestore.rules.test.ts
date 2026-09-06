@@ -1107,6 +1107,49 @@ describe("audit B13 -- focus_minutes_spent used to live in localStorage, spoofab
   });
 });
 
+// Investigates the "maximum of 1000 expressions" warning seen on the
+// /users/{userId} update rule during the #3/#12/#13 remediation (spawn_task
+// task_066fe1ac). Confirmed root cause: the warning only ever appears on
+// DENIED writes where isOwner(userId) is true, because proving the whole
+// `isAdmin() || (owner-conjunction)` false requires fully evaluating every
+// conjunct in the owner branch (isValidUserPublic, preservesFocusMinutes,
+// onlyExpiresRestDay, diff().affectedKeys().hasOnly) -- denials where
+// isOwner is false short-circuit on the very first conjunct and never get
+// near the cap (see the B8/F3 tests above, same rule, no warning ever).
+// This test answers the practical question that matters: does a LEGITIMATE
+// update on the largest realistic document (every isValidUserPublic list
+// field at its allowed cap) also approach the limit, which would mean real
+// user traffic -- not just rejected writes -- is at risk. It uses the exact
+// per-field maximums isValidUserPublic enforces (friends<=1000,
+// savedQuotes<=500, badges<=200, interests/goals<=50,
+// currentChallenge.keys()<=30) to build the worst case, and it passes
+// cleanly with no warning at all -- so the cap is a cost-accounting quirk
+// of explaining a denial, not a risk to real traffic. Kept as a permanent
+// regression guard: if a future change to this rule chain ever pushes a
+// legitimate max-size write over the cap, this is what would catch it.
+describe("investigation (task_066fe1ac) -- the 1000-expression cap only ever hits denied writes, never legitimate ones", () => {
+  it("still succeeds updating avatarUrl on a user doc with every list field at its allowed maximum", async () => {
+    await seedUser(USER_A, {
+      friends: Array.from({ length: 1000 }, (_, i) => `friend-${i}`),
+      savedQuotes: Array.from({ length: 500 }, (_, i) => `quote-${i}`),
+      badges: Array.from({ length: 200 }, (_, i) => `badge-${i}`),
+      interests: Array.from({ length: 50 }, (_, i) => `interest-${i}`),
+      goals: Array.from({ length: 50 }, (_, i) => `goal-${i}`),
+      drawnChallengesThisDay: Array.from({ length: 50 }, (_, i) => `challenge-${i}`),
+      currentChallenge: Object.fromEntries([
+        ...Array.from({ length: 28 }, (_, i) => [`field${i}`, `value${i}`] as [string, string | number]),
+        ["id", "challenge-1"],
+        ["focusMinutesSpent", 0],
+      ] as [string, string | number][]),
+      isRestDayActive: true,
+      restDayDate: "2026-06-01",
+    });
+    await assertSucceeds(
+      asUser(USER_A).collection("users").doc(USER_A).update({ avatarUrl: "https://example.com/new-avatar.png" })
+    );
+  });
+});
+
 describe("audit (post-merge review finding #12) -- nickname reservations are atomic, not just best-effort-checked", () => {
   it("allows a signed-in user to reserve a nickname for themselves", async () => {
     await assertSucceeds(
