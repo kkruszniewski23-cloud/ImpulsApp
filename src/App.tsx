@@ -683,6 +683,15 @@ export default function App() {
             setIsGoldenDay(isGolden);
             setXpMultiplier(multiplier);
 
+            // audit finding #19: this used to also updateDoc() these resets
+            // straight to Firestore, but monthlyXp/lastXpUpdateMonth/weeklyXp/
+            // lastXpUpdateWeek aren't in the owner-writable hasOnly() list on
+            // /users/{userId} (they're Admin-SDK-only, rolled over server-side
+            // by completeChallenge/processWeeklyLeagues) -- every such write
+            // was silently rejected as permission-denied and just logged.
+            // These locals still exist to hydrate this session's in-memory
+            // stats with the correct post-rollover value without waiting for
+            // a server round trip.
             const currentMonthStr = getWarsawMonthKey();
             let userMonthlyXp = userData.monthlyXp || 0;
             let userLastMonth = userData.lastXpUpdateMonth || "";
@@ -690,11 +699,6 @@ export default function App() {
             if (userLastMonth !== currentMonthStr) {
               userMonthlyXp = 0;
               userLastMonth = currentMonthStr;
-              updateDoc(doc(db, "users", userId), {
-                monthlyXp: 0,
-                lastXpUpdateMonth: currentMonthStr,
-                updatedAt: new Date().toISOString()
-              }).catch(err => console.error("Failed to reset monthly XP for new month on auth state change:", err));
             }
 
             const currentWeekStr = getWeekKey();
@@ -704,11 +708,6 @@ export default function App() {
             if (userLastWeek !== currentWeekStr) {
               userWeeklyXp = 0;
               userLastWeek = currentWeekStr;
-              updateDoc(doc(db, "users", userId), {
-                weeklyXp: 0,
-                lastXpUpdateWeek: currentWeekStr,
-                updatedAt: new Date().toISOString()
-              }).catch(err => console.error("Failed to reset weekly XP for new week on auth state change:", err));
             }
 
             const piiData = await fetchPrivatePii(userId);
