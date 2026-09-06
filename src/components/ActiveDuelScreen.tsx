@@ -704,8 +704,33 @@ function ActiveDuelScreen({ duel, onClose, onOpenNotifications }: ActiveDuelScre
                         type="button"
                         className="relative rounded-xl border border-slate-800 overflow-hidden bg-slate-950 h-32 w-full p-0 cursor-zoom-in"
                         onClick={() => {
+                          // audit (post-merge review finding #12): this used
+                          // to build the new window's whole page via
+                          // document.write with proofUrl interpolated
+                          // straight into an HTML string. proofUrl comes from
+                          // Firestore (written by submitDuelDay, which only
+                          // checks it's non-empty -- not that it's actually
+                          // an image URL) and the new window has a live
+                          // window.opener, so a proofUrl crafted to close the
+                          // <img> tag early (e.g. `"><script>...`) would have
+                          // executed arbitrary script there. Building the
+                          // element via the DOM instead and assigning `.src`
+                          // as a property (never parsed as markup) makes this
+                          // safe regardless of what proofUrl contains -- the
+                          // same way the thumbnail <img> above already
+                          // renders it safely through React.
                           const w = window.open();
-                          if (w) w.document.write(`<img src="${currentOpponentDayLog.proofUrl}" style="max-width:100%; height:auto;" />`);
+                          if (w && currentOpponentDayLog.proofUrl) {
+                            w.document.title = "Dowód rywala";
+                            w.document.body.style.margin = "0";
+                            w.document.body.style.background = "#000";
+                            const img = w.document.createElement("img");
+                            img.src = currentOpponentDayLog.proofUrl;
+                            img.style.maxWidth = "100%";
+                            img.style.height = "auto";
+                            img.style.display = "block";
+                            w.document.body.appendChild(img);
+                          }
                         }}
                       >
                         <img
