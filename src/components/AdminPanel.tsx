@@ -13,6 +13,7 @@ import {
   documentId
 } from "firebase/firestore";
 import { db, auth, functions, handleFirestoreError, OperationType } from "../firebase";
+import { isAdminUser } from "../utils/adminAccess";
 import { httpsCallable } from "firebase/functions";
 import { Report } from "../types";
 import {
@@ -91,7 +92,7 @@ function AdminPanel({ onOpenNotifications }: AdminPanelProps) {
   };
 
   // Master check protecting everything at the root of the component
-  if (auth.currentUser?.email !== "krzychuproplay@gmail.com" && auth.currentUser?.email !== "k.kruszniewski23@gmail.com") {
+  if (!isAdminUser(auth.currentUser?.email, auth.currentUser?.uid)) {
     return (
       <div className="flex flex-col flex-1 items-center justify-center bg-slate-950 p-6 text-red-400 min-h-[50vh]">
         <Shield className="w-10 h-10 mb-3" />

@@ -33,6 +33,7 @@ import { buildSessionFromUserData } from "./domain/session";
 import { Flame, Users, Shield, Award, Bell, X, Laptop, Target, Trophy, Zap, RefreshCw } from "lucide-react";
 import { getApiUrl, isNativeApp } from "./utils/api";
 import { revenueCatService } from "./utils/revenueCatService";
+import { isAdminUser } from "./utils/adminAccess";
 import { RevenueCatUI, PAYWALL_RESULT } from "@revenuecat/purchases-capacitor-ui";
 import { feedback } from "./utils/feedbackUtils";
 
@@ -4661,7 +4662,7 @@ export default function App() {
                       initialSubTab={profileInitialSubTab}
                     />
                   )}
-                  {activeTab === "admin" && (auth.currentUser?.email === 'krzychuproplay@gmail.com' || auth.currentUser?.email === 'k.kruszniewski23@gmail.com' || auth.currentUser?.email === 'piotreksowul@gmail.com') && (
+                  {activeTab === "admin" && isAdminUser(auth.currentUser?.email, auth.currentUser?.uid) && (
                     <AdminPanel onOpenNotifications={triggerAlert} />
                   )}
                 </Suspense>
@@ -4744,7 +4745,7 @@ export default function App() {
                     </button>
 
                     {/* Admin Panel Tab */}
-                    {(auth.currentUser?.email === 'krzychuproplay@gmail.com' || auth.currentUser?.email === 'k.kruszniewski23@gmail.com' || auth.currentUser?.email === 'piotreksowul@gmail.com') && (
+                    {isAdminUser(auth.currentUser?.email, auth.currentUser?.uid) && (
                       <button
                         id="tab-admin"
                         onClick={() => setActiveTab("admin")}
