@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, memo } from "react";
 import Modal from "./Modal";
 import { 
   X, 
@@ -57,7 +57,7 @@ interface ActiveDuelScreenProps {
   onOpenNotifications: (text: string) => void;
 }
 
-export default function ActiveDuelScreen({ duel, onClose, onOpenNotifications }: ActiveDuelScreenProps) {
+function ActiveDuelScreen({ duel, onClose, onOpenNotifications }: ActiveDuelScreenProps) {
   const currentUserId = auth.currentUser?.uid;
   
   // Normalize parameters
@@ -844,3 +844,5 @@ export default function ActiveDuelScreen({ duel, onClose, onOpenNotifications }:
     </Modal>
   );
 }
+
+export default memo(ActiveDuelScreen);

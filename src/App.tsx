@@ -1524,46 +1524,6 @@ export default function App() {
   }, [user, triggerAlert]);
 
   // Handle challenge difficulty updates during runtime
-  const handleUpdateDifficulty = async (difficulty: "beginner" | "intermediate" | "advanced" | "expert") => {
-    if (!user) return;
-    const updatedUser = {
-      ...user,
-      difficulty
-    };
-    setUser(updatedUser);
-    localStorage.setItem("dc_user", JSON.stringify(updatedUser));
-    localStorage.setItem("dc_onboarded_user_v2", JSON.stringify(updatedUser));
-
-    if (auth.currentUser) {
-      try {
-        await updateDoc(doc(db, "users", auth.currentUser.uid), {
-          difficulty,
-          updatedAt: new Date().toISOString()
-         });
-      } catch (err) {
-        console.error("Failed to sync difficulty to Firestore:", err);
-      }
-    }
-
-    // Po wykonaniu zadania, zmiana poziomu trudności NIE generuje kolejnego zadania
-    if (currentChallenge && currentChallenge.completed) {
-      triggerAlert(`Zmieniono tryb trudności na: ${
-        difficulty === "beginner" ? "Łatwy" : 
-        difficulty === "intermediate" ? "Średni" : 
-        difficulty === "advanced" ? "Zaawansowany" : "Ekspert"
-      }! Nowy poziom trudności wejdzie w życie od jutrzejszego wyzwania. ⚡`);
-    } else {
-      // Immediately regenerate challenge with the newly specified difficulty if not completed yet
-      await generateNewChallenge(updatedUser, stats.streak, stats.completedCount, []);
-
-      triggerAlert(`Zmieniono tryb trudności na: ${
-        difficulty === "beginner" ? "Łatwy" : 
-        difficulty === "intermediate" ? "Średni" : 
-        difficulty === "advanced" ? "Zaawansowany" : "Ekspert"
-      }! Nowe wyzwanie zostało dobrane. ⚡`);
-    }
-  };
-
   // Handle toggling notification preferences during runtime
   const handleToggleNotifications = useCallback(async (enabled: boolean) => {
     if (!auth.currentUser) {
@@ -1666,7 +1626,113 @@ export default function App() {
     }
   };
 
-  const handleRefreshCommunity = async (isManual: boolean = false) => {
+  // audit (post-merge review, finding #17): this used to sit ~1500 lines
+  // below handleRefreshCommunity, so that handler couldn't safely be
+  // wrapped in useCallback and list fetchFeedPage as a dependency --
+  // referencing a later-declared const function from an earlier hook's
+  // dependency array throws "used before initialization" (temporal dead
+  // zone) at render time. Moved above handleRefreshCommunity instead of
+  // leaving it unmemoized.
+  const fetchFeedPage = useCallback(async (isFirstPage: boolean = false) => {
+    if (!auth.currentUser) return;
+    setIsLoadingFeedMore(true);
+    try {
+      const limitCount = 50;
+      const uid = auth.currentUser.uid;
+
+      // audit C10: a single unfiltered query can no longer pass
+      // firestore.rules (visibility/audience are enforced server-side now),
+      // so the feed is the union of three provably-safe queries: posts
+      // that are public, posts authored by the current user, and posts
+      // whose `audience` array contains the current user (the "friends"
+      // tier). Cursors are tracked per-query so "load more" can resume each
+      // independently.
+      const cursors = isFirstPage ? { public: null, own: null, audience: null } : feedCursors;
+
+      const buildQuery = (constraint: ReturnType<typeof where>, cursor: any) => {
+        const postsRef = collection(db, "posts");
+        return cursor
+          ? query(postsRef, constraint, orderBy("createdAt", "desc"), startAfter(cursor), limit(limitCount))
+          : query(postsRef, constraint, orderBy("createdAt", "desc"), limit(limitCount));
+      };
+
+      const [publicSnap, ownSnap, audienceSnap] = await Promise.all([
+        getDocs(buildQuery(where("visibility", "==", "public"), cursors.public)),
+        getDocs(buildQuery(where("authorId", "==", uid), cursors.own)),
+        getDocs(buildQuery(where("audience", "array-contains", uid), cursors.audience))
+      ]);
+
+      const nextCursors = {
+        public: publicSnap.empty ? cursors.public : publicSnap.docs[publicSnap.docs.length - 1],
+        own: ownSnap.empty ? cursors.own : ownSnap.docs[ownSnap.docs.length - 1],
+        audience: audienceSnap.empty ? cursors.audience : audienceSnap.docs[audienceSnap.docs.length - 1]
+      };
+      setFeedCursors(nextCursors);
+      setHasMoreFeed(
+        publicSnap.docs.length >= limitCount || ownSnap.docs.length >= limitCount || audienceSnap.docs.length >= limitCount
+      );
+
+      const seenIds = new Set<string>();
+      const postsToResolve: any[] = [];
+      for (const snap of [publicSnap, ownSnap, audienceSnap]) {
+        snap.forEach(docSnap => {
+          if (seenIds.has(docSnap.id)) return;
+          seenIds.add(docSnap.id);
+          postsToResolve.push({ id: docSnap.id, data: docSnap.data() });
+        });
+      }
+      postsToResolve.sort((a, b) => (b.data.createdAt || "").localeCompare(a.data.createdAt || ""));
+
+      const resolvedPosts: FeedPost[] = postsToResolve.map((item) => {
+        const d = item.data;
+        const activeNick = (user?.nickname || user?.name?.replace(/\s+/g, "").toLowerCase() || auth.currentUser?.email?.split("@")[0] || "uzytkownik").trim().toLowerCase();
+        const reactionsMap = d.reactions || {};
+        const likedByCurrentUser = Object.values(reactionsMap).some((arr: any) =>
+          Array.isArray(arr) && arr.map((x: any) => typeof x === "string" ? x.trim().toLowerCase() : "").includes(activeNick)
+        );
+
+        return {
+          id: item.id,
+          authorId: d.authorId || "",
+          authorAvatar: d.authorAvatar || "",
+          authorName: d.authorName,
+          authorNickname: d.authorNickname || d.authorName?.toLowerCase() || "unbekannt",
+          authorLevel: d.authorLevel || 1,
+          content: d.content,
+          category: d.category,
+          likes: d.likes || 0,
+          commentsCount: d.commentsCount || 0,
+          comments: d.comments || [],
+          timeString: "przed chwilą",
+          createdAt: d.createdAt,
+          likedByCurrentUser,
+          visibility: d.visibility || "public",
+          targetGroup: d.targetGroup,
+          mediaUrl: d.mediaUrl,
+          mediaType: d.mediaType,
+          reactions: reactionsMap
+        } as FeedPost;
+      });
+
+      if (isFirstPage) {
+        setFeedPosts(resolvedPosts);
+      } else {
+        setFeedPosts(prev => {
+          const existingIds = new Set(prev.map(p => p.id));
+          const filteredNew = resolvedPosts.filter(p => !existingIds.has(p.id));
+          return [...prev, ...filteredNew];
+        });
+      }
+    } catch (err) {
+      console.error("Failed to fetch paginated feed:", err);
+    } finally {
+      setIsLoadingFeedMore(false);
+    }
+  }, [feedCursors, user]);
+
+  const handleLoadMoreFeed = useCallback(() => fetchFeedPage(false), [fetchFeedPage]);
+
+  const handleRefreshCommunity = useCallback(async (isManual: boolean = false) => {
     if (!auth.currentUser) return;
     setIsRefreshingCommunity(true);
     try {
@@ -1726,7 +1792,7 @@ export default function App() {
     } finally {
       setIsRefreshingCommunity(false);
     }
-  };
+  }, [fetchFeedPage, triggerAlert]);
 
   // Generate Personalized daily challenge using Gemini
   const generateNewChallenge = useCallback(async (
@@ -1810,6 +1876,52 @@ export default function App() {
       setGeneratingChallenge(false);
     }
   }, [drawnChallengesThisDay, triggerAlert, history, reflections, isGoldenDay, xpMultiplier]);
+
+  // audit (post-merge review, finding #17): this used to sit before
+  // generateNewChallenge's definition, so it couldn't safely be wrapped in
+  // useCallback and list generateNewChallenge as a dependency -- referencing
+  // a later-declared const function from an earlier hook's dependency array
+  // throws "used before initialization" (temporal dead zone) at render time.
+  // Moved below generateNewChallenge instead of leaving it unmemoized.
+  const handleUpdateDifficulty = useCallback(async (difficulty: "beginner" | "intermediate" | "advanced" | "expert") => {
+    if (!user) return;
+    const updatedUser = {
+      ...user,
+      difficulty
+    };
+    setUser(updatedUser);
+    localStorage.setItem("dc_user", JSON.stringify(updatedUser));
+    localStorage.setItem("dc_onboarded_user_v2", JSON.stringify(updatedUser));
+
+    if (auth.currentUser) {
+      try {
+        await updateDoc(doc(db, "users", auth.currentUser.uid), {
+          difficulty,
+          updatedAt: new Date().toISOString()
+         });
+      } catch (err) {
+        console.error("Failed to sync difficulty to Firestore:", err);
+      }
+    }
+
+    // Po wykonaniu zadania, zmiana poziomu trudności NIE generuje kolejnego zadania
+    if (currentChallenge && currentChallenge.completed) {
+      triggerAlert(`Zmieniono tryb trudności na: ${
+        difficulty === "beginner" ? "Łatwy" :
+        difficulty === "intermediate" ? "Średni" :
+        difficulty === "advanced" ? "Zaawansowany" : "Ekspert"
+      }! Nowy poziom trudności wejdzie w życie od jutrzejszego wyzwania. ⚡`);
+    } else {
+      // Immediately regenerate challenge with the newly specified difficulty if not completed yet
+      await generateNewChallenge(updatedUser, stats.streak, stats.completedCount, []);
+
+      triggerAlert(`Zmieniono tryb trudności na: ${
+        difficulty === "beginner" ? "Łatwy" :
+        difficulty === "intermediate" ? "Średni" :
+        difficulty === "advanced" ? "Zaawansowany" : "Ekspert"
+      }! Nowe wyzwanie zostało dobrane. ⚡`);
+    }
+  }, [user, currentChallenge, stats.streak, stats.completedCount, generateNewChallenge, triggerAlert]);
 
   const handleSelectDrawnChallenge = useCallback(async (challenge: Challenge) => {
     const hasCompleted = currentChallenge?.completed || drawnChallengesThisDay.some(ch => ch.completed);
@@ -3182,105 +3294,6 @@ export default function App() {
   // resolves the serverTimestamp() sentinel to request.time when checking
   // it, so this single batched write both creates the notification and
   // proves (to the next call) that this account isn't spamming.
-  const fetchFeedPage = useCallback(async (isFirstPage: boolean = false) => {
-    if (!auth.currentUser) return;
-    setIsLoadingFeedMore(true);
-    try {
-      const limitCount = 50;
-      const uid = auth.currentUser.uid;
-
-      // audit C10: a single unfiltered query can no longer pass
-      // firestore.rules (visibility/audience are enforced server-side now),
-      // so the feed is the union of three provably-safe queries: posts
-      // that are public, posts authored by the current user, and posts
-      // whose `audience` array contains the current user (the "friends"
-      // tier). Cursors are tracked per-query so "load more" can resume each
-      // independently.
-      const cursors = isFirstPage ? { public: null, own: null, audience: null } : feedCursors;
-
-      const buildQuery = (constraint: ReturnType<typeof where>, cursor: any) => {
-        const postsRef = collection(db, "posts");
-        return cursor
-          ? query(postsRef, constraint, orderBy("createdAt", "desc"), startAfter(cursor), limit(limitCount))
-          : query(postsRef, constraint, orderBy("createdAt", "desc"), limit(limitCount));
-      };
-
-      const [publicSnap, ownSnap, audienceSnap] = await Promise.all([
-        getDocs(buildQuery(where("visibility", "==", "public"), cursors.public)),
-        getDocs(buildQuery(where("authorId", "==", uid), cursors.own)),
-        getDocs(buildQuery(where("audience", "array-contains", uid), cursors.audience))
-      ]);
-
-      const nextCursors = {
-        public: publicSnap.empty ? cursors.public : publicSnap.docs[publicSnap.docs.length - 1],
-        own: ownSnap.empty ? cursors.own : ownSnap.docs[ownSnap.docs.length - 1],
-        audience: audienceSnap.empty ? cursors.audience : audienceSnap.docs[audienceSnap.docs.length - 1]
-      };
-      setFeedCursors(nextCursors);
-      setHasMoreFeed(
-        publicSnap.docs.length >= limitCount || ownSnap.docs.length >= limitCount || audienceSnap.docs.length >= limitCount
-      );
-
-      const seenIds = new Set<string>();
-      const postsToResolve: any[] = [];
-      for (const snap of [publicSnap, ownSnap, audienceSnap]) {
-        snap.forEach(docSnap => {
-          if (seenIds.has(docSnap.id)) return;
-          seenIds.add(docSnap.id);
-          postsToResolve.push({ id: docSnap.id, data: docSnap.data() });
-        });
-      }
-      postsToResolve.sort((a, b) => (b.data.createdAt || "").localeCompare(a.data.createdAt || ""));
-
-      const resolvedPosts: FeedPost[] = postsToResolve.map((item) => {
-        const d = item.data;
-        const activeNick = (user?.nickname || user?.name?.replace(/\s+/g, "").toLowerCase() || auth.currentUser?.email?.split("@")[0] || "uzytkownik").trim().toLowerCase();
-        const reactionsMap = d.reactions || {};
-        const likedByCurrentUser = Object.values(reactionsMap).some((arr: any) => 
-          Array.isArray(arr) && arr.map((x: any) => typeof x === "string" ? x.trim().toLowerCase() : "").includes(activeNick)
-        );
-
-        return {
-          id: item.id,
-          authorId: d.authorId || "",
-          authorAvatar: d.authorAvatar || "",
-          authorName: d.authorName,
-          authorNickname: d.authorNickname || d.authorName?.toLowerCase() || "unbekannt",
-          authorLevel: d.authorLevel || 1,
-          content: d.content,
-          category: d.category,
-          likes: d.likes || 0,
-          commentsCount: d.commentsCount || 0,
-          comments: d.comments || [],
-          timeString: "przed chwilą",
-          createdAt: d.createdAt,
-          likedByCurrentUser,
-          visibility: d.visibility || "public",
-          targetGroup: d.targetGroup,
-          mediaUrl: d.mediaUrl,
-          mediaType: d.mediaType,
-          reactions: reactionsMap
-        } as FeedPost;
-      });
-
-      if (isFirstPage) {
-        setFeedPosts(resolvedPosts);
-      } else {
-        setFeedPosts(prev => {
-          const existingIds = new Set(prev.map(p => p.id));
-          const filteredNew = resolvedPosts.filter(p => !existingIds.has(p.id));
-          return [...prev, ...filteredNew];
-        });
-      }
-    } catch (err) {
-      console.error("Failed to fetch paginated feed:", err);
-    } finally {
-      setIsLoadingFeedMore(false);
-    }
-  }, [feedCursors, user]);
-
-  const handleLoadMoreFeed = useCallback(() => fetchFeedPage(false), [fetchFeedPage]);
-
   const handleAddPost = useCallback(async (content: string, category: string, visibility: "private" | "friends" | "public") => {
     if (!auth.currentUser) {
       triggerAlert("Musisz być zalogowany, aby dodać wpis! ❌");
