@@ -488,6 +488,28 @@ export default function App() {
     }, 4000);
   }, []);
 
+  // audit (post-merge review, finding #10): only onAuthStateChanged checked
+  // userData.isBanned before hydrating a session -- the other 4 login paths
+  // (Google, Apple, mock dev login, email/password) didn't, so a banned
+  // account signing in through any of those got a real, if brief, window
+  // where the app was fully live (able to fire Firestore writes via
+  // checkDailyChallengeAndGenerateIfNeeded etc.) before the separate "own
+  // user" onSnapshot listener (which also checks isBanned) caught up and
+  // signed them back out moments later. This is the same H4 gap class --
+  // one piece of session-establishment logic left outside that
+  // consolidation. A single shared check now guards all 5 paths at once, so
+  // a future 6th login path can't silently miss it either.
+  const rejectIfBanned = useCallback(async (userData: Record<string, any>): Promise<boolean> => {
+    if (userData?.isBanned === true) {
+      await signOut(auth);
+      setUser(null);
+      setIsRegistered(false);
+      triggerAlert("Twoje konto zostało zablokowane za złamanie regulaminu aplikacji.");
+      return true;
+    }
+    return false;
+  }, [triggerAlert]);
+
   const [googleAuthErrorDetail, setGoogleAuthErrorDetail] = useState<string | null>(null);
   const [showGoogleMockSelection, setShowGoogleMockSelection] = useState<boolean>(false);
 
@@ -617,13 +639,7 @@ export default function App() {
           const userDoc = await getDoc(doc(db, "users", userId));
           if (userDoc.exists()) {
             const userData = userDoc.data();
-            if (userData.isBanned === true) {
-              await signOut(auth);
-              setUser(null);
-              setIsRegistered(false);
-              triggerAlert("Twoje konto zostało zablokowane za złamanie regulaminu aplikacji.");
-              return;
-            }
+            if (await rejectIfBanned(userData)) return;
 
             // Check RevenueCat subscription status silently on auth load
             const loginRes = await revenueCatService.logIn(userId);
@@ -2474,6 +2490,7 @@ export default function App() {
       const userDoc = await getDoc(doc(db, "users", userId));
       if (userDoc.exists()) {
         const userData = userDoc.data();
+        if (await rejectIfBanned(userData)) return;
         const piiData = await fetchPrivatePii(userId);
         // audit H4/H1: monthly/weekly rollover-reset isn't duplicated here
         // (only onAuthStateChanged does that check) since it self-corrects
@@ -2583,6 +2600,7 @@ export default function App() {
       const userDoc = await getDoc(doc(db, "users", userId));
       if (userDoc.exists()) {
         const userData = userDoc.data();
+        if (await rejectIfBanned(userData)) return;
         const piiData = await fetchPrivatePii(userId);
         // audit H4/H1: see the same fix (and its rationale) on the Google
         // sign-in handler above -- src/domain/session.ts.
@@ -2672,6 +2690,7 @@ export default function App() {
       
       if (userDoc.exists()) {
         const userData = userDoc.data();
+        if (await rejectIfBanned(userData)) return;
         const piiData = await fetchPrivatePii(mockUserId);
         // audit H4/H1: see the same fix (and its rationale) on the Google
         // sign-in handler above -- src/domain/session.ts.
@@ -4208,6 +4227,7 @@ export default function App() {
       
       if (userDoc.exists()) {
         const userData = userDoc.data();
+        if (await rejectIfBanned(userData)) return;
         const piiData = await fetchPrivatePii(userId);
         // audit H4/H1: see the same fix (and its rationale) on the Google
         // sign-in handler above -- src/domain/session.ts.
