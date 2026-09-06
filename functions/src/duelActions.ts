@@ -26,6 +26,24 @@ async function getUserOrThrow(tx: FirebaseFirestore.Transaction, userId: string)
 
 const MAX_DUEL_STAKE = 1000000; // mirrors firestore.rules isValidDuel's xpPool bound
 
+// audit finding #22: proofUrl/proofText used to be accepted with only a
+// presence check -- any string of any length/format got written straight
+// into the duel doc. proofUrl is a Firebase Storage download URL (post-merge
+// review finding #13 moved duel photo proofs off base64-in-Firestore), so a
+// real one is a bounded https:// URL; proofText is free-form user text
+// shown directly to the opponent, capped the same way the client's other
+// free-text fields are (firestore.rules' content.size() <= 5000 pattern).
+const MAX_PROOF_URL_LENGTH = 2000;
+const MAX_PROOF_TEXT_LENGTH = 1000;
+
+function isValidProofUrl(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= MAX_PROOF_URL_LENGTH && value.startsWith("https://");
+}
+
+function isValidProofText(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0 && value.length <= MAX_PROOF_TEXT_LENGTH;
+}
+
 interface CreateDuelRequest {
   opponentId: string;
   challengeTitle: string;
@@ -374,11 +392,11 @@ export const submitDuelDay = onCall(async (request) => {
           }
         }
         const verificationType = (duel.verificationType || "HONOR").toUpperCase();
-        if (verificationType === "PHOTO" && !data.proofUrl) {
-          throw new HttpsError("invalid-argument", "Brak zdjęcia potwierdzającego.");
+        if (verificationType === "PHOTO" && !isValidProofUrl(data.proofUrl)) {
+          throw new HttpsError("invalid-argument", "Brak zdjęcia potwierdzającego lub nieprawidłowy format.");
         }
-        if (verificationType === "NOTE" && !data.proofText?.trim()) {
-          throw new HttpsError("invalid-argument", "Brak notatki z realizacji zadania.");
+        if (verificationType === "NOTE" && !isValidProofText(data.proofText)) {
+          throw new HttpsError("invalid-argument", `Brak notatki z realizacji zadania lub przekroczono limit ${MAX_PROOF_TEXT_LENGTH} znaków.`);
         }
         myLogs = setStatus(myLogs, dayNumber, {
           status: "submitted_for_review" as DailyStatus,

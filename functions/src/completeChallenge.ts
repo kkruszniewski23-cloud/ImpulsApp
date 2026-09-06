@@ -54,6 +54,28 @@ export const completeChallenge = onCall(async (request) => {
   }
   const visibility = data.visibility === "private" || data.visibility === "friends" ? data.visibility : "public";
 
+  // audit finding #22: mediaUrl/mediaType used to be trusted with only a
+  // presence check -- any string, any length, landed straight in the post
+  // doc. mediaUrl is a base64 data URL (Dashboard.tsx's compressImageAndGetURL
+  // never uploads to Storage) or, if a future path ever migrates it there, a
+  // Storage download URL -- either way it should look like one of those two
+  // shapes and stay well under Firestore's 1 MiB total document size, with
+  // headroom for the rest of the post's fields.
+  const MAX_MEDIA_URL_LENGTH = 900_000;
+  if (data.mediaUrl !== undefined) {
+    const isPlausibleMediaUrl =
+      typeof data.mediaUrl === "string" &&
+      data.mediaUrl.length > 0 &&
+      data.mediaUrl.length <= MAX_MEDIA_URL_LENGTH &&
+      (/^data:(image|video)\//.test(data.mediaUrl) || data.mediaUrl.startsWith("https://"));
+    if (!isPlausibleMediaUrl) {
+      throw new HttpsError("invalid-argument", "Nieprawidłowy format lub zbyt duży rozmiar załączonych mediów.");
+    }
+    if (data.mediaType !== undefined && data.mediaType !== "image" && data.mediaType !== "video") {
+      throw new HttpsError("invalid-argument", "Nieprawidłowy typ załączonych mediów.");
+    }
+  }
+
   const userRef = db.collection("users").doc(uid);
   const postRef = db.collection("posts").doc();
 

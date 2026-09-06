@@ -23,7 +23,14 @@ import { toTotalXp } from "./domain/xp";
 let seq = 0;
 function freshId(label: string): string {
   seq += 1;
-  return `${label}-${Date.now()}-${seq}`;
+  // Random suffix (not just Date.now()+seq): every *.integration.test.ts
+  // file has its own freshId with seq starting at 1, and vitest runs these
+  // files in parallel against the same emulator -- two files' first
+  // seedUser() calls landing in the same millisecond otherwise collide on
+  // the exact same doc id and silently overwrite each other's seeded data
+  // (observed in practice: a passing suite intermittently failing on a
+  // completely unrelated test file).
+  return `${label}-${Date.now()}-${seq}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 async function seedUser(overrides: Record<string, unknown> = {}): Promise<string> {
@@ -344,6 +351,83 @@ describe("submitDuelDay -- full submit/approve/reject cycle and payout", () => {
     await expect(
       submitDuelDay.run(callableRequest({ duelId: duel.id, action: "reject" as const, dayNumber: 1 }, p1))
     ).rejects.toThrow(/Podanie powodu odrzucenia/);
+  });
+});
+
+describe("submitDuelDay -- proofUrl/proofText validation (audit finding #22)", () => {
+  async function seedPhotoDuel(): Promise<{ p1: string; p2: string; duelId: string }> {
+    const p1 = await seedUser();
+    const p2 = await seedUser();
+    const duel = await seedDuel({
+      status: "active",
+      phase: "ONGOING",
+      currentDay: 1,
+      durationDays: 1,
+      player1Id: p1,
+      player2Id: p2,
+      verificationType: "PHOTO",
+    });
+    return { p1, p2, duelId: duel.id };
+  }
+
+  async function seedNoteDuel(): Promise<{ p1: string; p2: string; duelId: string }> {
+    const p1 = await seedUser();
+    const p2 = await seedUser();
+    const duel = await seedDuel({
+      status: "active",
+      phase: "ONGOING",
+      currentDay: 1,
+      durationDays: 1,
+      player1Id: p1,
+      player2Id: p2,
+      verificationType: "NOTE",
+    });
+    return { p1, p2, duelId: duel.id };
+  }
+
+  it("rejects a PHOTO submission whose proofUrl isn't an https:// URL", async () => {
+    const { p1, duelId } = await seedPhotoDuel();
+    await expect(
+      submitDuelDay.run(
+        callableRequest({ duelId, action: "submit" as const, dayNumber: 1, proofUrl: "javascript:alert(1)" }, p1)
+      )
+    ).rejects.toThrow(/nieprawidłowy format/i);
+  });
+
+  it("rejects a PHOTO submission whose proofUrl is absurdly long", async () => {
+    const { p1, duelId } = await seedPhotoDuel();
+    const hugeUrl = "https://firebasestorage.googleapis.com/" + "a".repeat(3000);
+    await expect(
+      submitDuelDay.run(callableRequest({ duelId, action: "submit" as const, dayNumber: 1, proofUrl: hugeUrl }, p1))
+    ).rejects.toThrow(/nieprawidłowy format/i);
+  });
+
+  it("accepts a PHOTO submission with a plausible Storage download URL", async () => {
+    const { p1, duelId } = await seedPhotoDuel();
+    const result = await submitDuelDay.run(
+      callableRequest(
+        { duelId, action: "submit" as const, dayNumber: 1, proofUrl: "https://firebasestorage.googleapis.com/v0/b/x/o/duel-proofs%2Fu1%2Fp.jpg?alt=media" },
+        p1
+      )
+    );
+    expect(result.message).toMatch(/Wysłano dowód/);
+  });
+
+  it("rejects a NOTE submission whose proofText exceeds the length cap", async () => {
+    const { p1, duelId } = await seedNoteDuel();
+    await expect(
+      submitDuelDay.run(
+        callableRequest({ duelId, action: "submit" as const, dayNumber: 1, proofText: "x".repeat(1001) }, p1)
+      )
+    ).rejects.toThrow(/Brak notatki/);
+  });
+
+  it("accepts a NOTE submission with proofText within the length cap", async () => {
+    const { p1, duelId } = await seedNoteDuel();
+    const result = await submitDuelDay.run(
+      callableRequest({ duelId, action: "submit" as const, dayNumber: 1, proofText: "Zrobione 45 minut cardio." }, p1)
+    );
+    expect(result.message).toMatch(/Wysłano dowód/);
   });
 });
 

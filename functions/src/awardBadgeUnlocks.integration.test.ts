@@ -18,7 +18,14 @@ import { toTotalXp } from "./domain/xp";
 let seq = 0;
 function freshId(label: string): string {
   seq += 1;
-  return `${label}-${Date.now()}-${seq}`;
+  // Random suffix (not just Date.now()+seq): every *.integration.test.ts
+  // file has its own freshId with seq starting at 1, and vitest runs these
+  // files in parallel against the same emulator -- two files' first
+  // seedUser() calls landing in the same millisecond otherwise collide on
+  // the exact same doc id and silently overwrite each other's seeded data
+  // (observed in practice: a passing suite intermittently failing on a
+  // completely unrelated test file).
+  return `${label}-${Date.now()}-${seq}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 async function seedUser(overrides: Record<string, unknown> = {}): Promise<string> {
