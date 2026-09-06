@@ -41,13 +41,38 @@ async function checkWebPremiumStatusFromFirestore(uid: string): Promise<boolean>
 
 class RevenueCatService {
   private isInitialized = false;
+  private initPromise: Promise<void> | null = null;
 
   /**
    * Initializes the RevenueCat SDK if running natively.
+   *
+   * audit finding #29: `isInitialized` used to only flip to true AFTER
+   * Purchases.configure() finished, with just that boolean guarding
+   * against re-entry -- two near-simultaneous callers (e.g. logIn() and
+   * checkPremiumStatus() both firing at app startup) could each pass the
+   * `if (this.isInitialized) return` check before either had a chance to
+   * set the flag, so Purchases.configure() (and setLogLevel) ran twice.
+   * Caching the in-flight Promise closes that window: the second caller
+   * awaits the SAME promise the first one kicked off, instead of starting
+   * its own. JS's single-threaded execution means this is race-free -- the
+   * synchronous part of the first call (including assigning
+   * `this.initPromise`) always finishes before a second call's code can run,
+   * even if both were triggered "at the same time".
    */
   async initialize(appUserID?: string): Promise<void> {
     if (this.isInitialized) return;
+    if (!this.initPromise) {
+      this.initPromise = this.performInitialize(appUserID).finally(() => {
+        // Cleared once this attempt settles, success or failure -- if it
+        // failed, isInitialized stays false, so a future call should start
+        // a fresh attempt rather than being stuck behind this one forever.
+        this.initPromise = null;
+      });
+    }
+    return this.initPromise;
+  }
 
+  private async performInitialize(appUserID?: string): Promise<void> {
     const isNative = isNativeApp();
     console.log(`[RevenueCat] Initializing SDK... Native: ${isNative}, App User ID: ${appUserID ? truncateId(appUserID) : "Anonymous"}`);
 
