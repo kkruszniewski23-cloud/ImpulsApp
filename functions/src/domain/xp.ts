@@ -288,10 +288,26 @@ export function computeStreak(
   if (differenceInDays > 1 && restDayDateVal) {
     const restDayKey = warsawDayDiff(restDayDateVal, now) >= 0 ? getWarsawDayKey(new Date(restDayDateVal as string)) : null;
     if (restDayKey) {
+      // audit finding #28: this used to build each missed day via
+      // `new Date(now); missedDate.setDate(missedDate.getDate() - i)` --
+      // getDate()/setDate() read/write the DAY in the RUNTIME's local
+      // timezone (usually UTC for Cloud Functions, but not guaranteed), then
+      // that instant got converted to its Europe/Warsaw calendar day. Warsaw
+      // civil days aren't uniformly 24h (23h the day DST starts, 25h the day
+      // it ends, last Sunday of March/October) -- stepping back in fixed
+      // 24-UTC-hour increments and only THEN mapping to a Warsaw day can
+      // skip or double-hit a Warsaw calendar day right at that boundary.
+      // Instead, do pure calendar-day arithmetic on the Warsaw day KEY
+      // itself (same trick warsawDayDiff already uses above): anchor
+      // "today" at UTC midnight of its own Warsaw day-key string, then
+      // subtracting i*24h from THAT is exact Gregorian day-counting with no
+      // timezone or DST involved at all.
+      const todayWarsawMidnightUtc = new Date(`${getWarsawDayKey(now)}T00:00:00Z`);
       for (let i = 1; i < differenceInDays; i++) {
-        const missedDate = new Date(now);
-        missedDate.setDate(missedDate.getDate() - i);
-        if (getWarsawDayKey(missedDate) === restDayKey) {
+        const missedDateKey = new Date(todayWarsawMidnightUtc.getTime() - i * 24 * 60 * 60 * 1000)
+          .toISOString()
+          .slice(0, 10);
+        if (missedDateKey === restDayKey) {
           isMissedDayCoveredByRestDay = true;
           break;
         }

@@ -275,4 +275,39 @@ describe("computeStreak", () => {
       usedRestDay: true,
     });
   });
+
+  // audit finding #28: the missed-day loop used to walk backward from `now`
+  // via Date.getDate()/setDate() -- these read/write the day-of-month in
+  // the RUNTIME's local timezone (Cloud Functions run with TZ=UTC), then
+  // each candidate got converted to its Europe/Warsaw calendar day. Warsaw
+  // civil days aren't uniformly 24h real-UTC-hours on the last Sunday of
+  // March (23h, DST starts) or October (25h, DST ends), so stepping back in
+  // fixed 24-UTC-hour chunks and only THEN converting to Warsaw's calendar
+  // can under- or over-shoot the intended Warsaw day right at that
+  // boundary -- concretely reproduced below (verified with TZ=UTC, matching
+  // Cloud Functions' actual runtime, against the OLD getDate()/setDate()
+  // logic before this fix): a covering rest day placed exactly on the
+  // transition date was missed entirely, so the gap wrongly reset the
+  // streak instead of preserving it. The fix (pure ms arithmetic on the
+  // Warsaw day-key string, no real-world timezone/DST involved at all)
+  // finds it correctly.
+  it("preserves the streak when the covering rest day falls on Poland's DST spring-forward day (2026-03-29, a 23h Warsaw day)", () => {
+    // "Today" is 2026-03-30 (Warsaw); last completion 2026-03-27 -> a
+    // 3-Warsaw-day gap, straddling March 29 exactly where DST starts.
+    const springNow = new Date("2026-03-29T22:00:00Z");
+    expect(computeStreak(4, "2026-03-27T10:00:00Z", false, "2026-03-29T12:00:00Z", springNow)).toEqual({
+      streak: 5,
+      usedRestDay: true,
+    });
+  });
+
+  it("preserves the streak when the covering rest day falls the day before Poland's DST fall-back day (2026-10-23, straddling the 2026-10-25 25h Warsaw day)", () => {
+    // "Today" is 2026-10-25 (Warsaw); last completion 2026-10-22 -> a
+    // 3-Warsaw-day gap, straddling October 25 exactly where DST ends.
+    const autumnNow = new Date("2026-10-25T22:00:00Z");
+    expect(computeStreak(4, "2026-10-22T10:00:00Z", false, "2026-10-23T12:00:00Z", autumnNow)).toEqual({
+      streak: 5,
+      usedRestDay: true,
+    });
+  });
 });
