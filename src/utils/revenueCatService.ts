@@ -11,9 +11,32 @@ function truncateId(id: string): string {
   return id.length > 8 ? `${id.slice(0, 8)}…` : id;
 }
 
+const FALLBACK_TEST_API_KEY = "test_lOMjkymnjoYSuQLUapdlxDlpbLw";
+
+// audit finding #41: this used to fall back to the test key unconditionally
+// and silently in every build, dev or production -- a production build
+// missing VITE_REVENUECAT_API_KEY (a misconfigured CI pipeline, a missing
+// secret) would ship wired to a throwaway test RevenueCat project instead
+// of surfacing a fixable configuration error anywhere. Only dev builds get
+// the quiet fallback now (matching firebase.ts's initAppCheck: warn and
+// keep working locally); a production build without the real key logs
+// loudly instead, since that's the only signal available client-side (no
+// Sentry wired up here) short of hard-crashing the whole app over a
+// monetization misconfiguration.
+function resolveRevenueCatApiKey(): string {
+  const envKey = import.meta.env.VITE_REVENUECAT_API_KEY as string | undefined;
+  if (envKey) return envKey;
+  if (import.meta.env.DEV) {
+    console.warn("[RevenueCat] VITE_REVENUECAT_API_KEY not set -- using a test API key for local development only. See .env.example.");
+  } else {
+    console.error("[RevenueCat] VITE_REVENUECAT_API_KEY is not set in a production build -- falling back to a TEST API key. Purchases will not work correctly. Fix the build configuration before shipping.");
+  }
+  return FALLBACK_TEST_API_KEY;
+}
+
 // Configuration for RevenueCat
 export const REVENUECAT_CONFIG = {
-  apiKey: import.meta.env.VITE_REVENUECAT_API_KEY || "test_lOMjkymnjoYSuQLUapdlxDlpbLw",
+  apiKey: resolveRevenueCatApiKey(),
   entitlementId: "Impuls App Pro",
   products: {
     monthly: "monthly",
