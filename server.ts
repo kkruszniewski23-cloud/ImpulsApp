@@ -461,12 +461,15 @@ Zwróć odpowiedź w ścisłym formacie JSON zgodnym ze strukturą.`;
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : String(err);
       // console.error (not .warn): the fallback below makes this failure
-      // invisible to end users, which is the right UX, but it must still
-      // show up at ERROR severity in Cloud Logging -- a transient rate
-      // limit looks the same as an every-single-call failure (wrong model
-      // id, revoked API key, ...) unless someone is actually reading logs
-      // (audit D16).
+      // invisible to end users, which is the right UX, but it must still be
+      // visible somewhere -- a transient rate limit looks the same as an
+      // every-single-call failure (wrong model id, revoked API key, ...)
+      // unless someone actually notices. console.error alone relied on
+      // someone reading Cloud Logging; this also reaches Sentry, since the
+      // fallback response means this never reaches the global error handler
+      // that captures everything else (audit D16, post-merge review #22).
       console.error(`[GEMINI] challenge/generate failed, using procedural fallback (model: gemini-3.5-flash):`, errMsg);
+      Sentry.captureException(err);
       // Fallback below
     }
   }
@@ -547,6 +550,7 @@ Wymagania:
       // (audit D16).
       const errMsg = err instanceof Error ? err.message : String(err);
       console.error(`[GEMINI] analytics/ai-insight failed, using procedural fallback (model: gemini-3.5-flash):`, errMsg);
+      Sentry.captureException(err);
     }
   }
 
@@ -778,6 +782,7 @@ app.post("/api/send-code", async (req, res) => {
       return res.json({ success: true, method: "resend", message: "Kod weryfikacyjny został wysłany za pomocą usługi Resend! Sprawdź pocztę." });
     } catch (resendError: unknown) {
       console.error("Resend error while sending verification code:", resendError);
+      Sentry.captureException(resendError);
       verificationCodes.delete(cleanEmail);
       return res.status(500).json({ error: "Nie udało się wysłać wiadomości e-mail. Spróbuj ponownie później." });
     }
@@ -803,6 +808,7 @@ app.post("/api/send-code", async (req, res) => {
       return res.json({ success: true, method: "smtp", message: "Kod weryfikacyjny został wysłany na Twój adres e-mail (SMTP)!" });
     } catch (smtpError: unknown) {
       console.error("SMTP error while sending verification code:", smtpError);
+      Sentry.captureException(smtpError);
       verificationCodes.delete(cleanEmail);
       return res.status(500).json({ error: "Nie udało się wysłać wiadomości e-mail. Spróbuj ponownie później." });
     }
@@ -829,6 +835,7 @@ app.post("/api/send-code", async (req, res) => {
   }
 
   console.error(`[AUTH-OTP] Brak skonfigurowanego dostawcy e-mail (RESEND_API_KEY/SMTP_HOST) w środowisku produkcyjnym.`);
+  Sentry.captureMessage("[AUTH-OTP] No email provider configured (RESEND_API_KEY/SMTP_HOST) in production", "error");
   verificationCodes.delete(cleanEmail);
   return res.status(500).json({ error: "Usługa e-mail nie jest obecnie dostępna. Spróbuj ponownie później." });
 });
@@ -1073,6 +1080,7 @@ app.post("/api/password-reset", async (req, res) => {
 
   } catch (err: unknown) {
     console.error("[PASSWORD-RESET] Error generating reset link:", err);
+    Sentry.captureException(err);
     return res.status(500).json({
       error: "Wystąpił błąd podczas przetwarzania żądania. Spróbuj ponownie później."
     });
@@ -1142,10 +1150,12 @@ app.post("/api/password-reset", async (req, res) => {
       return genericSuccess();
     } catch (sendError: unknown) {
       console.error("[PASSWORD-RESET] Error sending reset email via Resend:", sendError);
+      Sentry.captureException(sendError);
       return res.status(500).json({ error: "Nie udało się wysłać wiadomości e-mail. Spróbuj ponownie później." });
     }
   } else {
     console.error("[PASSWORD-RESET] Resend API Key is missing or invalid; cannot deliver reset link.");
+    Sentry.captureMessage("[PASSWORD-RESET] Resend API Key is missing or invalid; cannot deliver reset link", "error");
     return res.status(500).json({ error: "Usługa e-mail nie jest obecnie skonfigurowana. Skontaktuj się z pomocą techniczną." });
   }
 });
