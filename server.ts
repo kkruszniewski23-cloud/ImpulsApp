@@ -656,6 +656,18 @@ const VERIFY_CODE_IP_WINDOW_MS = 15 * 60 * 1000;
 const VERIFY_CODE_IP_MAX = 20;
 const OTP_TTL_MS = 5 * 60 * 1000;
 const OTP_MAX_ATTEMPTS = 5;
+// audit (post-merge review finding #10): the only per-email protection used
+// to be the 10s dedup window below (reuse, not block) -- once that expired,
+// a new code (and a new email) could be requested again immediately, capped
+// only by the per-IP limit above. That limit is a real constraint now that
+// finding #8 fixed trust-proxy spoofing, but an attacker with a handful of
+// real IPs (or patience) could still mail-bomb one inbox with fresh OTP
+// codes every few seconds indefinitely. This is a hard per-email cooldown,
+// independent of IP, mirroring the pattern already used for password-reset
+// below -- checked separately from (and after) the 10s reuse window, so a
+// legitimate flaky-network retry within 10s still gets the same code back
+// instead of being rate-limited.
+const SEND_CODE_EMAIL_COOLDOWN_MS = 60 * 1000;
 
 function hashOtpCode(code: string, salt: string): string {
   return crypto.createHash("sha256").update(`${code}:${salt}`).digest("hex");
@@ -717,6 +729,15 @@ app.post("/api/send-code", async (req, res) => {
       success: true,
       message: "Kod weryfikacyjny został już niedawno wysłany. Sprawdź swoją pocztę!"
     });
+  }
+
+  // Hard per-email cooldown (finding #10), independent of the dedup window
+  // above and of the per-IP limit: blocks generating and sending a genuinely
+  // NEW code more than once per minute for the same address, regardless of
+  // how many different IPs the request comes from.
+  if (lastSent && (now - lastSent < SEND_CODE_EMAIL_COOLDOWN_MS)) {
+    console.warn(`[AUTH-OTP] Per-email cooldown active for ${cleanEmail}, not sending a new code.`);
+    return res.status(429).json({ error: "Poczekaj chwilę przed poproszeniem o kolejny kod na ten adres e-mail." });
   }
 
   emailLastSentAt.set(cleanEmail, now);
