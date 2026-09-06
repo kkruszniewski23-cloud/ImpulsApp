@@ -865,6 +865,18 @@ describe("audit (post-merge review finding #4) -- isBanned is no longer client-w
   });
 });
 
+describe("audit (post-merge review finding #5) -- leagueTier/leagueGroupId are no longer client-writable", () => {
+  it("blocks a direct client write to leagueTier", async () => {
+    await seedUser(USER_A);
+    await assertFails(asUser(USER_A).collection("users").doc(USER_A).update({ leagueTier: "DIAMOND" }));
+  });
+
+  it("blocks a direct client write to leagueGroupId", async () => {
+    await seedUser(USER_A);
+    await assertFails(asUser(USER_A).collection("users").doc(USER_A).update({ leagueGroupId: "some_other_group" }));
+  });
+});
+
 describe("audit B14/G4 -- Golden Day fields are no longer client-writable", () => {
   // completeChallenge recomputes isGoldenDayForUser(uid, dayKey) itself and
   // never trusted these fields; the client used to roll Math.random() and

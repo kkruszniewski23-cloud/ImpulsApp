@@ -400,10 +400,20 @@ service cloud.firestore {
                     // so it already goes through the isAdmin() branch above,
                     // entirely independent of this hasOnly() -- removing
                     // isBanned here does not affect that flow at all.
+                    // leagueTier/leagueGroupId are ALSO absent (post-merge
+                    // review finding #5): they're owned by the weekly
+                    // processWeeklyLeagues Cloud Function (Admin SDK,
+                    // functions/src/leagues.ts), which computes promotion/
+                    // demotion from weeklyXp -- itself already blocked from
+                    // client writes above. Leaving these two writable let any
+                    // client set updateDoc(doc(db,"users",uid),
+                    // {leagueTier:"DIAMOND", leagueGroupId:"anything"})
+                    // directly, placing themselves in any league/group with
+                    // no real weeklyXp to back it up.
                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                       'name', 'badges', 'interests', 'goals', 'difficulty', 'ageRange', 'updatedAt', 'nickname', 'currentChallenge', 'drawnChallengesThisDay', 'contactsShared', 'friends', 'savedQuotes',
                       'notifications_enabled', 'last_app_open_date', 'created_at', 'avatarUrl', 'notification_time',
-                      'walkthroughCompleted', 'isRestDayActive', 'restDayDate', 'leagueTier', 'leagueGroupId',
+                      'walkthroughCompleted', 'isRestDayActive', 'restDayDate',
                       'photoURL', 'photoUrl'
                     ]));
       // The previous version of this rule also allowed any signed-in user to
