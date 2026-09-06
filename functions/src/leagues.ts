@@ -1,6 +1,20 @@
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { logger } from "firebase-functions";
+import { FieldPath, QueryDocumentSnapshot } from "firebase-admin/firestore";
 import { db } from "./admin";
+
+// audit finding #33: a single unpaginated `.get()` across the whole `users`
+// collection pulled every account into one Firestore response and one JS
+// array in memory -- mitigated today by `.select()` (only 4 small fields
+// per doc) plus generous memory/timeoutSeconds, but the scaling ceiling
+// (one Firestore query, one gRPC response, no way to make partial progress)
+// remained. This still needs the FULL membership of every league group
+// in memory before it can rank anyone (top-5 promotion / bottom-5 demotion
+// requires comparing every member of a cohort), so pagination here can't
+// reduce peak memory the way it does for read-only/independent-row
+// workloads -- it only replaces one large, all-or-nothing query with many
+// smaller ones, each individually far less likely to time out or fail.
+const USERS_PAGE_SIZE = 1000;
 
 const TIERS_IN_ORDER = ["BRONZE", "SILVER", "GOLD", "PLATINUM", "DIAMOND"];
 
@@ -51,29 +65,46 @@ export const processWeeklyLeagues = onSchedule(
       // savedQuotes, badges, ... -- each capped per-field by firestore.rules
       // audit C15, but still sizeable in aggregate across the whole user
       // base) into memory just to discard them (audit D13).
-      const usersSnapshot = await db
-        .collection("users")
-        .select("leagueGroupId", "name", "leagueTier", "weeklyXp")
-        .get();
-      if (usersSnapshot.empty) {
+      const groups: Record<string, LeagueMember[]> = {};
+      const defaultGroup = "bronze_group_1";
+      let totalUsers = 0;
+      let lastDoc: QueryDocumentSnapshot | undefined;
+
+      // Paginated by document id (stable, always-indexed cursor) instead of
+      // one unbounded .get() -- see the comment on USERS_PAGE_SIZE above.
+      for (;;) {
+        let pageQuery = db
+          .collection("users")
+          .select("leagueGroupId", "name", "leagueTier", "weeklyXp")
+          .orderBy(FieldPath.documentId())
+          .limit(USERS_PAGE_SIZE);
+        if (lastDoc) {
+          pageQuery = pageQuery.startAfter(lastDoc);
+        }
+        const page = await pageQuery.get();
+        if (page.empty) break;
+
+        page.forEach((docSnap) => {
+          const data = docSnap.data();
+          const group = data.leagueGroupId || defaultGroup;
+          if (!groups[group]) groups[group] = [];
+          groups[group].push({
+            id: docSnap.id,
+            name: data.name || "Gracz",
+            tier: data.leagueTier || "BRONZE",
+            weeklyXp: data.weeklyXp || 0,
+          });
+        });
+        totalUsers += page.size;
+        lastDoc = page.docs[page.docs.length - 1];
+
+        if (page.size < USERS_PAGE_SIZE) break;
+      }
+
+      if (totalUsers === 0) {
         logger.info("No registered users found.");
         return;
       }
-
-      const groups: Record<string, LeagueMember[]> = {};
-      const defaultGroup = "bronze_group_1";
-
-      usersSnapshot.forEach((docSnap) => {
-        const data = docSnap.data();
-        const group = data.leagueGroupId || defaultGroup;
-        if (!groups[group]) groups[group] = [];
-        groups[group].push({
-          id: docSnap.id,
-          name: data.name || "Gracz",
-          tier: data.leagueTier || "BRONZE",
-          weeklyXp: data.weeklyXp || 0,
-        });
-      });
 
       let batch = db.batch();
       let writeCount = 0;
