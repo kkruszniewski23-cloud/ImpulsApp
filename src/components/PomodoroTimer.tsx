@@ -106,8 +106,7 @@ export default function PomodoroTimer({
   const [totalDuration, setTotalDuration] = useState<number>(25 * 60);
   const [isRunning, setIsRunning] = useState<boolean>(false);
   const [isCompleted, setIsCompleted] = useState<boolean>(false);
-  const [isTestMode, setIsTestMode] = useState<boolean>(false);
-  
+
   // Tryb Pełnego Skupienia (DND) state
   const [isDndActive, setIsDndActive] = useState<boolean>(false);
   const [isForestActive, setIsForestActive] = useState<boolean>(false);
@@ -163,14 +162,13 @@ export default function PomodoroTimer({
       return;
     }
 
-    const speed = isTestMode ? 50 : 1000; // Accelerated speed for quick testing
     const timerInterval = setInterval(() => {
       setTimeLeft((prev) => Math.max(0, prev - 1));
-    }, speed);
+    }, 1000);
 
     return () => clearInterval(timerInterval);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isRunning, timeLeft, isTestMode]);
+  }, [isRunning, timeLeft]);
 
   // Stop sound if timer stops
   useEffect(() => {
@@ -276,7 +274,6 @@ export default function PomodoroTimer({
   const resetTimer = () => {
     setIsRunning(false);
     setIsCompleted(false);
-    setIsTestMode(false);
     let mins = 25;
     if (timerMode === "work") {
       mins = durationMinutes;
@@ -461,7 +458,6 @@ export default function PomodoroTimer({
   const handleTimerComplete = () => {
     setIsRunning(false);
     setIsCompleted(true);
-    setIsTestMode(false);
     stopAmbientSound();
     playCompletionChime();
     feedback.success();
