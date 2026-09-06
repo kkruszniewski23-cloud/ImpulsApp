@@ -1,0 +1,97 @@
+import { describe, it, expect, beforeAll, vi } from "vitest";
+import type { CallableRequest } from "firebase-functions/v2/https";
+
+/**
+ * Integration test for audit finding #17: deleteUserAccount deleted the
+ * users/{uid} document but never touched its users/{uid}/focusSessions
+ * subcollection -- Firestore does not cascade-delete subcollections, so
+ * every focus session a deleted user ever logged stayed in the database
+ * forever, orphaned (no owner, no isOwner(userId) rule can ever match it
+ * again). This verifies the new explicit cleanup actually empties it.
+ *
+ * authAdmin.deleteUser / storageBucket.getFiles are mocked -- this repo's
+ * emulator harness (`npm run test:functions`) only starts the Firestore
+ * emulator (see vitest.integration.config.ts's header and firebase.json),
+ * so exercising real Auth/Storage here would either fail outright or, far
+ * worse, hit the real production project. db (Firestore) is left real,
+ * pointed at the emulator via FIRESTORE_EMULATOR_HOST.
+ */
+const deleteUserMock = vi.fn().mockResolvedValue(undefined);
+const getFilesMock = vi.fn().mockResolvedValue([[]]);
+
+vi.mock("./admin", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./admin")>();
+  return {
+    ...actual,
+    authAdmin: { deleteUser: deleteUserMock },
+    storageBucket: { getFiles: getFilesMock },
+  };
+});
+
+const { deleteUserAccount } = await import("./deleteUserAccount");
+const { db } = await import("./admin");
+
+let seq = 0;
+function freshId(label: string): string {
+  seq += 1;
+  // Includes a random component (not just Date.now()+seq, which other
+  // integration test files also use starting from seq=1) -- test files run
+  // in parallel against the same emulator, so two files' first seedUser()
+  // calls landing in the same millisecond can otherwise collide on the
+  // exact same doc id and silently overwrite each other's seeded data.
+  return `delacct-${label}-${Date.now()}-${seq}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function callableRequest(uid: string): CallableRequest<unknown> {
+  return {
+    data: {},
+    auth: { uid, token: {} as any, rawToken: "" },
+    rawRequest: {} as any,
+    acceptsStreaming: false,
+  } as CallableRequest<unknown>;
+}
+
+beforeAll(async () => {
+  if (!process.env.FIRESTORE_EMULATOR_HOST) {
+    throw new Error(
+      "FIRESTORE_EMULATOR_HOST is not set -- these tests talk to a real Firestore instance and must only " +
+      "ever run against the local emulator. Use `npm run test:integration` (from functions/) or " +
+      "`npm run test:functions` (from the repo root), not `vitest run` directly."
+    );
+  }
+});
+
+describe("audit finding #17 -- deleteUserAccount cascades users/{uid}/focusSessions", () => {
+  it("removes every focusSessions doc when the account is deleted", async () => {
+    const uid = freshId("user");
+    await db.collection("users").doc(uid).set({ name: "Test User", level: 1, xp: 0 });
+    const sessionsRef = db.collection("users").doc(uid).collection("focusSessions");
+    await sessionsRef.doc("s1").set({ startedAt: Date.now(), durationMinutes: 25 });
+    await sessionsRef.doc("s2").set({ startedAt: Date.now(), durationMinutes: 50 });
+
+    await deleteUserAccount.run(callableRequest(uid));
+
+    const remaining = await sessionsRef.get();
+    expect(remaining.empty).toBe(true);
+
+    const userDoc = await db.collection("users").doc(uid).get();
+    expect(userDoc.exists).toBe(false);
+
+    expect(deleteUserMock).toHaveBeenCalledWith(uid);
+  });
+
+  it("leaves other users' focusSessions untouched", async () => {
+    const uid = freshId("user");
+    const otherUid = freshId("other-user");
+    await db.collection("users").doc(uid).set({ name: "Test User", level: 1, xp: 0 });
+    await db.collection("users").doc(otherUid).set({ name: "Other User", level: 1, xp: 0 });
+    await db.collection("users").doc(uid).collection("focusSessions").doc("s1").set({ durationMinutes: 25 });
+    await db.collection("users").doc(otherUid).collection("focusSessions").doc("s1").set({ durationMinutes: 25 });
+
+    await deleteUserAccount.run(callableRequest(uid));
+
+    const otherRemaining = await db.collection("users").doc(otherUid).collection("focusSessions").get();
+    expect(otherRemaining.empty).toBe(false);
+    expect(otherRemaining.docs).toHaveLength(1);
+  });
+});

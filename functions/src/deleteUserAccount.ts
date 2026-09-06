@@ -70,6 +70,10 @@ export const deleteUserAccount = onCall(async (request) => {
       deleteQuery(db.collection("friend_requests").where("senderId", "==", uid)),
       deleteQuery(db.collection("friend_requests").where("receiverId", "==", uid)),
       deleteQuery(db.collection("posts").where("authorId", "==", uid)),
+      // audit finding #17: users/{uid}/focusSessions is a subcollection --
+      // deleting the parent users/{uid} doc below does NOT cascade-delete it
+      // in Firestore, so it must be cleared explicitly or it's orphaned forever.
+      deleteQuery(db.collection("users").doc(uid).collection("focusSessions")),
     ]);
 
     await db.collection("users").doc(uid).collection("private").doc("pii").delete();
