@@ -1,0 +1,43 @@
+name: Deploy to Firebase
+
+# Deliberately manual-only (workflow_dispatch): deploying Cloud
+# Functions/Firestore rules/Storage rules to production is a live,
+# semi-irreversible action affecting real users and should never happen
+# automatically off a push. Trigger it from the Actions tab ("Run
+# workflow") -- works from the GitHub mobile site/app too.
+on:
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # functions/package.json pins engines.node to 22.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: functions/package-lock.json
+
+      - name: Install functions dependencies
+        run: npm ci
+        working-directory: functions
+
+      # firebase.json's predeploy hook also runs this, but building first
+      # here means the deploy step fails fast on a compile error instead
+      # of after firebase-tools has already started talking to the API.
+      - name: Build functions
+        run: npm run build
+        working-directory: functions
+
+      - name: Deploy to Firebase
+        run: |
+          npx firebase-tools@${{ vars.FIREBASE_TOOLS_VERSION || '15.29.0' }} deploy \
+            --only functions,firestore:rules,storage:rules \
+            --project crypto-cirrus-ncf5x \
+            --non-interactive \
+            --token "$FIREBASE_TOKEN"
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
