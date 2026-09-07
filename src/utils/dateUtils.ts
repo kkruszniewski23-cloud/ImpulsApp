@@ -69,12 +69,20 @@ export function getWarsawDayOfWeek(date: Date = new Date()): number {
 /**
  * 0-23 hour-of-day in Europe/Warsaw, not the device's local time zone. See
  * getWarsawDayOfWeek above for why this matters for badge-unlock checks.
+ *
+ * `% 24` guards a real ICU inconsistency across Node/browser versions: at
+ * exactly midnight, `hour12: false` formats the hour as "24" on some ICU
+ * builds (observed: Node 20 in CI) and "00" on others (observed: Node 22
+ * locally) for the identical instant/timeZone -- caught when a CI run
+ * failed a test this same local environment passed (independent review
+ * follow-up, 2026-09-07).
  */
 export function getWarsawHour(date: Date = new Date()): number {
-  return parseInt(
+  const hour = parseInt(
     new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Warsaw", hour: "numeric", hour12: false }).format(date),
     10
   );
+  return hour % 24;
 }
 
 /**

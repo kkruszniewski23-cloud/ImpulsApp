@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { getWeekKey, getWarsawDayKey, getWarsawMonthKey, isGoldenDayForUser } from "./dateUtils";
+import { getWeekKey, getWarsawDayKey, getWarsawMonthKey, getWarsawDayOfWeek, getWarsawHour, isGoldenDayForUser } from "./dateUtils";
 
 // audit (post-merge review, finding #21): these functions are documented as
 // byte-for-byte mirrors of functions/src/domain/xp.ts's equivalents, which
@@ -97,5 +97,27 @@ describe("isGoldenDayForUser (audit B14)", () => {
     const ratio = goldenCount / sampleSize;
     expect(ratio).toBeGreaterThan(0.07);
     expect(ratio).toBeLessThan(0.13);
+  });
+});
+
+describe("getWarsawDayOfWeek / getWarsawHour", () => {
+  it("getWarsawDayOfWeek reads Warsaw's calendar day, not the device's (2026-01-06T23:30Z is Tue in UTC, Wed in Warsaw/CET)", () => {
+    expect(getWarsawDayOfWeek(new Date("2026-01-06T23:30:00.000Z"))).toBe(3); // Wednesday
+    expect(getWarsawDayOfWeek(new Date("2026-01-06T20:00:00.000Z"))).toBe(2); // still Tuesday
+  });
+
+  it("getWarsawHour reads Warsaw's clock, not the device's (2026-01-07T11:00Z is 12:00 in Warsaw/CET)", () => {
+    expect(getWarsawHour(new Date("2026-01-07T11:00:00.000Z"))).toBe(12);
+  });
+
+  // Regression test for a real CI failure (independent review follow-up,
+  // 2026-09-07): Intl.DateTimeFormat's `hour12: false` formats exact
+  // midnight as "24" on some Node/ICU builds (observed: Node 20, the CI
+  // runner at the time) and "00" on others (observed: Node 22, this local
+  // environment) for the identical instant -- a test that passed locally
+  // failed in CI until getWarsawHour started normalizing via `% 24`.
+  it("normalizes exact Warsaw midnight to hour 0, not 24, regardless of the runtime's own Intl/ICU quirks", () => {
+    // 2026-01-06T23:00:00Z is exactly Warsaw midnight (UTC+1 in January).
+    expect(getWarsawHour(new Date("2026-01-06T23:00:00.000Z"))).toBe(0);
   });
 });
