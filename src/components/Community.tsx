@@ -575,9 +575,22 @@ function Community({
             // keeps it out of the accessibility tree since it shouldn't be
             // keyboard-focusable itself (a real "Gotowe" button right below
             // already closes this overlay for keyboard/screen-reader users).
+            //
+            // Found via live QA (independent review, 2026-09-07): this
+            // overlay's own visibility condition is
+            // `isSearchFocused || friendSearchQuery.trim().length > 0` --
+            // clicking it only cleared isSearchFocused, so with any search
+            // text still typed (e.g. right after sending a friend request
+            // from a search result, which doesn't clear the query either),
+            // the condition stayed true from the query alone and the
+            // full-screen scrim silently failed to dismiss. Tapping outside
+            // the panel -- the obvious way a user would try to back out --
+            // did nothing, with no visible feedback that anything even
+            // happened; only the explicit "Gotowe" button worked. Now
+            // clears both, matching what "Gotowe" already does below.
             <div
               className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs z-40 transition-all duration-300 animate-fadeIn"
-              onClick={() => setIsSearchFocused(false)}
+              onClick={() => { setIsSearchFocused(false); setFriendSearchQuery(""); }}
               aria-hidden="true"
             />
           )}
