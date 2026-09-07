@@ -1,6 +1,7 @@
 import React, { useState, useEffect, memo } from "react";
 import { Users, Trophy } from "lucide-react";
-import { auth } from "../firebase";
+import { auth, db } from "../firebase";
+import { collection, query, orderBy, limit, onSnapshot, doc, getDoc } from "firebase/firestore";
 import { CachedImage } from "./CachedImage";
 import { getWarsawMonthKey } from "../utils/dateUtils";
 
@@ -43,12 +44,54 @@ function Leaderboard({ allRegisteredUsers = [], onViewUserProfile, onOpenNotific
 
   const currentUserId = auth.currentUser?.uid;
 
-  // Find the current user details in the list
-  const currentUserData = simulatedUsers.find(u => u.id === currentUserId);
+  // audit I1 (independent review, 2026-09-07): allRegisteredUsers is
+  // App.tsx's single query(collection(db,"users"), limit(50)) listener --
+  // an arbitrary 50-doc sample in whatever order Firestore happens to
+  // return them, NOT sorted by level/xp. Sorting that sample and calling
+  // it a "leaderboard" meant the actual top scorers of the whole app could
+  // be entirely absent (bumped out by lower-ranked accounts that merely
+  // happened to land in the sample) -- and the CURRENT user's own rank
+  // block above the list could vanish for the same reason, on every tab,
+  // not just this one.
+  //
+  // Real fix, scoped to what's actually correctable without a bigger
+  // schema/index investment (tracked as remaining I1 work -- see App.tsx's
+  // own comment on the listener this still doesn't replace for the
+  // "friends" tab or the monthly period, both of which still use
+  // allRegisteredUsers below and share its imprecision):
+  //  - currentUserData now always comes from a direct getDoc() of the
+  //    caller's own doc, correct regardless of which tab/period is active.
+  //  - The default view (global, all-time) gets a real top-50 query
+  //    (orderBy level desc, xp desc -- matches this file's own sort order)
+  //    instead of the arbitrary sample.
+  const [currentUserData, setCurrentUserData] = useState<LeaderboardUser | undefined>(undefined);
+  useEffect(() => {
+    if (!currentUserId) {
+      setCurrentUserData(undefined);
+      return;
+    }
+    getDoc(doc(db, "users", currentUserId))
+      .then((snap) => {
+        if (snap.exists()) setCurrentUserData({ id: snap.id, ...snap.data() } as LeaderboardUser);
+      })
+      .catch((err) => console.error("Failed to load own leaderboard data:", err));
+  }, [currentUserId]);
+
+  const [globalTopUsers, setGlobalTopUsers] = useState<LeaderboardUser[]>([]);
+  useEffect(() => {
+    const q = query(collection(db, "users"), orderBy("level", "desc"), orderBy("xp", "desc"), limit(50));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      setGlobalTopUsers(snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as LeaderboardUser)));
+    }, (err) => console.error("Failed to load global leaderboard:", err));
+    return () => unsubscribe();
+  }, []);
 
   // Compute list based on tab
   const getFilteredList = () => {
-    let list = [...simulatedUsers];
+    // Real top-50 for the default view; the arbitrary sample for
+    // friends/monthly, which need a different query shape this doesn't
+    // provide yet (see the comment above currentUserData).
+    let list = activeTab === "global" && period === "all" ? [...globalTopUsers] : [...simulatedUsers];
 
     if (activeTab === "friends") {
       // Current user's friends list

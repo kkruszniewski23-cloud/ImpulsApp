@@ -879,9 +879,28 @@ export default function App() {
     // 3b. Live sync of OTHER registered users (search/friends/leaderboard
     // lookups). Capped at 50 docs to satisfy the /users list-size rule --
     // this is a stopgap, not a fix: at more than a handful of users this
-    // cannot show "all registered users" any more. The real fix (audit I1)
-    // is to replace this whole-collection listener with targeted queries
-    // (search-by-nickname, friends-by-id) instead of syncing everyone.
+    // cannot show "all registered users" any more, and worse, it's an
+    // ARBITRARY 50-doc sample in whatever order Firestore happens to
+    // return them -- not sorted by anything, not scoped to friends. The
+    // real fix (audit I1) is to replace this whole-collection listener
+    // with targeted queries (search-by-nickname, friends-by-id) instead of
+    // syncing everyone; still not done for most consumers of
+    // registeredUsers below (Community.tsx's commenter/author/friend-
+    // suggestion lookups, Dashboard's incoming-friend-request display,
+    // handleSendFriendRequest/handleRemoveFriend's nickname search,
+    // fetchFeedPage's audience resolution -- all still read from this
+    // array and inherit its imprecision).
+    //
+    // One consumer IS fixed now (independent review, 2026-09-07):
+    // Leaderboard.tsx no longer sorts this arbitrary sample and calls it a
+    // ranking -- its default (global, all-time) view now runs its own real
+    // top-50 query (orderBy level/xp desc), and its "your rank" header
+    // always reads the caller's own doc directly instead of hoping they
+    // happened to land in this sample. The "friends" tab and "monthly"
+    // period still fall back to this array (a real friends-tab/monthly
+    // fix needs the same friend-uid-resolution and staleness-aware-
+    // ordering problems getFriendsDuelsFeed.ts and leagues.ts already
+    // solved elsewhere, just not wired up here yet).
     const usersQuery = query(collection(db, "users"), limit(50));
     const unsubscribeUsers = onSnapshot(usersQuery, (snapshot) => {
       const loadedUsers: { id: string; name: string; nickname: string; level: number; xp: number; streak: number; category: string; friends?: string[]; avatarUrl?: string; isBanned?: boolean; monthlyXp?: number; lastXpUpdateMonth?: string; premiumPlan?: string; isPremium?: boolean }[] = [];
