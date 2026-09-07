@@ -665,7 +665,7 @@ const MAX_CANCELLATIONS_LOGGED = 1000;
 // someone else's account.
 app.post("/api/subscription/cancel", requireAuth, (req: AuthedRequest, res) => {
   const { reason, cancelledAt } = req.body;
-  if (!reason || reason.trim() === "") {
+  if (!reason || typeof reason !== "string" || reason.trim() === "") {
     return res.status(400).json({ error: "Sformułowanie powodu anulowania jest wymagane." });
   }
 
@@ -673,7 +673,7 @@ app.post("/api/subscription/cancel", requireAuth, (req: AuthedRequest, res) => {
     email: req.callerEmail || "unknown@example.com",
     userId: req.uid!,
     reason: reason.trim(),
-    cancelledAt: cancelledAt || new Date().toISOString()
+    cancelledAt: typeof cancelledAt === "string" ? cancelledAt : new Date().toISOString()
   };
 
   cancellationsList.push(cancellation);
@@ -688,6 +688,19 @@ app.post("/api/subscription/cancel", requireAuth, (req: AuthedRequest, res) => {
 // Verification Codes In-Memory Storage. Codes are never stored in plaintext
 // (audit A11) -- only a salted SHA-256 hash, compared with a constant-time
 // comparison so response timing can't leak how many digits matched.
+//
+// audit (independent review, 2026-09-07): this and every other Map below
+// (rate-limit counters included) is process-local state with NO cross-
+// instance sharing. This file has no Dockerfile/Cloud Run service config of
+// its own -- however it's deployed, it MUST run as a single instance
+// (Cloud Run: `--min-instances=1 --max-instances=1`; anything else:
+// whatever pins it to exactly one process). If it's ever allowed to scale
+// past one instance, a user's /api/send-code and /api/verify-code calls can
+// land on different instances -- the second one has no record of the code
+// the first one just sent, so a perfectly valid, unexpired code fails
+// verification with a confusing "not found" error, and every rate limit
+// below silently multiplies (each instance counts independently). See also
+// README.md's "Deploying server.ts" section.
 const verificationCodes = new Map<string, { codeHash: string; salt: string; expiresAt: number; attempts: number }>();
 const emailLastSentAt = new Map<string, number>();
 const sendCodeAttemptsByIp = new Map<string, { count: number; windowStart: number }>();
@@ -696,7 +709,15 @@ const SEND_CODE_IP_WINDOW_MS = 15 * 60 * 1000;
 const SEND_CODE_IP_MAX = 8;
 const VERIFY_CODE_IP_WINDOW_MS = 15 * 60 * 1000;
 const VERIFY_CODE_IP_MAX = 20;
-const OTP_TTL_MS = 5 * 60 * 1000;
+// audit (independent review, 2026-09-07): was 5 minutes while the email
+// copy sent below (both HTML and plain-text bodies) has always told users
+// the code is valid for 15 -- anyone checking their inbox 6-14 minutes
+// after requesting a code (an easy, common delay) got a false "code
+// expired" error despite the email's explicit promise. Raised to match the
+// promise rather than shortening it, since a slightly longer OTP window is
+// a normal UX tradeoff and the code is still single-use, rate-limited, and
+// bounded to OTP_MAX_ATTEMPTS guesses regardless of TTL.
+const OTP_TTL_MS = 15 * 60 * 1000;
 const OTP_MAX_ATTEMPTS = 5;
 // audit (post-merge review finding #10): the only per-email protection used
 // to be the 10s dedup window below (reuse, not block) -- once that expired,
@@ -880,7 +901,12 @@ app.post("/api/send-code", async (req, res) => {
       });
 
       await transporter.sendMail({
-        from: process.env.SMTP_SENDER || '"Impuls Planer" <no-reply@daily.pl>',
+        // audit (independent review, 2026-09-07): was
+        // '"Impuls Planer" <no-reply@daily.pl>' -- an apparent pre-rebrand
+        // leftover (the app and its emails are "Impuls" everywhere else,
+        // including the Resend branch's own fallback three lines above);
+        // daily.pl deliverability/SPF-DKIM for this app was never set up.
+        from: process.env.SMTP_SENDER || '"Impuls" <no-reply@impulsapp.pl>',
         to: cleanEmail,
         subject: `Twój kod weryfikacyjny Impuls: ${code}`,
         text: `Witaj w Impuls!\n\nTwój jednorazowy kod weryfikacyjny to: ${code}\n\nKod jest ważny przez 15 minut.`,
@@ -929,7 +955,7 @@ app.post("/api/verify-code", (req, res) => {
   }
 
   const { email, code } = req.body;
-  if (!email || !code) {
+  if (!email || typeof email !== "string" || !code || typeof code !== "string") {
     return res.status(400).json({ error: "E-mail i kod weryfikacyjny są wymagane." });
   }
 
@@ -1110,7 +1136,11 @@ async function deliverPasswordResetEmail(
     console.log(`[PASSWORD-RESET] Reset link generated for user ${uid}.`);
 
     const resendKey = process.env.RESEND_API_KEY;
-    const senderEmail = "password@impulsapp.pl";
+    // audit (independent review, 2026-09-07): was hardcoded, ignoring
+    // SMTP_SENDER entirely -- unlike the two OTP send paths above, which
+    // both respect it. Whoever sets that env var expecting it to control
+    // all outbound mail from this app had no way to affect this one.
+    const senderEmail = process.env.SMTP_SENDER || "password@impulsapp.pl";
 
     if (!resendKey || resendKey.trim() === "" || resendKey === "MY_RESEND_API_KEY") {
       console.error("[PASSWORD-RESET] Resend API Key is missing or invalid; cannot deliver reset link.");
@@ -1182,7 +1212,15 @@ async function deliverPasswordResetEmail(
 // Custom Password Reset Endpoint using Email, Nickname and Resend
 app.post("/api/password-reset", async (req, res) => {
   const { email, nickname } = req.body;
-  if (!email || !nickname) {
+  // audit (independent review, 2026-09-07): was a truthiness-only check --
+  // a non-string body value (number/array/object) reached `.toLowerCase()`
+  // below and threw inside this async handler with no surrounding try/catch,
+  // which Express 4 does NOT auto-catch. That became an unhandled promise
+  // rejection, which this file's own process-level handler responds to by
+  // calling process.exit(1) -- one malformed, unauthenticated request could
+  // kill the whole server for every user. Matches the typeof check
+  // /api/send-code already has.
+  if (!email || typeof email !== "string" || !nickname || typeof nickname !== "string") {
     return res.status(400).json({ error: "E-mail oraz pseudonim są wymagane." });
   }
 
@@ -1301,12 +1339,34 @@ async function startServer() {
   // back to the client instead of a generic response. Registered last so it
   // sits after every route and the SPA catch-all above.
   app.use((err: unknown, req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    // audit (independent review, 2026-09-07): express.json()/urlencoded()
+    // (registered above, near the top of this file) run as global
+    // middleware ahead of every route's own rate limiter -- a malformed
+    // body (bad JSON, a payload over the size cap) on ANY path, including
+    // ones with no rate limiter of their own, used to always log a 500 and
+    // call Sentry.captureException() unconditionally. That's a free,
+    // unauthenticated, completely unrated way to flood Sentry's event quota
+    // or bury real errors in noise. body-parser's own errors carry a
+    // numeric status/statusCode (400 for malformed JSON, 413 for "too
+    // large") and a `type` like "entity.parse.failed" -- treat those as
+    // ordinary client mistakes: report the real status code instead of
+    // always claiming 500, and skip the noisy Sentry capture for them.
+    const errShape = err as { status?: unknown; statusCode?: unknown; type?: unknown };
+    const status = typeof errShape?.status === "number" ? errShape.status
+      : typeof errShape?.statusCode === "number" ? errShape.statusCode
+      : 500;
+    const isClientBodyError = status >= 400 && status < 500 && typeof errShape?.type === "string" && errShape.type.startsWith("entity.");
+
     console.error("[UNHANDLED-ERROR]", req.method, req.path, err);
-    Sentry.captureException(err);
+    if (!isClientBodyError) {
+      Sentry.captureException(err);
+    }
     if (res.headersSent) {
       return;
     }
-    res.status(500).json({ error: "Wystąpił nieoczekiwany błąd serwera." });
+    res.status(status).json({
+      error: isClientBodyError ? "Nieprawidłowe dane żądania." : "Wystąpił nieoczekiwany błąd serwera."
+    });
   });
 
   app.listen(PORT, "0.0.0.0", () => {
