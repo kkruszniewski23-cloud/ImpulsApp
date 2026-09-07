@@ -171,7 +171,17 @@ service cloud.firestore {
 
     // Isolated PII split collection
     function isValidUserPrivate(data) {
-      return (!data.keys().hasAny(['email']) || (data.email is string && data.email.size() <= 200))
+      // hasOnly() added (independent review, 2026-09-07): shared between
+      // create and update (both validate the FULL resulting document, not
+      // a diff), so this has to list every field either path can ever
+      // leave on the document -- the create-only fields (policyAcceptedAt/
+      // policyVersion, immutable after creation per the comment on
+      // `update` below) as well as the ones later updates touch.
+      return data.keys().hasOnly([
+        'email', 'isEmailConfirmed', 'phone', 'notification_token', 'fcmToken', 'aiInsight',
+        'policyAcceptedAt', 'policyVersion', 'updatedAt'
+      ])
+        && (!data.keys().hasAny(['email']) || (data.email is string && data.email.size() <= 200))
         && (!data.keys().hasAny(['isEmailConfirmed']) || data.isEmailConfirmed is bool)
         && (!data.keys().hasAny(['phone']) || (data.phone is string && data.phone.size() <= 30))
         && (!data.keys().hasAny(['notification_token']) || (data.notification_token is string && data.notification_token.size() <= 4096))
@@ -188,7 +198,28 @@ service cloud.firestore {
       // instant this deployed, the same footgun as C1's hasNoPublicPii on
       // update (see the comment on posts' `get`/`list` below for how reads
       // stay safe for these older docs via .get('audience', [])).
+      //
+      // hasOnly() added (independent review, 2026-09-07): this validator,
+      // like several siblings in this file, only ever checked required
+      // fields' presence/type -- it never closed the key set, so a client
+      // could pad a create with an arbitrary extra field holding data up to
+      // Firestore's ~1 MiB document limit. This is also called from the
+      // `update` rule's Tier 1 branch below, where request.resource.data is
+      // the WHOLE resulting document, not just the changed fields -- so the
+      // list must include every field ANY writer (not just the client
+      // create path) can put on a post, or a completely unrelated edit
+      // (e.g. toggling visibility) on a post that has one of those fields
+      // would start failing this check. mediaUrl/mediaType/xpGained are
+      // never set by the client itself, only by completeChallenge.ts's
+      // Admin-SDK write (which bypasses these rules at create time, but its
+      // output still has to pass this same function on a later client
+      // edit).
       return data.keys().hasAll(['authorId', 'authorName', 'content', 'visibility', 'createdAt'])
+        && data.keys().hasOnly([
+          'authorId', 'authorName', 'authorNickname', 'authorLevel', 'authorAvatar', 'content', 'category',
+          'likes', 'commentsCount', 'comments', 'visibility', 'audience', 'createdAt', 'reactions', 'targetGroup',
+          'mediaUrl', 'mediaType', 'xpGained'
+        ])
         && data.authorId is string && data.authorId.size() <= 128
         && data.authorName is string && data.authorName.size() <= 100
         && data.content is string && data.content.size() <= 5000
@@ -209,13 +240,23 @@ service cloud.firestore {
     }
 
     function isValidSmartGoal(data) {
+      // hasOnly() added (independent review, 2026-09-07): shared between
+      // create and the update rule below (both validate the full resulting
+      // document), so this lists the create-only fields plus every field
+      // the update's own hasOnly() allows changing later.
       return data.keys().hasAll(['userId', 'title', 'createdAt'])
+        && data.keys().hasOnly([
+          'userId', 'title', 'createdAt', 'measurable', 'achievable', 'relevance', 'category', 'targetDate', 'steps', 'progress'
+        ])
         && data.userId is string && data.userId.size() <= 128
         && data.title is string && data.title.size() <= 300;
     }
 
     function isValidDailyReflection(data) {
+      // hasOnly() added (independent review, 2026-09-07) -- same
+      // create-plus-update-sharing reasoning as isValidSmartGoal above.
       return data.keys().hasAll(['userId', 'challengeId', 'challengeTitle', 'content', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'challengeId', 'challengeTitle', 'content', 'createdAt', 'sharedWithPartner', 'sharedWithCoach'])
         && data.userId is string && data.userId.size() <= 128
         && data.challengeId is string && data.challengeId.size() <= 128
         && data.challengeTitle is string && data.challengeTitle.size() <= 300
@@ -223,33 +264,72 @@ service cloud.firestore {
     }
 
     function isValidInAppNotification(data) {
+      // hasOnly() + commentText cap added (independent review, 2026-09-07):
+      // this only ever validated the required fields -- commentText (a
+      // free-text comment/friend-request preview App.tsx writes on several
+      // notification types) was completely unchecked, unlike every other
+      // free-text field here. Only used by `create` (the `update` rule
+      // below is a separate diff-only check on ['read']), so no
+      // shared-with-update field-set concerns like the siblings above.
       return data.keys().hasAll(['recipientId', 'senderId', 'senderName', 'type', 'postId', 'postContentSnippet', 'read', 'createdAt'])
+        && data.keys().hasOnly([
+          'recipientId', 'senderId', 'senderName', 'type', 'postId', 'postContentSnippet', 'read', 'createdAt', 'commentText'
+        ])
         && data.recipientId is string && data.recipientId.size() <= 128
         && data.senderId is string && data.senderId.size() <= 128
         && data.senderName is string && data.senderName.size() <= 100
         && data.type is string && data.type.size() <= 30
         && data.postId is string && data.postId.size() <= 128
         && data.postContentSnippet is string && data.postContentSnippet.size() <= 100
-        && data.read is bool;
+        && data.read is bool
+        // 2000, not some smaller "preview" length -- App.tsx passes the
+        // comment's full, untruncated text here (up to
+        // isValidAppendedComment's own 2000-char comment-content cap), not
+        // a shortened snippet.
+        && (!data.keys().hasAny(['commentText']) || (data.commentText is string && data.commentText.size() <= 2000));
     }
 
     function isValidReport(data) {
+      // hasOnly() + postId/reportedPostId type check added (independent
+      // review, 2026-09-07): this validator previously only proved ONE of
+      // postId/reportedPostId was present, never its type or size, and
+      // never closed the key set at all -- App.tsx's report-creation call
+      // (App.tsx handleReportPost) also writes reporterId/explanation/
+      // authorOfPostId/status, none of which were validated or even known
+      // to this function.
       return data.keys().hasAll(['reportedBy', 'reporterName', 'reason', 'postContent', 'postAuthor', 'createdAt'])
+        && data.keys().hasOnly([
+          'reportedBy', 'reporterId', 'reporterName', 'reason', 'explanation', 'status',
+          'postContent', 'postAuthor', 'authorOfPostId', 'postId', 'reportedPostId', 'createdAt'
+        ])
         && data.reportedBy is string && data.reportedBy.size() <= 128
+        && (!data.keys().hasAny(['reporterId']) || (data.reporterId is string && data.reporterId.size() <= 128))
         && data.reporterName is string && data.reporterName.size() <= 100
         && data.reason is string && data.reason.size() <= 100
+        && (!data.keys().hasAny(['explanation']) || (data.explanation is string && data.explanation.size() <= 2000))
+        && (!data.keys().hasAny(['status']) || (data.status is string && data.status.size() <= 30))
         && data.postContent is string && data.postContent.size() <= 5000
         && data.postAuthor is string && data.postAuthor.size() <= 100
-        && (data.keys().hasAny(['postId', 'reportedPostId']));
+        && (!data.keys().hasAny(['authorOfPostId']) || (data.authorOfPostId is string && data.authorOfPostId.size() <= 128))
+        && (data.keys().hasAny(['postId', 'reportedPostId']))
+        && (!data.keys().hasAny(['postId']) || (data.postId is string && data.postId.size() <= 128))
+        && (!data.keys().hasAny(['reportedPostId']) || (data.reportedPostId is string && data.reportedPostId.size() <= 128));
     }
 
     function isValidDeletionFeedback(data) {
       return data.keys().hasAll(['reason', 'createdAt'])
+        && data.keys().hasOnly(['reason', 'createdAt'])
         && data.reason is string && data.reason.size() <= 300;
     }
 
+    // hasOnly() added to the next three (independent review, 2026-09-07):
+    // each already required exactly these fields via hasAll() with no
+    // optional extras, so this just closes the key set to match -- shared
+    // with their `update` rules below, whose own hasOnly()s only restrict
+    // which of these SAME fields may change, not add any new ones.
     function isValidDailyTask(data) {
       return data.keys().hasAll(['id', 'user_id', 'task_description', 'date', 'is_completed'])
+        && data.keys().hasOnly(['id', 'user_id', 'task_description', 'date', 'is_completed'])
         && data.id is string && data.id.size() <= 128
         && data.user_id is string && data.user_id.size() <= 128
         && data.task_description is string && data.task_description.size() <= 1000
@@ -259,6 +339,7 @@ service cloud.firestore {
 
     function isValidNotificationLog(data) {
       return data.keys().hasAll(['id', 'user_id', 'notification_type', 'title', 'body', 'sent_at', 'opened'])
+        && data.keys().hasOnly(['id', 'user_id', 'notification_type', 'title', 'body', 'sent_at', 'opened'])
         && data.id is string && data.id.size() <= 128
         && data.user_id is string && data.user_id.size() <= 128
         && data.notification_type is string && data.notification_type.size() <= 100
@@ -282,7 +363,11 @@ service cloud.firestore {
     // read from Firestore (readyForLevelUp = streak % 14 == 0) without
     // knowing how that document came to exist.
     function isValidHabit(data) {
+      // hasOnly() added (independent review, 2026-09-07) -- only used by
+      // `create` (update is `if false` below), so no shared-with-update
+      // field-set concern here.
       return data.keys().hasAll(['userId', 'title', 'currentStreak', 'targetValue', 'unit', 'level'])
+        && data.keys().hasOnly(['userId', 'title', 'currentStreak', 'targetValue', 'unit', 'level', 'lastCompletedAt'])
         && data.userId is string && data.userId.size() <= 128
         && data.title is string && data.title.size() <= 200
         && data.currentStreak == 0
@@ -293,7 +378,11 @@ service cloud.firestore {
     }
 
     function isValidDailyReview(data) {
+      // hasOnly() added (independent review, 2026-09-07) -- shared with
+      // `update` below, whose own hasOnly() already restricts to a subset
+      // of these same required fields, so no extra optional fields needed.
       return data.keys().hasAll(['userId', 'energyLevel', 'submittedAt', 'date'])
+        && data.keys().hasOnly(['userId', 'energyLevel', 'submittedAt', 'date'])
         && data.userId is string && data.userId.size() <= 128
         && (data.energyLevel is int || data.energyLevel is float)
         && data.submittedAt is string && data.submittedAt.size() <= 100
@@ -592,7 +681,7 @@ service cloud.firestore {
     // C. Goals collection
     match /goals/{goalId} {
       allow get: if isSignedIn() && isValidId(goalId) && resource.data.userId == request.auth.uid;
-      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow list: if isSignedIn() && request.query.limit <= 500 && resource.data.userId == request.auth.uid;
       allow create: if isSignedIn() && isValidId(goalId)
                     && request.resource.data.userId == request.auth.uid 
                     && isValidSmartGoal(request.resource.data);
@@ -612,7 +701,7 @@ service cloud.firestore {
       // cannot safely gate access to another user's private reflection content.
       allow get: if isSignedIn() && isValidId(reflectionId)
                  && resource.data.userId == request.auth.uid;
-      allow list: if isSignedIn()
+      allow list: if isSignedIn() && request.query.limit <= 500
                   && resource.data.userId == request.auth.uid;
       allow create: if isSignedIn() && isValidId(reflectionId) 
                     && request.resource.data.userId == request.auth.uid 
@@ -655,7 +744,16 @@ service cloud.firestore {
 
     // F. Reports
     match /reports/{reportId} {
-      allow create: if isSignedIn() && isValidId(reportId) && isValidReport(request.resource.data) && request.resource.data.reportedBy == request.auth.uid;
+      // 5s cooldown (independent review, 2026-09-07): this collection
+      // reaches the admin moderation queue (AdminPanel.tsx's unpaginated
+      // onSnapshot over the whole collection) exactly like
+      // deletions_feedback does, but had no rate limit at all, unlike every
+      // other collection here that costs moderation attention or reaches
+      // another person. Client batches this create with a
+      // rate_limits/{uid}.lastReportAt write (see App.tsx handleReportPost).
+      allow create: if isSignedIn() && isValidId(reportId) && isValidReport(request.resource.data)
+                    && request.resource.data.reportedBy == request.auth.uid
+                    && passesRateLimit('lastReportAt', duration.value(5, 's'));
       allow read, delete: if isAdmin();
     }
 
@@ -685,9 +783,33 @@ service cloud.firestore {
       // what that code's own `.exists()` check was written to see).
       allow get: if isSignedIn() && (!exists(/databases/$(database)/documents/friend_requests/$(requestId)) || resource.data.senderId == request.auth.uid || resource.data.receiverId == request.auth.uid);
       allow list: if isSignedIn() && request.query.limit <= 500 && (resource.data.senderId == request.auth.uid || resource.data.receiverId == request.auth.uid);
+      // 5s cooldown (independent review, 2026-09-07): reaches another
+      // person's account exactly like notifications do, but had no rate
+      // limit at all -- a target-scoped script could mass-send friend
+      // requests with nothing to slow it down. Client batches this create
+      // with a rate_limits/{uid}.lastFriendRequestAt write.
+      //
+      // receiverId != request.auth.uid blocks a self-request, which would
+      // otherwise let a user "accept" their own request below (the update
+      // rule's accepted-branch only checks receiverId == auth.uid, trivially
+      // true when sender==receiver) and produce a self-friendship record.
       allow create: if isSignedIn() && isValidId(requestId) && request.resource.data.senderId == request.auth.uid
+                    // hasOnly() added alongside the rate limit above
+                    // (independent review, 2026-09-07) -- this create rule
+                    // never closed its key set either, same gap as several
+                    // siblings in this file. Matches exactly what App.tsx's
+                    // handleSendFriendRequest writes.
+                    && request.resource.data.keys().hasOnly([
+                      'senderId', 'senderNickname', 'senderName', 'receiverId', 'receiverNickname', 'receiverName', 'status', 'createdAt'
+                    ])
+                    && (!request.resource.data.keys().hasAny(['senderNickname']) || (request.resource.data.senderNickname is string && request.resource.data.senderNickname.size() <= 50))
+                    && (!request.resource.data.keys().hasAny(['senderName']) || (request.resource.data.senderName is string && request.resource.data.senderName.size() <= 100))
+                    && (!request.resource.data.keys().hasAny(['receiverNickname']) || (request.resource.data.receiverNickname is string && request.resource.data.receiverNickname.size() <= 50))
+                    && (!request.resource.data.keys().hasAny(['receiverName']) || (request.resource.data.receiverName is string && request.resource.data.receiverName.size() <= 100))
                     && request.resource.data.receiverId is string && request.resource.data.receiverId.size() <= 128
-                    && request.resource.data.status == 'pending';
+                    && request.resource.data.receiverId != request.auth.uid
+                    && request.resource.data.status == 'pending'
+                    && passesRateLimit('lastFriendRequestAt', duration.value(5, 's'));
       // Split into two branches (independent review, 2026-09-07): the
       // combined `(sender || receiver) && status in [accepted, rejected]`
       // form let the SENDER of a request flip it to "accepted" themselves,
@@ -734,17 +856,27 @@ service cloud.firestore {
     // K. Daily Tasks collection
     match /daily_tasks/{taskId} {
       allow get: if isSignedIn() && resource.data.user_id == request.auth.uid;
-      allow list: if isSignedIn() && resource.data.user_id == request.auth.uid;
+      allow list: if isSignedIn() && request.query.limit <= 500 && resource.data.user_id == request.auth.uid;
       allow create: if isSignedIn() && request.resource.data.user_id == request.auth.uid && isValidDailyTask(request.resource.data);
+      // `id`/`user_id` removed from this hasOnly() (independent review,
+      // 2026-09-07): they used to stay in the allowed diff set with no
+      // further constraint, so an update could silently reassign a task's
+      // user_id to any value -- the owner check above only verifies the
+      // PRE-update owner, not that the new value still matches it. No
+      // client write path actually reaches this update rule today (grepped
+      // src/ and functions/src/: only reads exist), so this was a latent
+      // gap, not a live exploit, but the same pattern every sibling
+      // collection here (goals, reflections, dailyReviews) already gets
+      // right by excluding its own owner-id field from this list.
       allow update: if isSignedIn() && resource.data.user_id == request.auth.uid && isValidDailyTask(request.resource.data)
-                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['id', 'user_id', 'task_description', 'date', 'is_completed']);
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['task_description', 'date', 'is_completed']);
       allow delete: if isSignedIn() && resource.data.user_id == request.auth.uid;
     }
 
     // K2. Habits collection (audit C11)
     match /habits/{habitId} {
       allow get: if isSignedIn() && resource.data.userId == request.auth.uid;
-      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow list: if isSignedIn() && request.query.limit <= 500 && resource.data.userId == request.auth.uid;
       allow create: if isSignedIn() && isValidId(habitId) && request.resource.data.userId == request.auth.uid && isValidHabit(request.resource.data);
       // currentStreak/lastCompletedAt/level/targetValue used to be
       // client-writable here (only type-checked, not bounded) while
@@ -761,7 +893,7 @@ service cloud.firestore {
     // L. Notification Logs collection
     match /notification_logs/{logId} {
       allow get: if isSignedIn() && resource.data.user_id == request.auth.uid;
-      allow list: if isSignedIn() && resource.data.user_id == request.auth.uid;
+      allow list: if isSignedIn() && request.query.limit <= 500 && resource.data.user_id == request.auth.uid;
       allow create: if isSignedIn() && request.resource.data.user_id == request.auth.uid && isValidNotificationLog(request.resource.data);
       allow update: if isSignedIn() && resource.data.user_id == request.auth.uid && isValidNotificationLog(request.resource.data)
                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['opened']);
@@ -835,7 +967,7 @@ service cloud.firestore {
     // N. Daily Energy Reviews
     match /dailyReviews/{reviewId} {
       allow get: if isSignedIn() && resource.data.userId == request.auth.uid;
-      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow list: if isSignedIn() && request.query.limit <= 500 && resource.data.userId == request.auth.uid;
       allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid && isValidDailyReview(request.resource.data);
       allow update: if isSignedIn() && resource.data.userId == request.auth.uid && isValidDailyReview(request.resource.data)
                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['energyLevel', 'submittedAt', 'date']);
@@ -849,10 +981,14 @@ service cloud.firestore {
     match /rate_limits/{uid} {
       allow get: if isOwner(uid);
       allow create, update: if isOwner(uid)
-                    && request.resource.data.keys().hasOnly(['lastNotificationAt', 'lastPostAt', 'lastDeletionFeedbackAt'])
+                    && request.resource.data.keys().hasOnly([
+                      'lastNotificationAt', 'lastPostAt', 'lastDeletionFeedbackAt', 'lastReportAt', 'lastFriendRequestAt'
+                    ])
                     && (!request.resource.data.keys().hasAny(['lastNotificationAt']) || request.resource.data.lastNotificationAt == request.time)
                     && (!request.resource.data.keys().hasAny(['lastPostAt']) || request.resource.data.lastPostAt == request.time)
-                    && (!request.resource.data.keys().hasAny(['lastDeletionFeedbackAt']) || request.resource.data.lastDeletionFeedbackAt == request.time);
+                    && (!request.resource.data.keys().hasAny(['lastDeletionFeedbackAt']) || request.resource.data.lastDeletionFeedbackAt == request.time)
+                    && (!request.resource.data.keys().hasAny(['lastReportAt']) || request.resource.data.lastReportAt == request.time)
+                    && (!request.resource.data.keys().hasAny(['lastFriendRequestAt']) || request.resource.data.lastFriendRequestAt == request.time);
     }
   }
 }

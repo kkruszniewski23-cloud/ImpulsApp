@@ -593,6 +593,92 @@ describe("audit C16 -- write-rate-limiting for notifications/posts/deletions_fee
   });
 });
 
+function reportPayload(overrides: Record<string, unknown> = {}) {
+  return {
+    reportedBy: USER_A,
+    reporterId: USER_A,
+    reporterName: "User A",
+    reason: "spam",
+    explanation: "",
+    status: "pending",
+    postContent: "hi",
+    postAuthor: "User B",
+    reportedPostId: "post-1",
+    createdAt: new Date().toISOString(),
+    ...overrides,
+  };
+}
+
+function friendRequestPayload(overrides: Record<string, unknown> = {}) {
+  return {
+    senderId: USER_A,
+    senderNickname: "usera",
+    senderName: "User A",
+    receiverId: USER_B,
+    receiverNickname: "userb",
+    receiverName: "User B",
+    status: "pending",
+    createdAt: new Date().toISOString(),
+    ...overrides,
+  };
+}
+
+describe("independent review, 2026-09-07 -- rate limiting for reports/friend_requests, and other create-rule gaps", () => {
+  it("blocks a second report create within the 5s cooldown", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("rate_limits").doc(USER_A).set({ lastReportAt: new Date() });
+    });
+    await assertFails(asUser(USER_A).collection("reports").add(reportPayload()));
+  });
+
+  it("allows a report create once the cooldown has passed", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("rate_limits").doc(USER_A).set({ lastReportAt: new Date(Date.now() - 10000) });
+    });
+    await assertSucceeds(asUser(USER_A).collection("reports").add(reportPayload()));
+  });
+
+  it("rejects a report create padded with an unexpected extra field", async () => {
+    await assertFails(asUser(USER_A).collection("reports").add(reportPayload({ extraJunk: "x".repeat(100) })));
+  });
+
+  it("blocks a second friend_requests create within the 5s cooldown", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("rate_limits").doc(USER_A).set({ lastFriendRequestAt: new Date() });
+    });
+    await assertFails(
+      asUser(USER_A).collection("friend_requests").doc("req_a_to_b").set(friendRequestPayload())
+    );
+  });
+
+  it("allows a friend_requests create once the cooldown has passed", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("rate_limits").doc(USER_A).set({ lastFriendRequestAt: new Date(Date.now() - 10000) });
+    });
+    await assertSucceeds(
+      asUser(USER_A).collection("friend_requests").doc("req_a_to_b").set(friendRequestPayload())
+    );
+  });
+
+  it("blocks sending a friend request to yourself", async () => {
+    await assertFails(
+      asUser(USER_A)
+        .collection("friend_requests")
+        .doc("req_a_to_a")
+        .set(friendRequestPayload({ receiverId: USER_A }))
+    );
+  });
+
+  it("rejects a friend_requests create padded with an unexpected extra field", async () => {
+    await assertFails(
+      asUser(USER_A)
+        .collection("friend_requests")
+        .doc("req_a_to_b")
+        .set(friendRequestPayload({ extraJunk: "x".repeat(100) }))
+    );
+  });
+});
+
 describe("audit C10 -- post visibility (private/friends) was never enforced server-side", () => {
   it("blocks a non-friend from reading another user's private post", async () => {
     await seedPost("post-1", { authorId: USER_A, visibility: "private", audience: [USER_A] });
@@ -1125,6 +1211,22 @@ describe("audit B9/B10 -- duel status/winner/pool/logs were direct client writes
   it("still allows a participant to update the legacy progress sliders", async () => {
     await seedDuel("duel-1");
     await assertSucceeds(asUser(USER_A).collection("duels").doc("duel-1").update({ player1Progress: 40 }));
+  });
+
+  // independent review, 2026-09-07: DuelsScreen.tsx's progress slider used
+  // to write `updatedAt` alongside player1Progress/player2Progress, which
+  // this rule's hasOnly() doesn't allow -- every single slider update was
+  // silently rejected in production. Fixed client-side (the timestamp isn't
+  // needed for this cosmetic field); this test documents the exact failure
+  // mode so a future write path doesn't reintroduce it.
+  it("blocks a progress-slider update that also touches updatedAt", async () => {
+    await seedDuel("duel-1");
+    await assertFails(
+      asUser(USER_A)
+        .collection("duels")
+        .doc("duel-1")
+        .update({ player1Progress: 40, updatedAt: new Date().toISOString() })
+    );
   });
 
   it("blocks a participant from deleting an active duel to dodge a loss", async () => {

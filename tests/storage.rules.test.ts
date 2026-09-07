@@ -129,3 +129,16 @@ describe("audit C4 -- post_images/ was open to any signed-in user, unused by the
     await assertFails(asUser(USER_A).ref("post_images/whatever.jpg").getDownloadURL());
   });
 });
+
+describe("independent review, 2026-09-07 -- users/{uid}/** was open to unbounded, untyped uploads by the owner, unused by the app", () => {
+  it("blocks the owner from writing an arbitrary file under their own users/ path", async () => {
+    await assertFails(put(asUser(USER_A).ref(`users/${USER_A}/whatever.bin`), smallJpeg));
+  });
+
+  it("blocks the owner from reading their own users/ path", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await put(ctx.storage().ref(`users/${USER_A}/whatever.bin`), smallJpeg);
+    });
+    await assertFails(asUser(USER_A).ref(`users/${USER_A}/whatever.bin`).getDownloadURL());
+  });
+});
