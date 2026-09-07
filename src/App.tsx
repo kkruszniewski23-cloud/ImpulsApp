@@ -2992,12 +2992,24 @@ export default function App() {
             // stale, unactionable pending request on both sides. Doc ids are
             // deterministic (req_{senderId}_to_{receiverId}), so the reverse
             // doc's id can be built directly -- no extra query needed.
+            //
+            // Deletes rather than accepts it now (independent review,
+            // 2026-09-07): firestore.rules only lets a request's RECEIVER
+            // move it to "accepted" (closing a one-sided fake-friendship
+            // hole -- see that rule's own comment), and on the reverse doc
+            // I'm the SENDER, not the receiver. The friendship is already
+            // real via the doc just accepted above (recomputeFriendState
+            // unions either direction), so the reverse doc is now genuinely
+            // redundant -- deleting it (allowed to either party) achieves
+            // the same "stale pending request disappears" outcome as the
+            // old accept did, without needing a permission this account
+            // doesn't have.
             if (d.senderId) {
               const reverseReqRef = doc(db, "friend_requests", `req_${auth.currentUser.uid}_to_${d.senderId}`);
               try {
                 const reverseSnap = await getDoc(reverseReqRef);
                 if (reverseSnap.exists() && reverseSnap.data().status === "pending") {
-                  await updateDoc(reverseReqRef, { status: "accepted" });
+                  await deleteDoc(reverseReqRef);
                 }
               } catch (reverseErr) {
                 console.error("Failed to resolve reverse friend request:", reverseErr);

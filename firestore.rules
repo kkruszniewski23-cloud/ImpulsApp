@@ -676,9 +676,25 @@ service cloud.firestore {
       allow create: if isSignedIn() && isValidId(requestId) && request.resource.data.senderId == request.auth.uid
                     && request.resource.data.receiverId is string && request.resource.data.receiverId.size() <= 128
                     && request.resource.data.status == 'pending';
-      allow update: if isSignedIn() && isValidId(requestId) && (resource.data.senderId == request.auth.uid || resource.data.receiverId == request.auth.uid)
+      // Split into two branches (independent review, 2026-09-07): the
+      // combined `(sender || receiver) && status in [accepted, rejected]`
+      // form let the SENDER of a request flip it to "accepted" themselves,
+      // with no action from the receiver at all -- App.tsx's
+      // recomputeFriendState treats any status=="accepted" doc as a real
+      // friendship regardless of who set it, so this was a one-line path
+      // to a non-consensual "friendship" with any registered user (id
+      // known from registeredUsers), which duels/getFriendsDuelsFeed.ts and
+      // any other friend-scoped access now depends on being genuine.
+      // Rejecting (declining an incoming request, or cancelling one you
+      // sent -- handleRemoveFriend uses the same status for both) still
+      // has no such trust implication, so it stays available to either
+      // party.
+      allow update: if isSignedIn() && isValidId(requestId)
                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
-                    && request.resource.data.status in ['accepted', 'rejected'];
+                    && (
+                      (request.resource.data.status == 'accepted' && resource.data.receiverId == request.auth.uid)
+                      || (request.resource.data.status == 'rejected' && (resource.data.senderId == request.auth.uid || resource.data.receiverId == request.auth.uid))
+                    );
       allow delete: if isSignedIn() && isValidId(requestId) && (resource.data.senderId == request.auth.uid || resource.data.receiverId == request.auth.uid);
     }
 
@@ -755,19 +771,31 @@ service cloud.firestore {
       // could pull the entire collection in one shot. Matches the cap
       // already used on /users, /posts, /notifications.
       //
-      // Deliberately NOT scoped to participants the way `get` above now is
-      // (independent review, 2026-09-07): AdminPanel.tsx's dispute queue
-      // (`where("status","==","disputed")`, no player filter -- covered by
-      // the isAdmin() branch below) and DuelsScreen.tsx's "friends' duels"
-      // feed (`orderBy("updatedAt","desc"), limit(50)`, no player filter at
-      // all -- see that file's own comment: real friend-graph scoping needs
-      // a nickname->uid resolution layer that doesn't exist yet, tracked
-      // separately) both issue queries Firestore can't prove satisfy a
-      // player1Id/player2Id==uid condition from the query's own where()
-      // clauses, and would be rejected outright rather than merely
-      // filtered. This still bounds exposure to the 50-100 most recent
-      // duels per query rather than the whole collection.
-      allow list: if isSignedIn() && request.query.limit <= 100;
+      // Now actually scoped like `get` above (independent review,
+      // 2026-09-07) -- previously ANY signed-in caller could issue ANY
+      // duels query up to limit(100), participant or not (the comment here
+      // used to claim an "isAdmin() branch below" that never existed: even
+      // AdminPanel.tsx's admin-only dispute queue was reachable by a
+      // regular signed-in user replaying the same query by hand). Two
+      // client query shapes rely on this:
+      //   - DuelsScreen.tsx's "mine" query:
+      //     or(where("player1Id","==",uid), where("player2Id","==",uid)) --
+      //     satisfies the OR branch below directly.
+      //   - AdminPanel.tsx's dispute queue: where("status","==","disputed")
+      //     -- satisfies isAdmin(), which needs no matching where() clause
+      //     since it doesn't depend on resource.data at all.
+      // DuelsScreen.tsx's old "friends' duels" feed (orderBy("updatedAt"),
+      // limit(50), no player filter) is GONE, not just capped: it never
+      // was actually friend-scoped (it showed the 50 most recently updated
+      // duels app-wide, mislabeled "Pojedynki Twoich Znajomych"), and
+      // Firestore can't prove a `list` satisfies "one participant is a
+      // friend of the caller" from the query's own where() clauses -- that
+      // fact lives in a separate collection (friend_requests) with no way
+      // for this rule to join against it per-result. Moved server-side
+      // instead: functions/src/getFriendsDuelsFeed.ts (Admin SDK, does the
+      // real friend_requests join, bypasses this rule entirely).
+      allow list: if isSignedIn() && request.query.limit <= 100
+                  && (isAdmin() || resource.data.player1Id == request.auth.uid || resource.data.player2Id == request.auth.uid);
       // Client creation is gone (audit B11/B12): the old direct addDoc()
       // deducted the challenger's stake and created the duel as two separate,
       // uncoordinated writes (no rollback if the second failed), and the old

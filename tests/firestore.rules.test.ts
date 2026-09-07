@@ -843,6 +843,34 @@ describe("audit C12 -- friend_requests get/list/update had no filter or allowlis
   });
 });
 
+describe("audit (independent review, 2026-09-07) -- friend_requests can no longer be self-accepted by the sender", () => {
+  // App.tsx's recomputeFriendState treats any status=="accepted" doc as a
+  // real friendship regardless of who set it -- before this fix, the
+  // sender of a request could flip it to "accepted" themselves with no
+  // action from the receiver at all, forcing a non-consensual "friendship"
+  // (and everything downstream that trusts it, e.g. getFriendsDuelsFeed)
+  // with any registered user.
+  it("blocks the sender from unilaterally accepting their own outgoing request", async () => {
+    await seedFriendRequest("req-1");
+    await assertFails(asUser(USER_A).collection("friend_requests").doc("req-1").update({ status: "accepted" }));
+  });
+
+  it("still allows the receiver to accept", async () => {
+    await seedFriendRequest("req-1");
+    await assertSucceeds(asUser(USER_B).collection("friend_requests").doc("req-1").update({ status: "accepted" }));
+  });
+
+  it("still allows the sender to cancel their own outgoing request (reject)", async () => {
+    await seedFriendRequest("req-1");
+    await assertSucceeds(asUser(USER_A).collection("friend_requests").doc("req-1").update({ status: "rejected" }));
+  });
+
+  it("still allows the receiver to decline an incoming request (reject)", async () => {
+    await seedFriendRequest("req-1");
+    await assertSucceeds(asUser(USER_B).collection("friend_requests").doc("req-1").update({ status: "rejected" }));
+  });
+});
+
 describe("audit (post-merge review finding #13) -- users/{userId}/timeline removed entirely (confirmed dead code, nothing ever read it)", () => {
   it("blocks a non-owner from reading another user's timeline", async () => {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
@@ -1146,6 +1174,54 @@ describe("audit (independent review, 2026-09-07) -- duels get() is scoped to par
     await seedDuel("duel-1");
     await assertSucceeds(
       asEmail("admin-uid", "k.kruszniewski23@gmail.com", true).collection("duels").doc("duel-1").get()
+    );
+  });
+});
+
+describe("audit (independent review, 2026-09-07) -- duels list() is now scoped like get(), not just capped", () => {
+  // Previously `allow list: if isSignedIn() && request.query.limit <= 100`
+  // -- any signed-in caller could issue ANY duels query up to that limit,
+  // participant or not. DuelsScreen.tsx's old "friends' duels" feed
+  // (orderBy("updatedAt","desc"), limit(50), no player filter) exploited
+  // exactly this, despite its "Pojedynki Twoich Znajomych" label -- it was
+  // never actually friend-scoped. That feed now goes through
+  // functions/src/getFriendsDuelsFeed.ts (Admin SDK) instead of a client
+  // query, so this rule can finally require what `get` already does.
+  it("still allows the or()-combined 'my duels' query shape (DuelsScreen.tsx)", async () => {
+    await seedDuel("duel-1");
+    const { query, collection: coll, or: orFilter, where, limit, getDocs } = await import("firebase/firestore");
+    await assertSucceeds(
+      getDocs(
+        query(coll(asUser(USER_A), "duels"), orFilter(where("player1Id", "==", USER_A), where("player2Id", "==", USER_A)), limit(100))
+      )
+    );
+  });
+
+  it("still allows an admin's dispute queue query (AdminPanel.tsx)", async () => {
+    await seedDuel("duel-1", { status: "disputed" });
+    const { query, collection: coll, where, limit, getDocs } = await import("firebase/firestore");
+    await assertSucceeds(
+      getDocs(query(coll(asEmail("admin-uid", "k.kruszniewski23@gmail.com", true), "duels"), where("status", "==", "disputed"), limit(100)))
+    );
+  });
+
+  it("blocks a non-admin's dispute queue query -- same query, no admin claim", async () => {
+    await seedDuel("duel-1", { status: "disputed" });
+    const { query, collection: coll, where, limit, getDocs } = await import("firebase/firestore");
+    await assertFails(getDocs(query(coll(asUser("user-c"), "duels"), where("status", "==", "disputed"), limit(100))));
+  });
+
+  it("blocks the old unscoped 'friends' duels' feed query shape -- no longer allowed at all", async () => {
+    await seedDuel("duel-1");
+    const { query, collection: coll, orderBy, limit, getDocs } = await import("firebase/firestore");
+    await assertFails(getDocs(query(coll(asUser("user-c"), "duels"), orderBy("updatedAt", "desc"), limit(50))));
+  });
+
+  it("still allows ProfileView.tsx's completed-duels-as-player1 query (an extra AND'd where on top of the OR branch)", async () => {
+    await seedDuel("duel-1", { status: "completed" });
+    const { query, collection: coll, where, limit, getDocs } = await import("firebase/firestore");
+    await assertSucceeds(
+      getDocs(query(coll(asUser(USER_A), "duels"), where("player1Id", "==", USER_A), where("status", "==", "completed"), limit(100)))
     );
   });
 });

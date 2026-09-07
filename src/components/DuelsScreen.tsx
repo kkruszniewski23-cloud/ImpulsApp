@@ -26,7 +26,6 @@ import {
   query,
   where,
   or,
-  orderBy,
   onSnapshot,
   doc,
   updateDoc,
@@ -147,27 +146,28 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
       setLoading(false);
     });
 
-    // "Friends' duels" feed: properly scoping this to actual friends would
-    // need a nickname -> uid resolution layer (friendsList here is
-    // nicknames, not uids -- see audit I4), which is a separate piece of
-    // work. In the meantime this is capped to the 50 most recently updated
-    // duels among everyone else's, instead of the entire collection
-    // unbounded, so cost/exposure no longer scales with the whole user base.
-    const friendsQuery = query(duelsRef, orderBy("updatedAt", "desc"), limit(50));
-    const unsubscribeFriends = onSnapshot(friendsQuery, (snapshot) => {
-      const friends: FirestoreDuel[] = [];
-      snapshot.forEach((docSnap) => {
-        const d = { id: docSnap.id, ...docSnap.data() } as FirestoreDuel;
-        if (d.player1Id !== uid && d.player2Id !== uid) friends.push(d);
+    // "Friends' duels" feed: used to be orderBy("updatedAt","desc"),
+    // limit(50) with no player filter at all -- despite the "Pojedynki
+    // Twoich Znajomych" label, that showed the 50 most recently updated
+    // duels app-wide, not actual friends (independent review,
+    // 2026-09-07). Real friend-scoping isn't expressible as a client
+    // Firestore query (see firestore.rules' duels `list` rule comment), so
+    // this now calls a Cloud Function that does the friend_requests join
+    // server-side under the Admin SDK. Trade-off: fetch-on-demand instead
+    // of realtime -- refetches on mount only, unlike the "my duels"
+    // listener above.
+    const callGetFriendsDuelsFeed = httpsCallable(functions, "getFriendsDuelsFeed");
+    callGetFriendsDuelsFeed()
+      .then((response) => {
+        const result = response.data as { duels: FirestoreDuel[] };
+        setFriendsDuels(result.duels || []);
+      })
+      .catch((error) => {
+        handleFirestoreError(error, OperationType.GET, "getFriendsDuelsFeed");
       });
-      setFriendsDuels(friends);
-    }, (error) => {
-      handleFirestoreError(error, OperationType.GET, "duels");
-    });
 
     return () => {
       unsubscribeMine();
-      unsubscribeFriends();
     };
   }, []);
 
