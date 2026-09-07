@@ -272,14 +272,23 @@ service cloud.firestore {
     // already has full Firestore sync code for it (onSnapshot/setDoc/
     // updateDoc), it just never actually worked, so habit data only ever
     // survived in localStorage (dc_habits) and reset on every new device.
+    // Only ever invoked from the habits `create` rule now (update is
+    // `if false` below) -- currentStreak/level are pinned to their only
+    // legitimate starting values (independent review, 2026-09-07). Without
+    // this, a client could `create` a habit with e.g. currentStreak: 700
+    // directly -- the exact exploit completeHabitAction.ts's own header
+    // comment describes as closed, just moved from `update` to `create`,
+    // since completeHabitAction's `levelup` action trusts habits.currentStreak
+    // read from Firestore (readyForLevelUp = streak % 14 == 0) without
+    // knowing how that document came to exist.
     function isValidHabit(data) {
       return data.keys().hasAll(['userId', 'title', 'currentStreak', 'targetValue', 'unit', 'level'])
         && data.userId is string && data.userId.size() <= 128
         && data.title is string && data.title.size() <= 200
-        && data.currentStreak is int
+        && data.currentStreak == 0
         && (data.targetValue is int || data.targetValue is float)
         && data.unit is string && data.unit.size() <= 50
-        && data.level is int
+        && data.level == 1
         && (!data.keys().hasAny(['lastCompletedAt']) || data.lastCompletedAt == null || data.lastCompletedAt is string);
     }
 

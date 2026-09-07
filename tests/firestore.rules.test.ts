@@ -728,6 +728,31 @@ describe("audit C11 -- habits collection had no rules match block at all (always
     );
   });
 
+  // currentStreak/level were only type-checked at create (isValidHabit),
+  // not bounded to their actual starting values -- a client could `create`
+  // a habit with e.g. currentStreak: 700 directly, then immediately call
+  // completeHabitAction's "levelup" action (which trusts this same field)
+  // to claim XP without ever completing anything (independent review,
+  // 2026-09-07 -- the exploit this session's habits `update: if false`
+  // fix was meant to close, just moved to `create` instead).
+  it("blocks creating a habit with a non-zero currentStreak (independent review)", async () => {
+    await assertFails(
+      asUser(USER_A)
+        .collection("habits")
+        .doc("habit-1")
+        .set({ userId: USER_A, title: "x", currentStreak: 700, targetValue: 15, unit: "minut", level: 1 })
+    );
+  });
+
+  it("blocks creating a habit with a level other than 1", async () => {
+    await assertFails(
+      asUser(USER_A)
+        .collection("habits")
+        .doc("habit-1")
+        .set({ userId: USER_A, title: "x", currentStreak: 0, targetValue: 15, unit: "minut", level: 5 })
+    );
+  });
+
   // currentStreak/lastCompletedAt used to be client-writable here (audit
   // C11) -- but they were also the only "proof" awardRewardXp checked
   // before crediting habit-completion XP, so a client could fabricate
