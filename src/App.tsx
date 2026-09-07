@@ -27,7 +27,7 @@ import { markAppOpened } from "./utils/notificationsService";
 import { requestPushPermission, persistPushDenial } from "./utils/pushNotificationUtils";
 import { getWeekKey, getWarsawMonthKey, getWarsawDayKey, isGoldenDayForUser } from "./utils/dateUtils";
 import { clearAvatarCache } from "./utils/imageCache";
-import { UserPreferences, UserStats, Challenge, FeedPost, Badge, SmartGoal, GoalStep, DailyReflection, InAppNotification, Habit, RewardXpReason, RewardXpProof } from "./types";
+import { UserPreferences, UserStats, Challenge, FeedPost, Badge, SmartGoal, GoalStep, DailyReflection, InAppNotification, Habit, RewardXpReason, RewardXpProof, CompleteHabitActionResult } from "./types";
 import { checkBadgeUnlocks } from "./domain/badges";
 import { applyMainXp } from "./domain/xp";
 import { buildSessionFromUserData } from "./domain/session";
@@ -84,8 +84,6 @@ const PRIVACY_POLICY_VERSION = "2026-07-08";
 // handleAwardXp) -- the server looks up its own XP amount per reason; this
 // table only drives this client's optimistic UI update.
 const REWARD_XP: Record<RewardXpReason, number> = {
-  habit_complete: 15,
-  habit_levelup: 50,
   daily_review: 20,
   pomodoro_session: 10
 };
@@ -3676,139 +3674,122 @@ export default function App() {
     }
   }, [triggerAlert]);
 
-  // Habit Tracking and Progressive Overload Management
+  // Habit Tracking and Progressive Overload Management. currentStreak/
+  // lastCompletedAt/level/targetValue are no longer client-writable
+  // (firestore.rules, independent review 2026-09-07) -- they used to be
+  // direct updateDoc() writes here, "proven" to awardRewardXp only by
+  // reading those same client-writable fields back, which meant the proof
+  // could be fabricated (write any currentStreak/lastCompletedAt directly,
+  // then claim XP for it repeatedly). All three actions below now call
+  // functions/src/completeHabitAction.ts, the only path that can advance
+  // those fields, and reconcile local state with its authoritative result
+  // instead of writing a client-guessed value directly.
   const handleCompleteHabit = useCallback(async (habitId: string) => {
-    // audit finding #18: read from current `habits` state directly instead
-    // of a variable assigned inside the setHabits updater below and read
-    // right after -- that assignment isn't guaranteed to have run yet by
-    // the time this line executes, so the toast always showed "" (same
-    // stale-read pattern as findings #1/#2, but only cosmetic here).
+    if (!auth.currentUser) return;
     const completedHabitTitle = habits.find(h => h.id === habitId)?.title ?? "";
+    const previousHabits = habits;
+    const previousStats = stats;
+
     setHabits(prev => {
-      const updated = prev.map(h => {
-        if (h.id === habitId) {
-          const nextStreak = h.currentStreak + 1;
-          return {
-            ...h,
-            currentStreak: nextStreak,
-            lastCompletedAt: new Date().toISOString()
-          };
-        }
-        return h;
-      });
+      const updated = prev.map(h => h.id === habitId
+        ? { ...h, currentStreak: h.currentStreak + 1, lastCompletedAt: new Date().toISOString() }
+        : h);
       localStorage.setItem("dc_habits", JSON.stringify(updated));
       return updated;
     });
-
     triggerAlert(`Nawyk "${completedHabitTitle}" zaliczony na dziś! +15 XP ⚡`);
 
-    if (auth.currentUser) {
-      try {
-        const habitRef = doc(db, "habits", habitId);
-        const habitSnap = await getDoc(habitRef);
-        if (habitSnap.exists()) {
-          const data = habitSnap.data();
-          const nextStreak = (data.currentStreak || 0) + 1;
-          await updateDoc(habitRef, {
-            currentStreak: nextStreak,
-            lastCompletedAt: new Date().toISOString()
-          });
-          // Award XP only after the habit doc's lastCompletedAt genuinely
-          // reflects today -- awardRewardXp (post-merge review finding #7)
-          // now checks that server-side before crediting anything, so this
-          // must run after the write above completes, not before.
-          handleAwardXp("habit_complete", { habitId });
-        }
-      } catch (err) {
-        console.error("Error completing habit:", err);
+    try {
+      const callCompleteHabitAction = httpsCallable(functions, "completeHabitAction");
+      const response = await callCompleteHabitAction({ habitId, action: "complete" });
+      const result = response.data as CompleteHabitActionResult;
+      setHabits(prev => {
+        const updated = prev.map(h => h.id === habitId ? { ...h, ...result.habit } : h);
+        localStorage.setItem("dc_habits", JSON.stringify(updated));
+        return updated;
+      });
+      if (result.user) {
+        setStats(prev => ({ ...prev, ...result.user }));
+        setUser(prev => prev ? { ...prev, weeklyXp: result.user!.weeklyXp, lastXpUpdateWeek: result.user!.lastXpUpdateWeek } : null);
       }
+    } catch (err) {
+      console.error("Error completing habit:", err);
+      setHabits(previousHabits);
+      localStorage.setItem("dc_habits", JSON.stringify(previousHabits));
+      setStats(previousStats);
+      triggerAlert("Nie udało się zaliczyć nawyku. Spróbuj ponownie.");
     }
-  }, [habits, triggerAlert, handleAwardXp]);
+  }, [habits, stats, triggerAlert]);
 
   const handleLevelUpHabit = useCallback(async (habitId: string) => {
-    // audit finding #18: same fix as handleCompleteHabit above -- read from
-    // current `habits` state before the setHabits call, not from a variable
-    // assigned inside its updater.
+    if (!auth.currentUser) return;
     const currentHabit = habits.find(h => h.id === habitId);
     const habitTitle = currentHabit?.title ?? "";
     const nextLevel = (currentHabit?.level ?? 1) + 1;
+    const previousHabits = habits;
+    const previousStats = stats;
+
     setHabits(prev => {
-      const updated = prev.map(h => {
-        if (h.id === habitId) {
-          return {
-            ...h,
-            level: nextLevel,
-            targetValue: Math.round(h.targetValue * 1.1),
-            currentStreak: 0 // Start streak fresh on new difficulty level
-          };
-        }
-        return h;
-      });
+      const updated = prev.map(h => h.id === habitId
+        ? { ...h, level: nextLevel, targetValue: Math.round(h.targetValue * 1.1), currentStreak: 0 }
+        : h);
       localStorage.setItem("dc_habits", JSON.stringify(updated));
       return updated;
     });
-
-    // Award bonus XP for level-up -- awaited and run BEFORE the Firestore
-    // update below resets currentStreak to 0: awardRewardXp (post-merge
-    // review finding #7) validates the reward against the habit doc's real,
-    // still-pre-reset currentStreak server-side, so the reset write must not
-    // land first (it would otherwise race the Cloud Function's own read and
-    // could make a legitimate milestone read as streak 0 and get rejected).
-    await handleAwardXp("habit_levelup", { habitId });
     triggerAlert(`Gratulacje! Nawyk "${habitTitle}" wszedł na Poziom ${nextLevel}! Cel wzrósł o 10%. +50 XP bonusu! 🚀🎯`);
 
-    if (auth.currentUser) {
-      try {
-        const habitRef = doc(db, "habits", habitId);
-        const habitSnap = await getDoc(habitRef);
-        if (habitSnap.exists()) {
-          const data = habitSnap.data();
-          await updateDoc(habitRef, {
-            level: (data.level || 1) + 1,
-            targetValue: Math.round((data.targetValue || 10) * 1.1),
-            currentStreak: 0
-          });
-        }
-      } catch (err) {
-        console.error("Error leveling up habit:", err);
+    try {
+      const callCompleteHabitAction = httpsCallable(functions, "completeHabitAction");
+      const response = await callCompleteHabitAction({ habitId, action: "levelup" });
+      const result = response.data as CompleteHabitActionResult;
+      setHabits(prev => {
+        const updated = prev.map(h => h.id === habitId ? { ...h, ...result.habit } : h);
+        localStorage.setItem("dc_habits", JSON.stringify(updated));
+        return updated;
+      });
+      if (result.user) {
+        setStats(prev => ({ ...prev, ...result.user }));
+        setUser(prev => prev ? { ...prev, weeklyXp: result.user!.weeklyXp, lastXpUpdateWeek: result.user!.lastXpUpdateWeek } : null);
       }
+    } catch (err) {
+      console.error("Error leveling up habit:", err);
+      setHabits(previousHabits);
+      localStorage.setItem("dc_habits", JSON.stringify(previousHabits));
+      setStats(previousStats);
+      triggerAlert("Nie udało się przeprowadzić awansu poziomu. Spróbuj ponownie.");
     }
-  }, [habits, triggerAlert, handleAwardXp]);
+  }, [habits, stats, triggerAlert]);
 
   const handleKeepCurrentHabit = useCallback(async (habitId: string) => {
-    let habitTitle = "";
+    if (!auth.currentUser) return;
+    const habitTitle = habits.find(h => h.id === habitId)?.title ?? "";
+    const previousHabits = habits;
+
     setHabits(prev => {
-      const updated = prev.map(h => {
-        if (h.id === habitId) {
-          habitTitle = h.title;
-          return {
-            ...h,
-            currentStreak: h.currentStreak + 1 // Advance streak to 15 to silence prompt and preserve progress
-          };
-        }
-        return h;
-      });
+      const updated = prev.map(h => h.id === habitId
+        ? { ...h, currentStreak: h.currentStreak + 1 } // Advance streak to 15 to silence prompt and preserve progress
+        : h);
       localStorage.setItem("dc_habits", JSON.stringify(updated));
       return updated;
     });
-
     triggerAlert(`Wybrałeś pozostanie przy obecnej trudności dla "${habitTitle}". Kontynuuj wspaniałą serię! 💪`);
 
-    if (auth.currentUser) {
-      try {
-        const habitRef = doc(db, "habits", habitId);
-        const habitSnap = await getDoc(habitRef);
-        if (habitSnap.exists()) {
-          const data = habitSnap.data();
-          await updateDoc(habitRef, {
-            currentStreak: (data.currentStreak || 0) + 1
-          });
-        }
-      } catch (err) {
-        console.error("Error keeping current habit:", err);
-      }
+    try {
+      const callCompleteHabitAction = httpsCallable(functions, "completeHabitAction");
+      const response = await callCompleteHabitAction({ habitId, action: "keep" });
+      const result = response.data as CompleteHabitActionResult;
+      setHabits(prev => {
+        const updated = prev.map(h => h.id === habitId ? { ...h, ...result.habit } : h);
+        localStorage.setItem("dc_habits", JSON.stringify(updated));
+        return updated;
+      });
+    } catch (err) {
+      console.error("Error keeping current habit:", err);
+      setHabits(previousHabits);
+      localStorage.setItem("dc_habits", JSON.stringify(previousHabits));
+      triggerAlert("Nie udało się zapisać wyboru. Spróbuj ponownie.");
     }
-  }, [triggerAlert]);
+  }, [habits, triggerAlert]);
 
   // audit (post-merge review, finding #8): this used to swallow a failed
   // createPost/fanOutPostToTimelines call with only a console.error -- no

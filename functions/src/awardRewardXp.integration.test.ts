@@ -47,25 +47,6 @@ async function getUser(id: string) {
   return snap.data()!;
 }
 
-async function seedHabit(userId: string, overrides: Record<string, unknown> = {}) {
-  const id = freshId("habit");
-  await db.collection("habits").doc(id).set({
-    userId,
-    title: "Test Habit",
-    currentStreak: 0,
-    targetValue: 10,
-    unit: "min",
-    level: 1,
-    ...overrides,
-  });
-  return id;
-}
-
-async function getHabit(id: string) {
-  const snap = await db.collection("habits").doc(id).get();
-  return snap.data()!;
-}
-
 function callableRequest<T>(data: T, uid: string): CallableRequest<T> {
   return {
     data,
@@ -85,107 +66,10 @@ beforeAll(async () => {
   }
 });
 
-describe("awardRewardXp -- habit_complete", () => {
-  it("credits XP when the habit's own lastCompletedAt is genuinely today", async () => {
-    const uid = await seedUser({ level: 1, xp: 0 });
-    const habitId = await seedHabit(uid, { lastCompletedAt: new Date().toISOString() });
-
-    const result = await awardRewardXp.run(callableRequest({ reason: "habit_complete", habitId }, uid));
-    expect(result.xp).toBe(15);
-
-    const user = await getUser(uid);
-    expect(toTotalXp(user.level, user.xp)).toBe(15);
-    const habit = await getHabit(habitId);
-    expect(habit.xpAwardedForCompletionOn).toBe(getWarsawDayKey());
-  });
-
-  it("rejects a claim when the habit was not actually completed today", async () => {
-    const uid = await seedUser();
-    const habitId = await seedHabit(uid, { lastCompletedAt: null });
-    await expect(
-      awardRewardXp.run(callableRequest({ reason: "habit_complete", habitId }, uid))
-    ).rejects.toThrow(/nie został dziś ukończony/);
-  });
-
-  it("blocks a second claim for the same day's completion (no double payout)", async () => {
-    const uid = await seedUser({ level: 1, xp: 0 });
-    const habitId = await seedHabit(uid, { lastCompletedAt: new Date().toISOString() });
-
-    await awardRewardXp.run(callableRequest({ reason: "habit_complete", habitId }, uid));
-    await expect(
-      awardRewardXp.run(callableRequest({ reason: "habit_complete", habitId }, uid))
-    ).rejects.toThrow(/już przyznana/);
-
-    const user = await getUser(uid);
-    expect(toTotalXp(user.level, user.xp)).toBe(15); // unchanged by the second, rejected call
-  });
-
-  it("rejects a habit that belongs to a different user", async () => {
-    const owner = await seedUser();
-    const attacker = await seedUser();
-    const habitId = await seedHabit(owner, { lastCompletedAt: new Date().toISOString() });
-    await expect(
-      awardRewardXp.run(callableRequest({ reason: "habit_complete", habitId }, attacker))
-    ).rejects.toThrow(/nie należy do Ciebie/);
-  });
-
-  it("rejects a call with no habitId at all", async () => {
-    const uid = await seedUser();
-    await expect(
-      awardRewardXp.run(callableRequest({ reason: "habit_complete" }, uid))
-    ).rejects.toThrow(/Brak habitId/);
-  });
-
-  it("rejects a nonexistent habit", async () => {
-    const uid = await seedUser();
-    await expect(
-      awardRewardXp.run(callableRequest({ reason: "habit_complete", habitId: "no-such-habit" }, uid))
-    ).rejects.toThrow(/Nie znaleziono nawyku/);
-  });
-});
-
-describe("awardRewardXp -- habit_levelup", () => {
-  it("credits XP at a genuine 14-day milestone", async () => {
-    const uid = await seedUser({ level: 1, xp: 0 });
-    const habitId = await seedHabit(uid, { currentStreak: 14 });
-
-    const result = await awardRewardXp.run(callableRequest({ reason: "habit_levelup", habitId }, uid));
-    expect(result.xp).toBe(50);
-    const habit = await getHabit(habitId);
-    expect(habit.xpAwardedForLevelupAtStreak).toBe(14);
-  });
-
-  it("rejects a streak that isn't a multiple of 14", async () => {
-    const uid = await seedUser();
-    const habitId = await seedHabit(uid, { currentStreak: 10 });
-    await expect(
-      awardRewardXp.run(callableRequest({ reason: "habit_levelup", habitId }, uid))
-    ).rejects.toThrow(/nie osiągnął progu/);
-  });
-
-  it("rejects streak 0 even though 0 % 14 === 0", async () => {
-    const uid = await seedUser();
-    const habitId = await seedHabit(uid, { currentStreak: 0 });
-    await expect(
-      awardRewardXp.run(callableRequest({ reason: "habit_levelup", habitId }, uid))
-    ).rejects.toThrow(/nie osiągnął progu/);
-  });
-
-  it("blocks a second claim for the same milestone, but allows the next one", async () => {
-    const uid = await seedUser({ level: 1, xp: 0 });
-    const habitId = await seedHabit(uid, { currentStreak: 14 });
-
-    await awardRewardXp.run(callableRequest({ reason: "habit_levelup", habitId }, uid));
-    await expect(
-      awardRewardXp.run(callableRequest({ reason: "habit_levelup", habitId }, uid))
-    ).rejects.toThrow(/już przyznana/);
-
-    // A later, genuinely new milestone (28) on the same habit must still work.
-    await db.collection("habits").doc(habitId).update({ currentStreak: 28 });
-    const result = await awardRewardXp.run(callableRequest({ reason: "habit_levelup", habitId }, uid));
-    expect(result.xp).toBe(100); // 50 (first milestone) + 50 (second)
-  });
-});
+// habit_complete/habit_levelup used to be tested here -- moved to
+// completeHabitAction.integration.test.ts along with the fields they
+// covered (independent review, 2026-09-07: those reasons were removed from
+// this function entirely, see awardRewardXp.ts's header comment).
 
 describe("awardRewardXp -- daily_review", () => {
   async function seedReview(userId: string, reviewDate: string, overrides: Record<string, unknown> = {}) {

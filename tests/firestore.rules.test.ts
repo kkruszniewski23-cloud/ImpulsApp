@@ -728,9 +728,16 @@ describe("audit C11 -- habits collection had no rules match block at all (always
     );
   });
 
-  it("allows the owner to update currentStreak/lastCompletedAt", async () => {
+  // currentStreak/lastCompletedAt used to be client-writable here (audit
+  // C11) -- but they were also the only "proof" awardRewardXp checked
+  // before crediting habit-completion XP, so a client could fabricate
+  // either value directly and claim unlimited XP for it (independent
+  // review, 2026-09-07). Habit updates are now Cloud-Function-only
+  // (functions/src/completeHabitAction.ts, Admin SDK, bypasses these
+  // rules); nothing is left for a client `update` to legitimately do.
+  it("blocks the owner from updating currentStreak/lastCompletedAt directly (must go through completeHabitAction)", async () => {
     await seedHabit("habit-1");
-    await assertSucceeds(
+    await assertFails(
       asUser(USER_A).collection("habits").doc("habit-1").update({ currentStreak: 1, lastCompletedAt: new Date().toISOString() })
     );
   });
@@ -1094,6 +1101,30 @@ describe("audit B9/B10 -- duel status/winner/pool/logs were direct client writes
   });
 });
 
+describe("audit (independent review, 2026-09-07) -- duels get() is scoped to participants", () => {
+  it("allows player1 to get their own duel", async () => {
+    await seedDuel("duel-1");
+    await assertSucceeds(asUser(USER_A).collection("duels").doc("duel-1").get());
+  });
+
+  it("allows player2 to get their own duel", async () => {
+    await seedDuel("duel-1");
+    await assertSucceeds(asUser(USER_B).collection("duels").doc("duel-1").get());
+  });
+
+  it("blocks a non-participant from getting an arbitrary duel by id (stakes/proof exposure)", async () => {
+    await seedDuel("duel-1");
+    await assertFails(asUser("user-c").collection("duels").doc("duel-1").get());
+  });
+
+  it("still allows an admin to get any duel (AdminPanel dispute resolution)", async () => {
+    await seedDuel("duel-1");
+    await assertSucceeds(
+      asEmail("admin-uid", "k.kruszniewski23@gmail.com", true).collection("duels").doc("duel-1").get()
+    );
+  });
+});
+
 async function seedReflection(id: string, data: Record<string, unknown> = {}) {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     await ctx
@@ -1293,5 +1324,37 @@ describe("audit (post-merge review finding #12) -- nickname reservations are ato
         note: "trying to sneak in an extra field",
       })
     );
+  });
+});
+
+describe("audit (independent review, 2026-09-07) -- users/{uid} create now cross-checks the nickname reservation", () => {
+  const base = { name: "x", level: 1, xp: 0, streak: 0, completedCount: 0 };
+
+  it("allows creating an account with a nicknameLowercase the caller actually reserved first", async () => {
+    await assertSucceeds(
+      asUser(USER_A).collection("nicknames").doc("kowalski").set({ uid: USER_A, createdAt: new Date().toISOString() })
+    );
+    await assertSucceeds(
+      asUser(USER_A).collection("users").doc(USER_A).set({ ...base, nickname: "Kowalski", nicknameLowercase: "kowalski" })
+    );
+  });
+
+  it("blocks setting nicknameLowercase directly, skipping the reservation entirely (the finding #12 fix only protected the nicknames collection, not this doc)", async () => {
+    await assertFails(
+      asUser(USER_A).collection("users").doc(USER_A).set({ ...base, nickname: "Kowalski", nicknameLowercase: "kowalski" })
+    );
+  });
+
+  it("blocks setting a nicknameLowercase someone else already reserved", async () => {
+    await assertSucceeds(
+      asUser(USER_B).collection("nicknames").doc("kowalski").set({ uid: USER_B, createdAt: new Date().toISOString() })
+    );
+    await assertFails(
+      asUser(USER_A).collection("users").doc(USER_A).set({ ...base, nickname: "Kowalski", nicknameLowercase: "kowalski" })
+    );
+  });
+
+  it("still allows creating an account with no nickname at all", async () => {
+    await assertSucceeds(asUser(USER_A).collection("users").doc(USER_A).set(base));
   });
 });

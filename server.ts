@@ -1209,14 +1209,6 @@ app.post("/api/password-reset", async (req, res) => {
     message: "Jeśli podane dane są poprawne, wysłaliśmy link do zresetowania hasła na powiązany adres e-mail."
   });
 
-  // Per-email cooldown, checked after the generic-response helper exists above
-  // so a rate-limited request looks identical to a normal one either way.
-  const lastSentForEmail = passwordResetLastSentByEmail.get(cleanEmail);
-  if (lastSentForEmail && nowTs - lastSentForEmail < PASSWORD_RESET_EMAIL_COOLDOWN_MS) {
-    console.warn(`[PASSWORD-RESET] Cooldown active for ${cleanEmail}, not resending.`);
-    return genericSuccess();
-  }
-
   try {
     const firestore = getFirestoreInstance();
     if (!firestore) {
@@ -1227,22 +1219,38 @@ app.post("/api/password-reset", async (req, res) => {
     const usersRef = firestore.collection("users");
     const snapshot = await usersRef.where("nicknameLowercase", "==", cleanNickname).get();
 
-    if (snapshot.empty) {
-      console.warn(`[PASSWORD-RESET] Attempt for unknown nickname: ${cleanNickname}`);
-      return genericSuccess();
-    }
+    // audit (independent review, 2026-09-07): always follow up with a
+    // second Firestore read, even for an unknown nickname (a throwaway
+    // doc lookup that will simply miss) -- otherwise "unknown nickname"
+    // (1 read) is distinguishable by timing from "nickname exists" (2
+    // reads) regardless of anything else this endpoint does, reopening a
+    // smaller version of the same enumeration gap audit finding #26 was
+    // meant to close.
+    const uid = snapshot.empty ? cleanNickname : snapshot.docs[0].id;
+    const userData = snapshot.empty ? null : snapshot.docs[0].data();
 
-    // 2. We found the user public profile, now retrieve the UID
-    const uid = snapshot.docs[0].id;
-    const userData = snapshot.docs[0].data();
-
-    // 3. Fetch the private subcollection document /users/{uid}/private/pii to verify email matches
+    // 2. Fetch the private subcollection document /users/{uid}/private/pii to verify email matches
     const piiDoc = await usersRef.doc(uid).collection("private").doc("pii").get();
     const piiData = piiDoc.data();
     const storedEmail = String(piiData?.email || "").trim().toLowerCase();
+    const isRealAccountMatch = !snapshot.empty && piiDoc.exists && storedEmail === cleanEmail;
 
-    if (!piiDoc.exists || storedEmail !== cleanEmail) {
-      console.warn(`[PASSWORD-RESET] Email mismatch for nickname: ${cleanNickname}`);
+    if (!isRealAccountMatch) {
+      console.warn(`[PASSWORD-RESET] Attempt for unknown/mismatched nickname: ${cleanNickname}`);
+      return genericSuccess();
+    }
+
+    // 3. Per-email cooldown -- checked only now, after doing the exact same
+    // Firestore work a full send would have done. Checking it any earlier
+    // (as this used to) let a second request for the same real account
+    // short-circuit before ever touching Firestore, while a nonexistent/
+    // mismatched account always paid that cost -- a deterministic,
+    // 0-network-call-vs-2 timing oracle for "does this email+nickname pair
+    // belong to a real account", easier to exploit than the original gap
+    // audit finding #26 set out to close (independent review, 2026-09-07).
+    const lastSentForEmail = passwordResetLastSentByEmail.get(cleanEmail);
+    if (lastSentForEmail && nowTs - lastSentForEmail < PASSWORD_RESET_EMAIL_COOLDOWN_MS) {
+      console.warn(`[PASSWORD-RESET] Cooldown active for ${cleanEmail}, not resending.`);
       return genericSuccess();
     }
 
@@ -1250,7 +1258,10 @@ app.post("/api/password-reset", async (req, res) => {
     // network calls -- deliberately NOT awaited here (see
     // deliverPasswordResetEmail's comment above, audit finding #26).
     passwordResetLastSentByEmail.set(cleanEmail, nowTs);
-    void deliverPasswordResetEmail(uid, cleanEmail, userData, cleanNickname);
+    // isRealAccountMatch (checked above) already guarantees !snapshot.empty,
+    // so userData is never null here -- TS just can't follow that through a
+    // separately-stored boolean.
+    void deliverPasswordResetEmail(uid, cleanEmail, userData!, cleanNickname);
     return genericSuccess();
   } catch (err: unknown) {
     console.error("[PASSWORD-RESET] Error looking up account for reset:", err);
@@ -1310,17 +1321,23 @@ async function startServer() {
 // happened or restart cleanly. Logging and exiting lets Cloud Run's own
 // process supervisor restart the container, which is safer than continuing
 // to serve traffic from a process in an undefined state (audit D9).
+//
+// Deliberately no Sentry.captureException() call here (independent review,
+// 2026-09-07: an earlier version of this file had one) -- Sentry.init()'s
+// own default integrations already install their own uncaughtException/
+// unhandledRejection listeners and report the same error automatically,
+// so calling captureException here too reported every real crash to
+// Sentry twice. Sentry detects a competing listener (this one) and
+// deliberately skips its own process.exit() call, leaving that to us.
 process.on("unhandledRejection", (reason) => {
   console.error("[UNHANDLED-REJECTION]", reason);
-  Sentry.captureException(reason);
-  // Give Sentry a brief window to actually deliver the event over the
-  // network before the process exits -- without this, the exit below can
+  // Give Sentry a brief window to deliver the event its own listener just
+  // captured before the process exits -- without this, the exit below can
   // win the race and the event never leaves the process.
   Sentry.close(2000).finally(() => process.exit(1));
 });
 process.on("uncaughtException", (err) => {
   console.error("[UNCAUGHT-EXCEPTION]", err);
-  Sentry.captureException(err);
   Sentry.close(2000).finally(() => process.exit(1));
 });
 

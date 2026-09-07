@@ -74,6 +74,12 @@ service cloud.firestore {
         && (!data.keys().hasAny(['photoURL']) || (data.photoURL is string && data.photoURL.size() <= 2000))
         && (!data.keys().hasAny(['photoUrl']) || (data.photoUrl is string && data.photoUrl.size() <= 2000))
         && (!data.keys().hasAny(['notification_time']) || (data.notification_time is string && data.notification_time.size() <= 100))
+        // nickname/nicknameLowercase were entirely untyped/unbounded here
+        // (independent review, 2026-09-07) -- the actual uniqueness
+        // enforcement is the reservation cross-check on users/{userId}'s
+        // create rule below; this just bounds the value's shape.
+        && (!data.keys().hasAny(['nickname']) || (data.nickname is string && data.nickname.size() <= 50))
+        && (!data.keys().hasAny(['nicknameLowercase']) || (data.nicknameLowercase is string && data.nicknameLowercase.size() <= 50))
         && (!data.keys().hasAny(['monthlyXp']) || (data.monthlyXp is int || data.monthlyXp is float || data.monthlyXp == null))
         && (!data.keys().hasAny(['lastXpUpdateMonth']) || (data.lastXpUpdateMonth is string || data.lastXpUpdateMonth == null))
         && (!data.keys().hasAny(['lastCompletedAt']) || (data.lastCompletedAt is timestamp || data.lastCompletedAt is string || data.lastCompletedAt == null))
@@ -343,6 +349,21 @@ service cloud.firestore {
                     ])
                     && isValidUserPublic(request.resource.data)
                     && hasNoPublicPii(request.resource.data)
+                    // The atomic nicknames/{nicknameLower} reservation
+                    // (audit finding #12) only ever protected that
+                    // collection's own doc from being double-claimed --
+                    // nothing tied it to the users/{userId} doc it exists
+                    // to protect, so a client could skip reserving
+                    // entirely and set an already-taken nicknameLowercase
+                    // directly here (independent review, 2026-09-07).
+                    // Requiring a matching, self-owned reservation closes
+                    // that gap; App.tsx's reserveNickname() already writes
+                    // this before every create() call that sets
+                    // nicknameLowercase, so no legitimate signup path is
+                    // affected.
+                    && (!request.resource.data.keys().hasAny(['nicknameLowercase']) ||
+                        (exists(/databases/$(database)/documents/nicknames/$(request.resource.data.nicknameLowercase))
+                         && get(/databases/$(database)/documents/nicknames/$(request.resource.data.nicknameLowercase)).data.uid == request.auth.uid))
                     && request.resource.data.level == 1
                     && request.resource.data.xp == 0
                     && request.resource.data.streak == 0
@@ -688,12 +709,15 @@ service cloud.firestore {
       allow get: if isSignedIn() && resource.data.userId == request.auth.uid;
       allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
       allow create: if isSignedIn() && isValidId(habitId) && request.resource.data.userId == request.auth.uid && isValidHabit(request.resource.data);
-      // Only currentStreak/lastCompletedAt/level/targetValue are ever
-      // touched after creation (handleCompleteHabit/handleLevelUpHabit/
-      // handleKeepCurrentHabit/handleResetHabitStreak in App.tsx) --
-      // title/unit/userId are set once at creation and never revised.
-      allow update: if isSignedIn() && isValidId(habitId) && resource.data.userId == request.auth.uid && isValidHabit(request.resource.data)
-                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['currentStreak', 'lastCompletedAt', 'level', 'targetValue']);
+      // currentStreak/lastCompletedAt/level/targetValue used to be
+      // client-writable here (only type-checked, not bounded) while
+      // awardRewardXp trusted them as "proof" a real completion happened --
+      // a client could fabricate any streak/date directly and claim
+      // unlimited XP for it. Moved server-side (independent review,
+      // 2026-09-07): functions/src/completeHabitAction.ts (Admin SDK,
+      // bypasses these rules) is now the only path that can advance them,
+      // so there is nothing left for a client `update` to legitimately do.
+      allow update: if false;
       allow delete: if isSignedIn() && isValidId(habitId) && resource.data.userId == request.auth.uid;
     }
 
@@ -709,11 +733,31 @@ service cloud.firestore {
 
     // M. Duels (1v1 PvP)
     match /duels/{duelId} {
-      allow get: if isSignedIn();
+      // Was `if isSignedIn()` unconditionally -- any signed-in caller could
+      // getDoc() an arbitrary duel by id (stakes, physicalStakes, proof
+      // photos/text, both players' daily logs), not just their own
+      // (independent review, 2026-09-07). Verified no client code path
+      // ever needs this for a non-participant duel: every screen renders
+      // from the onSnapshot `list` queries below, never a follow-up get()
+      // on a specific id.
+      allow get: if isAdmin() || (isSignedIn() && (resource.data.player1Id == request.auth.uid || resource.data.player2Id == request.auth.uid));
       // audit I3: was `allow read, list` (read = get+list combined) with no
       // cap on list -- a client query with no where clause and no limit
       // could pull the entire collection in one shot. Matches the cap
       // already used on /users, /posts, /notifications.
+      //
+      // Deliberately NOT scoped to participants the way `get` above now is
+      // (independent review, 2026-09-07): AdminPanel.tsx's dispute queue
+      // (`where("status","==","disputed")`, no player filter -- covered by
+      // the isAdmin() branch below) and DuelsScreen.tsx's "friends' duels"
+      // feed (`orderBy("updatedAt","desc"), limit(50)`, no player filter at
+      // all -- see that file's own comment: real friend-graph scoping needs
+      // a nickname->uid resolution layer that doesn't exist yet, tracked
+      // separately) both issue queries Firestore can't prove satisfy a
+      // player1Id/player2Id==uid condition from the query's own where()
+      // clauses, and would be rejected outright rather than merely
+      // filtered. This still bounds exposure to the 50-100 most recent
+      // duels per query rather than the whole collection.
       allow list: if isSignedIn() && request.query.limit <= 100;
       // Client creation is gone (audit B11/B12): the old direct addDoc()
       // deducted the challenger's stake and created the duel as two separate,

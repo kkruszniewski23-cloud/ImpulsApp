@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { checkBadgeUnlocks, BadgeCheckInput } from "./badges";
-import { Badge } from "../types";
+import { Badge, Challenge } from "../types";
 
 const b = (overrides: Partial<Badge>): Badge => ({
   id: "x",
@@ -9,6 +9,20 @@ const b = (overrides: Partial<Badge>): Badge => ({
   tier: "Bronze",
   icon: "Zap",
   xpBonus: 50,
+  ...overrides,
+});
+
+const completedChallenge = (overrides: Partial<Challenge> = {}): Challenge => ({
+  id: "ch1",
+  title: "X",
+  description: "",
+  quote: "",
+  quoteAuthor: "",
+  xp: 10,
+  category: "test",
+  imageTheme: "",
+  difficulty: "easy",
+  completed: true,
   ...overrides,
 });
 
@@ -116,5 +130,88 @@ describe("checkBadgeUnlocks", () => {
     const owned = b({ id: "a" });
     const result = checkBadgeUnlocks({ ...baseInput, currentBadges: [owned], defaultBadges: [owned] });
     expect(result.badgeSetChanged).toBe(false);
+  });
+});
+
+describe("checkBadgeUnlocks -- day/hour badges use Europe/Warsaw, not the device's own time zone (independent review, 2026-09-07)", () => {
+  it("b_srodek_tygodnia unlocks for a completion that's genuinely Wednesday in Warsaw, even though it's still Tuesday in UTC", () => {
+    // 2026-01-06T23:30:00Z is Tuesday 23:30 UTC -- but Warsaw (UTC+1 in
+    // January, no DST) reads this as Wednesday 00:30. A device-local
+    // getDay() (in a UTC-ish environment) would see Tuesday and never
+    // unlock this badge for a completion that, in Warsaw's own calendar,
+    // genuinely happened on a Wednesday.
+    const badge = b({ id: "b_srodek_tygodnia" });
+    const result = checkBadgeUnlocks({
+      ...baseInput,
+      currentBadges: [badge],
+      defaultBadges: [badge],
+      history: [completedChallenge({ completedAt: "2026-01-06T23:30:00.000Z" })],
+    });
+    expect(result.finalBadges[0].unlockedAt).toBeTruthy();
+  });
+
+  it("b_srodek_tygodnia does NOT unlock for a completion that's Tuesday in Warsaw", () => {
+    // 2026-01-06T20:00:00Z -> Warsaw 21:00 -- still Tuesday.
+    const badge = b({ id: "b_srodek_tygodnia" });
+    const result = checkBadgeUnlocks({
+      ...baseInput,
+      currentBadges: [badge],
+      defaultBadges: [badge],
+      history: [completedChallenge({ completedAt: "2026-01-06T20:00:00.000Z" })],
+    });
+    expect(result.finalBadges[0].unlockedAt).toBeFalsy();
+  });
+
+  it("b_punktualny unlocks at Warsaw noon even when the UTC hour is 11", () => {
+    // 2026-01-07T11:00:00Z -> Warsaw 12:00 (UTC+1 in January).
+    const badge = b({ id: "b_punktualny" });
+    const result = checkBadgeUnlocks({
+      ...baseInput,
+      currentBadges: [badge],
+      defaultBadges: [badge],
+      history: [completedChallenge({ completedAt: "2026-01-07T11:00:00.000Z" })],
+    });
+    expect(result.finalBadges[0].unlockedAt).toBeTruthy();
+  });
+
+  it("s_przed_switem unlocks just after Warsaw midnight even though the UTC hour is still 23 (the previous day)", () => {
+    // 2026-01-06T23:15:00Z -> Warsaw 00:15 the next day, well before dawn.
+    const badge = b({ id: "s_przed_switem" });
+    const result = checkBadgeUnlocks({
+      ...baseInput,
+      currentBadges: [badge],
+      defaultBadges: [badge],
+      history: [completedChallenge({ completedAt: "2026-01-06T23:15:00.000Z" })],
+    });
+    expect(result.finalBadges[0].unlockedAt).toBeTruthy();
+  });
+
+  it("b_szybki_start does NOT credit two completions as 'same day' just because they share a UTC calendar date but land on different Warsaw days", () => {
+    // Account created 2026-01-06T22:00:00Z (Warsaw Jan 6, 23:00 -- still
+    // Jan 6). First completion at 2026-01-06T23:30:00Z (Warsaw Jan 7,
+    // 00:30) -- same UTC calendar date (Jan 6) as the account creation,
+    // but a DIFFERENT Warsaw calendar day. A UTC/device-local
+    // toDateString() comparison would wrongly call these "the same day".
+    const badge = b({ id: "b_szybki_start" });
+    const result = checkBadgeUnlocks({
+      ...baseInput,
+      currentBadges: [badge],
+      defaultBadges: [badge],
+      userCreatedAt: "2026-01-06T22:00:00.000Z",
+      history: [completedChallenge({ completedAt: "2026-01-06T23:30:00.000Z" })],
+    });
+    expect(result.finalBadges[0].unlockedAt).toBeFalsy();
+  });
+
+  it("b_szybki_start DOES unlock when account creation and completion genuinely fall on the same Warsaw day", () => {
+    const badge = b({ id: "b_szybki_start" });
+    const result = checkBadgeUnlocks({
+      ...baseInput,
+      currentBadges: [badge],
+      defaultBadges: [badge],
+      userCreatedAt: "2026-01-07T08:00:00.000Z",
+      history: [completedChallenge({ completedAt: "2026-01-07T18:00:00.000Z" })],
+    });
+    expect(result.finalBadges[0].unlockedAt).toBeTruthy();
   });
 });

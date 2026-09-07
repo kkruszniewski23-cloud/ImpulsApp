@@ -50,6 +50,33 @@ export function getWarsawMonthKey(date: Date = new Date()): string {
   return getWarsawDayKey(date).substring(0, 7);
 }
 
+const WARSAW_WEEKDAY_MAP: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+
+/**
+ * 0 (Sunday) - 6 (Saturday) day-of-week in Europe/Warsaw, matching
+ * Date.prototype.getDay()'s numbering but computed in Warsaw time instead
+ * of the device's local time zone (independent review, 2026-09-07: two
+ * badge-unlock checks in domain/badges.ts used the device-local getDay(),
+ * the same class of bug already fixed elsewhere for quotes.ts/computeStreak
+ * -- a habit completed at 23:30 Warsaw Wednesday is still Tuesday for a
+ * device several hours west, so that badge silently never unlocks for it).
+ */
+export function getWarsawDayOfWeek(date: Date = new Date()): number {
+  const weekday = new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Warsaw", weekday: "short" }).format(date);
+  return WARSAW_WEEKDAY_MAP[weekday] ?? 0;
+}
+
+/**
+ * 0-23 hour-of-day in Europe/Warsaw, not the device's local time zone. See
+ * getWarsawDayOfWeek above for why this matters for badge-unlock checks.
+ */
+export function getWarsawHour(date: Date = new Date()): number {
+  return parseInt(
+    new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Warsaw", hour: "numeric", hour12: false }).format(date),
+    10
+  );
+}
+
 /**
  * Deterministic per-user daily "Golden Day" (3x XP) roll -- exact mirror of
  * functions/src/domain/xp.ts's isGoldenDayForUser. Client-side use is

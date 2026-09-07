@@ -1,7 +1,9 @@
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { logger } from "firebase-functions";
-import { FieldPath, QueryDocumentSnapshot } from "firebase-admin/firestore";
+import { FieldPath, FieldValue, QueryDocumentSnapshot } from "firebase-admin/firestore";
 import { db } from "./admin";
+import { getWeekKey } from "./domain/xp";
+import { classifyCohort, distributeGroupSizes, shouldResetWeeklyXp, LeagueMember, RankedMember, TIERS_IN_ORDER } from "./domain/leagues";
 
 // audit finding #33: a single unpaginated `.get()` across the whole `users`
 // collection pulled every account into one Firestore response and one JS
@@ -15,86 +17,6 @@ import { db } from "./admin";
 // workloads -- it only replaces one large, all-or-nothing query with many
 // smaller ones, each individually far less likely to time out or fail.
 const USERS_PAGE_SIZE = 1000;
-
-// LeagueScreen.tsx's own explanatory copy already promises "System Lig to
-// 30-osobowe cotygodniowe zmagania" -- this was never actually true before
-// this fix (see TARGET_GROUP_SIZE's comment on distributeGroupSizes below).
-const TARGET_GROUP_SIZE = 30;
-
-const TIERS_IN_ORDER = ["BRONZE", "SILVER", "GOLD", "PLATINUM", "DIAMOND"];
-
-function getPromotedTier(currentTier: string): string {
-  const idx = TIERS_IN_ORDER.indexOf(currentTier);
-  if (idx === -1) return "BRONZE";
-  if (idx === TIERS_IN_ORDER.length - 1) return currentTier;
-  return TIERS_IN_ORDER[idx + 1];
-}
-
-function getDemotedTier(currentTier: string): string {
-  const idx = TIERS_IN_ORDER.indexOf(currentTier);
-  if (idx === -1 || idx === 0) return "BRONZE";
-  return TIERS_IN_ORDER[idx - 1];
-}
-
-interface LeagueMember {
-  id: string;
-  name: string;
-  tier: string;
-  weeklyXp: number;
-}
-
-interface RankedMember extends LeagueMember {
-  newTier: string;
-}
-
-/**
- * Classifies one already-weeklyXp-sorted cohort into promoted/unchanged/
- * demoted, returning each member's new tier.
- *
- * Previously used fixed 5-person zones (`i < 5` promoted, `i >= size - 5`
- * demoted) -- for cohorts of 6-9 members those two zones overlap, and since
- * promotion was checked first (`if`/`else if`), some of the genuinely
- * worst performers (rightfully in the bottom 5 by rank) got PROMOTED
- * instead of demoted purely because their index also satisfied `i < 5`.
- * Confirmed empirically for every size 1-9; only sizes >= 10 ever gave the
- * intended top-5/bottom-5 split. Fixed by scaling the zone size down
- * proportionally (`min(5, floor(size / 2))`), which is mathematically
- * guaranteed to keep the two zones disjoint at every cohort size and
- * reduces to the original top-5/bottom-5 behavior once size >= 10.
- */
-function classifyCohort(sortedMembers: LeagueMember[]): RankedMember[] {
-  const size = sortedMembers.length;
-  const zoneSize = Math.min(5, Math.floor(size / 2));
-  return sortedMembers.map((member, i) => {
-    let newTier = member.tier;
-    if (zoneSize > 0 && i < zoneSize) {
-      newTier = getPromotedTier(member.tier);
-    } else if (zoneSize > 0 && i >= size - zoneSize) {
-      newTier = getDemotedTier(member.tier);
-    }
-    return { ...member, newTier };
-  });
-}
-
-/**
- * Splits `total` members into as-even-as-possible group sizes clustered
- * around TARGET_GROUP_SIZE, instead of e.g. chunks of exactly
- * TARGET_GROUP_SIZE with a small leftover remainder group (28 = 30 + 2).
- * Rounds to the nearest whole number of groups first, then distributes the
- * remainder across them one each, so no group differs from another by more
- * than one member.
- */
-function distributeGroupSizes(total: number): number[] {
-  if (total <= 0) return [];
-  const numGroups = Math.max(1, Math.round(total / TARGET_GROUP_SIZE));
-  const base = Math.floor(total / numGroups);
-  const remainder = total % numGroups;
-  const sizes: number[] = [];
-  for (let g = 0; g < numGroups; g++) {
-    sizes.push(base + (g < remainder ? 1 : 0));
-  }
-  return sizes;
-}
 
 /**
  * Every Sunday 23:59 Europe/Warsaw: ranks each league cohort by weeklyXp,
@@ -134,6 +56,15 @@ export const processWeeklyLeagues = onSchedule(
       // savedQuotes, badges, ... -- each capped per-field by firestore.rules
       // audit C15, but still sizeable in aggregate across the whole user
       // base) into memory just to discard them (audit D13).
+      // The week that's ending right now (this runs Sunday 23:59 Warsaw) --
+      // the same key a user's own award transaction stamps into
+      // lastXpUpdateWeek via applyXpDelta/applyPeriodRollover (domain/xp.ts)
+      // whenever it touches weeklyXp during this week. Used below to detect
+      // a user whose own transaction already rolled their weeklyXp over to
+      // a later week before this function's write phase reached them
+      // (independent review, 2026-09-07 -- see the race comment below).
+      const endingWeekKey = getWeekKey();
+
       const groups: Record<string, LeagueMember[]> = {};
       const defaultGroup = "bronze_group_1";
       let totalUsers = 0;
@@ -144,7 +75,7 @@ export const processWeeklyLeagues = onSchedule(
       for (;;) {
         let pageQuery = db
           .collection("users")
-          .select("leagueGroupId", "name", "leagueTier", "weeklyXp")
+          .select("leagueGroupId", "name", "leagueTier", "weeklyXp", "lastXpUpdateWeek")
           .orderBy(FieldPath.documentId())
           .limit(USERS_PAGE_SIZE);
         if (lastDoc) {
@@ -162,6 +93,7 @@ export const processWeeklyLeagues = onSchedule(
             name: data.name || "Gracz",
             tier: data.leagueTier || "BRONZE",
             weeklyXp: data.weeklyXp || 0,
+            lastXpUpdateWeek: data.lastXpUpdateWeek || "",
           });
         });
         totalUsers += page.size;
@@ -210,10 +142,32 @@ export const processWeeklyLeagues = onSchedule(
 
           for (const member of chunk) {
             const userRef = db.collection("users").doc(member.id);
+            // Reading the whole `users` collection into memory (above) and
+            // writing the reset back out (here) is not instantaneous --
+            // paginating alone (audit finding #33) only reduced how much of
+            // it happens in one Firestore round-trip, not how long the
+            // whole run takes. A concurrent award (completeChallenge/
+            // awardRewardXp/etc.) can land on any of these users between
+            // their read above and their write here, and a plain
+            // `weeklyXp: 0` would silently discard it -- worst case, a user
+            // whose own transaction already rolled their weeklyXp over to
+            // the NEW week (because this run was still mid-flight when
+            // Monday 00:00 Warsaw passed) would have that fresh, genuinely
+            // just-earned new-week XP overwritten back to 0 by this stale
+            // read. FieldValue.increment(-member.weeklyXp) instead of a
+            // hard `0` only ever removes exactly what THIS run itself
+            // observed, so any XP awarded after that read (same-week or
+            // into the new week) survives as the new week's opening
+            // balance. The one gap this alone doesn't close -- a
+            // same-user race landing between this doc's read above and
+            // this write, where the OTHER writer already reset (not
+            // added to) weeklyXp via its own applyPeriodRollover call --
+            // is guarded separately via lastXpUpdateWeek below, since that
+            // case could otherwise drive the increment negative.
             batch.update(userRef, {
               leagueTier: member.newTier,
               leagueGroupId: newGroupId,
-              weeklyXp: 0,
+              ...(shouldResetWeeklyXp(member, endingWeekKey) ? { weeklyXp: FieldValue.increment(-member.weeklyXp) } : {}),
               lastLeagueResetAt: new Date().toISOString(),
             });
             writeCount++;

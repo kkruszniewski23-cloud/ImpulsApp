@@ -101,7 +101,19 @@ export const deleteUserAccount = onCall(async (request) => {
     await db.collection("users").doc(uid).delete();
 
     try {
-      const [files] = await storageBucket.getFiles({ prefix: `users/${uid}/` });
+      // Every storage.rules prefix actually scoped to this user's uid --
+      // avatars/ and duel-proofs/ used to be missed here (independent
+      // review, 2026-09-07): both are owner-write-scoped by
+      // avatars/{userId}/... and duel-proofs/{userId}/... (see
+      // storage.rules), separate top-level prefixes from users/{userId}/,
+      // so sweeping only the latter left every deleted account's avatar
+      // and duel-proof photos orphaned in Storage indefinitely.
+      const filesByPrefix = await Promise.all([
+        storageBucket.getFiles({ prefix: `users/${uid}/` }),
+        storageBucket.getFiles({ prefix: `avatars/${uid}/` }),
+        storageBucket.getFiles({ prefix: `duel-proofs/${uid}/` }),
+      ]);
+      const files = filesByPrefix.flatMap(([prefixFiles]) => prefixFiles);
       await Promise.all(files.map((file) => file.delete()));
     } catch (storageErr) {
       // Storage cleanup failing (e.g. empty/never-created folder) shouldn't

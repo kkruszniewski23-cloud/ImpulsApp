@@ -219,17 +219,40 @@ export interface Habit {
 
 // Fixed reward reasons for the awardRewardXp Cloud Function (App.tsx's
 // handleAwardXp) -- the server looks up its own fixed XP amount per reason,
-// never a client-supplied number.
-export type RewardXpReason = "habit_complete" | "habit_levelup" | "daily_review" | "pomodoro_session";
+// never a client-supplied number. habit_complete/habit_levelup used to live
+// here too; moved to the completeHabitAction Cloud Function (independent
+// review, 2026-09-07) since crediting their XP required first verifying a
+// habit-state change that now happens, and is now owned, by that same
+// function -- see HabitAction/CompleteHabitActionResult below.
+export type RewardXpReason = "daily_review" | "pomodoro_session";
 
 // audit (post-merge review finding #7): the server now requires proof that
-// the claimed event actually happened before crediting XP -- habitId so it
-// can check the habit doc's own lastCompletedAt/currentStreak, reviewDate so
-// it can check the matching dailyReviews doc's own xpAwarded flag. Neither
-// field applies to pomodoro_session (no server-tracked session record; that
-// reason is rate-limited server-side instead).
+// the claimed event actually happened before crediting XP -- reviewDate so
+// it can check the matching dailyReviews doc's own xpAwarded flag. Doesn't
+// apply to pomodoro_session (no server-tracked session record; that reason
+// is rate-limited server-side instead).
 export interface RewardXpProof {
-  habitId?: string;
   reviewDate?: string;
+}
+
+// functions/src/completeHabitAction.ts: the only path that can advance a
+// habit's currentStreak/lastCompletedAt/level/targetValue (firestore.rules
+// forbids a direct client write to any of them) -- "complete" and "keep"
+// are gated to once per Warsaw calendar day, "levelup" to once per
+// 14-multiple streak milestone, both enforced server-side.
+export type HabitAction = "complete" | "levelup" | "keep";
+
+export interface CompleteHabitActionResult {
+  habit: {
+    currentStreak?: number;
+    lastCompletedAt?: string;
+    level?: number;
+    targetValue?: number;
+  };
+  user: {
+    xp: number; level: number; monthlyXp: number; lastXpUpdateMonth: string;
+    weeklyXp: number; lastXpUpdateWeek: string;
+  } | null;
+  xpAwarded: number;
 }
 

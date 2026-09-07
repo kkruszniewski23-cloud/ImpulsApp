@@ -1,4 +1,5 @@
 import { Badge, Challenge, FeedPost } from "../types";
+import { getWarsawDayKey, getWarsawDayOfWeek, getWarsawHour } from "../utils/dateUtils";
 
 /**
  * Pure badge-unlock evaluation (audit H1: extracted out of App.tsx's
@@ -80,18 +81,23 @@ export function checkBadgeUnlocks(input: BadgeCheckInput): BadgeCheckResult {
 
     let unlockCondition = false;
 
-    // BRONZE
+    // BRONZE. Warsaw-day/hour helpers (not device-local Date methods) --
+    // independent review, 2026-09-07: these were still using the device's
+    // own time zone, the same bug class already fixed elsewhere (quotes.ts,
+    // computeStreak) for exactly this reason -- a habit completed at 23:30
+    // Warsaw Wednesday reads as Tuesday on a device several hours west,
+    // silently missing badges genuinely earned on the real Warsaw day/hour.
     if (badgeToUse.id === "b_szybki_start") {
-      const isSameDay = (d1: string | Date, d2: string | Date) => new Date(d1).toDateString() === new Date(d2).toDateString();
+      const isSameWarsawDay = (d1: string | Date, d2: string | Date) => getWarsawDayKey(new Date(d1)) === getWarsawDayKey(new Date(d2));
       const createdDateStr = userCreatedAt || (history.length > 0 ? history[history.length - 1].completedAt : null);
-      unlockCondition = !!(createdDateStr && history.some((h) => h.completed && h.completedAt && isSameDay(h.completedAt, createdDateStr)));
+      unlockCondition = !!(createdDateStr && history.some((h) => h.completed && h.completedAt && isSameWarsawDay(h.completedAt, createdDateStr)));
     } else if (badgeToUse.id === "b_odkrywca" && stats.streak >= 3) unlockCondition = true;
-    else if (badgeToUse.id === "b_srodek_tygodnia" && history.some((h) => h.completed && h.completedAt && new Date(h.completedAt).getDay() === 3)) unlockCondition = true;
-    else if (badgeToUse.id === "b_punktualny" && history.some((h) => h.completed && h.completedAt && new Date(h.completedAt).getHours() === 12)) unlockCondition = true;
+    else if (badgeToUse.id === "b_srodek_tygodnia" && history.some((h) => h.completed && h.completedAt && getWarsawDayOfWeek(new Date(h.completedAt)) === 3)) unlockCondition = true;
+    else if (badgeToUse.id === "b_punktualny" && history.some((h) => h.completed && h.completedAt && getWarsawHour(new Date(h.completedAt)) === 12)) unlockCondition = true;
     else if (badgeToUse.id === "b_pierwsze_slowo" && commentsGivenCount >= 1) unlockCondition = true;
 
     // SILVER
-    else if (badgeToUse.id === "s_przed_switem" && history.some((h) => h.completed && h.completedAt && new Date(h.completedAt).getHours() < 6)) unlockCondition = true;
+    else if (badgeToUse.id === "s_przed_switem" && history.some((h) => h.completed && h.completedAt && getWarsawHour(new Date(h.completedAt)) < 6)) unlockCondition = true;
     else if (badgeToUse.id === "s_stabilny_krok" && stats.streak >= 14) unlockCondition = true;
     else if (badgeToUse.id === "s_wielki_powrot" && stats.streak >= 1 && stats.completedCount >= 8) unlockCondition = true;
     else if (badgeToUse.id === "s_fotoreporter" && feedPosts?.some((p) => p.authorId === currentUserId && p.mediaUrl && p.mediaType === "image")) unlockCondition = true;

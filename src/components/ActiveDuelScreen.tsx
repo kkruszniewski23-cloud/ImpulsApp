@@ -724,7 +724,13 @@ function ActiveDuelScreen({ duel, onClose, onOpenNotifications }: ActiveDuelScre
               <div className="space-y-3 p-3 bg-slate-900/60 rounded-xl border border-slate-800/80">
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-bold text-rose-400 font-mono uppercase tracking-wider">
-                    Realizacja rywala (@{duel.player2Nickname})
+                    {/* Was always duel.player2Nickname regardless of who's
+                        viewing -- correct for player1, but showed player2's
+                        own nickname to player2 instead of their actual
+                        opponent's (independent review, 2026-09-07). Matches
+                        the isPlayer1-branching pattern already used for
+                        opponent nickname elsewhere, e.g. DuelsScreen.tsx. */}
+                    Realizacja rywala (@{isPlayer1 ? duel.player2Nickname : duel.player1Nickname})
                   </span>
                   
                   {/* Status Badge */}

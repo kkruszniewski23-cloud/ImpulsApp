@@ -5,6 +5,7 @@ export { completeChallenge } from "./completeChallenge";
 export { createDuel, resolveDuelAction, submitDuelDay, adminResolveDuel } from "./duelActions";
 export { awardReactionXp } from "./awardReactionXp";
 export { awardRewardXp } from "./awardRewardXp";
+export { completeHabitAction } from "./completeHabitAction";
 export { activateRestDay } from "./activateRestDay";
 export { awardBadgeUnlocks } from "./awardBadgeUnlocks";
 export { startFocusSession, endFocusSession } from "./focusSessions";

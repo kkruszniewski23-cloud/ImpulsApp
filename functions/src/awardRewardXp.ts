@@ -12,8 +12,6 @@ import { applyXpDelta, getWarsawDayKey } from "./domain/xp";
 // bypassing every Cloud Function entirely -- firestore.rules had no upper
 // bound on these fields' values, only a type check.
 const REWARD_XP: Record<string, number> = {
-  habit_complete: 15,
-  habit_levelup: 50,
   daily_review: 20,
   pomodoro_session: 10,
 };
@@ -21,16 +19,24 @@ const REWARD_XP: Record<string, number> = {
 // audit (post-merge review finding #7): the fields above were server-fixed
 // from the start, closing the "client picks the amount" hole -- but nothing
 // stopped a client from calling this function itself in a loop with a
-// perfectly valid `reason` and no real habit/review/session behind it at
-// all. Every branch below now requires proof of the actual event it claims
-// to reward, checked against Firestore state this function itself owns (or
-// the client's own already-existing dailyReviews write), and marks that
-// proof "spent" in the same transaction so it can't be replayed.
+// perfectly valid `reason` and no real review/session behind it at all.
+// Every branch below now requires proof of the actual event it claims to
+// reward, checked against Firestore state this function itself owns (or the
+// client's own already-existing dailyReviews write), and marks that proof
+// "spent" in the same transaction so it can't be replayed.
+//
+// habit_complete/habit_levelup used to live here too, "proven" by reading
+// habits/{id}.currentStreak/lastCompletedAt -- but those fields were still
+// the client's own direct Firestore writes (firestore.rules only
+// type-checked them), so the "proof" could itself be fabricated. Moved to
+// functions/src/completeHabitAction.ts (independent review, 2026-09-07),
+// which now owns those fields' only write path and awards their XP in the
+// same transaction as the state change, instead of trusting a
+// client-writable field as evidence after the fact.
 const POMODORO_SESSIONS_PER_DAY_CAP = 20;
 
 interface AwardRewardXpRequest {
   reason: keyof typeof REWARD_XP;
-  habitId?: string; // required for habit_complete / habit_levelup
   reviewDate?: string; // required for daily_review -- the "date" field of the dailyReviews doc the client already wrote
 }
 
@@ -45,64 +51,6 @@ export const awardRewardXp = onCall(async (request) => {
   }
   const amount = REWARD_XP[reason];
   const userRef = db.collection("users").doc(uid);
-
-  if (reason === "habit_complete" || reason === "habit_levelup") {
-    const habitId = data.habitId;
-    if (!habitId || typeof habitId !== "string") {
-      throw new HttpsError("invalid-argument", "Brak habitId.");
-    }
-    const habitRef = db.collection("habits").doc(habitId);
-
-    const result = await db.runTransaction(async (tx) => {
-      const [userSnap, habitSnap] = await Promise.all([tx.get(userRef), tx.get(habitRef)]);
-      if (!userSnap.exists) throw new HttpsError("not-found", "Nie znaleziono profilu użytkownika.");
-      if (!habitSnap.exists) throw new HttpsError("not-found", "Nie znaleziono nawyku.");
-      const habit = habitSnap.data()!;
-      if (habit.userId !== uid) {
-        throw new HttpsError("permission-denied", "Ten nawyk nie należy do Ciebie.");
-      }
-
-      if (reason === "habit_complete") {
-        // Proof of a real completion: lastCompletedAt (written by the same
-        // client action that calls this, App.tsx's handleCompleteHabit) must
-        // actually be today -- not merely present -- and this specific day's
-        // reward must not already have been claimed. Storing the claimed day
-        // ON the habit doc (not a boolean) means a genuine completion
-        // tomorrow is never blocked by today's claim.
-        const todayKey = getWarsawDayKey();
-        const completedToday = !!habit.lastCompletedAt && getWarsawDayKey(new Date(habit.lastCompletedAt)) === todayKey;
-        if (!completedToday) {
-          throw new HttpsError("failed-precondition", "Ten nawyk nie został dziś ukończony.");
-        }
-        if (habit.xpAwardedForCompletionOn === todayKey) {
-          throw new HttpsError("already-exists", "Nagroda za dzisiejsze ukończenie tego nawyku została już przyznana.");
-        }
-        tx.update(habitRef, { xpAwardedForCompletionOn: todayKey });
-      } else {
-        // Proof of a real level-up milestone: currentStreak must actually be
-        // a positive multiple of 14 (the same condition App.tsx's
-        // isReadyForLevelUp checks client-side to even show the offer), and
-        // this specific streak milestone must not already have been
-        // rewarded -- storing the streak value itself (not a boolean) means
-        // the NEXT milestone (28, 42, ...) is never blocked by this one.
-        const streak = habit.currentStreak || 0;
-        if (streak <= 0 || streak % 14 !== 0) {
-          throw new HttpsError("failed-precondition", "Ten nawyk nie osiągnął progu awansu poziomu.");
-        }
-        if (habit.xpAwardedForLevelupAtStreak === streak) {
-          throw new HttpsError("already-exists", "Nagroda za ten awans poziomu została już przyznana.");
-        }
-        tx.update(habitRef, { xpAwardedForLevelupAtStreak: streak });
-      }
-
-      const update = applyXpDelta(userSnap.data()!, amount, new Date());
-      tx.update(userRef, update);
-      return update;
-    });
-
-    logger.info(`awardRewardXp: ${uid} awarded ${amount} XP for ${reason} (habit ${habitId}).`);
-    return result;
-  }
 
   if (reason === "daily_review") {
     const reviewDate = data.reviewDate;

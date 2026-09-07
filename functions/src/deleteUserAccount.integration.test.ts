@@ -133,3 +133,23 @@ describe("audit finding #23 -- deleteUserAccount releases the nicknames/{nicknam
     await expect(deleteUserAccount.run(callableRequest(uid))).resolves.toEqual({ success: true });
   });
 });
+
+describe("audit (independent review, 2026-09-07) -- Storage cleanup sweeps avatars/ and duel-proofs/, not just users/", () => {
+  it("sweeps all three owner-scoped Storage prefixes for the deleted uid", async () => {
+    getFilesMock.mockClear();
+    const uid = freshId("user");
+    await db.collection("users").doc(uid).set({ name: "Test User", level: 1, xp: 0 });
+
+    await deleteUserAccount.run(callableRequest(uid));
+
+    // Previously only `users/${uid}/` was swept -- avatars/{uid}/... and
+    // duel-proofs/{uid}/... (separate top-level storage.rules prefixes,
+    // both owner-write-scoped) were left orphaned forever after account
+    // deletion. This just verifies all three are actually requested; the
+    // real getFiles/delete behavior is exercised by storage.rules itself
+    // uploading to these paths, not re-tested here (getFiles is mocked --
+    // see this file's header for why).
+    const requestedPrefixes = getFilesMock.mock.calls.map((call) => call[0].prefix).sort();
+    expect(requestedPrefixes).toEqual([`avatars/${uid}/`, `duel-proofs/${uid}/`, `users/${uid}/`].sort());
+  });
+});
