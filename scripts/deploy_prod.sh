@@ -22,5 +22,5 @@ npm install
 
 cd "$REPO_DIR"
 npx firebase-tools@15.29.0 deploy \
-  --only functions,firestore:rules,storage:rules \
+  --only functions,firestore:rules,firestore:indexes,storage:rules \
   --project crypto-cirrus-ncf5x
