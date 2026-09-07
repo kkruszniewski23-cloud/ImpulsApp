@@ -35,7 +35,7 @@ jobs:
       - name: Deploy to Firebase
         run: |
           npx firebase-tools@${{ vars.FIREBASE_TOOLS_VERSION || '15.29.0' }} deploy \
-            --only functions,firestore:rules,firestore:indexes,storage:rules \
+            --only functions,firestore:rules,firestore:indexes,storage \
             --project crypto-cirrus-ncf5x \
             --non-interactive \
             --token "$FIREBASE_TOKEN"
