@@ -2925,12 +2925,26 @@ export default function App() {
 
   const handleSendFriendRequest = useCallback(async (nickname: string) => {
     const cleanNick = nickname.trim().toLowerCase();
-    const cleanName = nickname.trim();
-    
-    // Check if target is a registered database user
-    const foundUser = registeredUsers.find(u => 
-      u.nickname?.toLowerCase() === cleanNick || u.name?.toLowerCase() === cleanNick || u.name === cleanName
-    );
+
+    // Check if target is a registered database user. Used to search
+    // registeredUsers (App.tsx's capped-at-50, arbitrarily-ordered
+    // whole-collection sample -- audit I1) instead of querying for this
+    // one specific nickname, so sending a friend request silently failed
+    // ("nie znaleziono użytkownika") for anyone not among that random 50,
+    // which in practice meant most accounts once the user base grew past
+    // it (independent review, 2026-09-07). nicknameLowercase is the same
+    // canonical, unique search key the nickname-reservation system
+    // already relies on.
+    let foundUser: { id: string; name: string; nickname: string } | undefined;
+    try {
+      const snap = await getDocs(query(collection(db, "users"), where("nicknameLowercase", "==", cleanNick), limit(1)));
+      if (!snap.empty) {
+        const d = snap.docs[0];
+        foundUser = { id: d.id, name: d.data().name, nickname: d.data().nickname };
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, "users");
+    }
 
     if (foundUser && auth.currentUser) {
       const reqId = `req_${auth.currentUser.uid}_to_${foundUser.id}`;
@@ -2970,7 +2984,7 @@ export default function App() {
       // (audit F19). Report it honestly instead.
       triggerAlert(`❌ Nie znaleziono użytkownika o pseudonimie @${cleanNick}.`);
     }
-  }, [registeredUsers, user, triggerAlert, createNotification]);
+  }, [user, triggerAlert, createNotification]);
 
   const handleAcceptFriendRequest = useCallback(async (nickname: string) => {
     const cleanNick = nickname.trim().toLowerCase();
@@ -3085,6 +3099,16 @@ export default function App() {
     // or pending). audit C12: two scoped queries (as sender, as receiver)
     // instead of one unfiltered fetch of the whole collection.
     if (auth.currentUser) {
+      // Captured off the friend_requests docs fetched below (independent
+      // review, 2026-09-07) -- used to come from registeredUsers (App.tsx's
+      // capped-at-50, arbitrarily-ordered whole-collection sample -- audit
+      // I1) further down instead, which meant removing a friend not among
+      // that random 50 silently skipped revoking their post access
+      // entirely (see the comment on that step below): they'd believe
+      // they'd cut someone off while that person kept reading every
+      // "friends"-tier post indefinitely. No extra query needed -- the
+      // matching request doc already carries both parties' real uids.
+      let exFriendUid: string | undefined;
       try {
         const [sentSnap, receivedSnap] = await Promise.all([
           getDocs(query(collection(db, "friend_requests"), where("senderId", "==", auth.currentUser.uid), limit(500))),
@@ -3101,14 +3125,14 @@ export default function App() {
           const sId = d.senderId;
           const rId = d.receiverId;
 
-          if (
-            (sId === auth.currentUser.uid && rNick === cleanNick) ||
-            (rId === auth.currentUser.uid && sNick === cleanNick)
-          ) {
-            batch.update(doc(db, "friend_requests", docSnap.id), {
-              status: "rejected" // Soft remove
-            });
+          if (sId === auth.currentUser.uid && rNick === cleanNick) {
+            batch.update(doc(db, "friend_requests", docSnap.id), { status: "rejected" }); // Soft remove
             hasMatches = true;
+            exFriendUid = rId;
+          } else if (rId === auth.currentUser.uid && sNick === cleanNick) {
+            batch.update(doc(db, "friend_requests", docSnap.id), { status: "rejected" }); // Soft remove
+            hasMatches = true;
+            exFriendUid = sId;
           }
         }
         if (hasMatches) {
@@ -3128,18 +3152,15 @@ export default function App() {
       // a new composite index for authorId+audience-array-contains; the
       // audience-membership check happens client-side over the (bounded)
       // result instead.
-      const exFriend = registeredUsers.find(u =>
-        u.nickname?.toLowerCase() === cleanNick || u.name?.toLowerCase() === cleanNick || u.name === cleanName
-      );
-      if (exFriend?.id) {
+      if (exFriendUid) {
         try {
           const myPostsSnap = await getDocs(query(collection(db, "posts"), where("authorId", "==", auth.currentUser.uid), limit(500)));
           const postsBatch = writeBatch(db);
           let hasPostMatches = false;
           myPostsSnap.forEach(postDoc => {
             const audience: string[] = postDoc.data().audience || [];
-            if (audience.includes(exFriend.id!)) {
-              postsBatch.update(postDoc.ref, { audience: audience.filter(id => id !== exFriend.id) });
+            if (audience.includes(exFriendUid!)) {
+              postsBatch.update(postDoc.ref, { audience: audience.filter(id => id !== exFriendUid) });
               hasPostMatches = true;
             }
           });
@@ -3154,7 +3175,7 @@ export default function App() {
 
     setFriendsList(prev => prev.filter(f => f.toLowerCase() !== cleanNick && f !== cleanName));
     triggerAlert(`Usunięto @${cleanNick} ze znajomych.`);
-  }, [triggerAlert, registeredUsers]);
+  }, [triggerAlert]);
 
   const handleToggleSaveQuote = useCallback(async (text: string, author: string) => {
     if (!user) {
