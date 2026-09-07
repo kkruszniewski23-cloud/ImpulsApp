@@ -45,6 +45,13 @@ jobs:
         run: npm run build
         working-directory: functions
 
+      # audit finding: functions/src/*.integration.test.ts (71 tests --
+      # duels, badges, habits, leagues-adjacent XP, streak reminders,
+      # account deletion/export) existed but nothing ever ran them here --
+      # `npm run test:functions` was only ever invoked by hand. A real
+      # regression in any of those Cloud Functions could merge silently.
+      - run: npm run test:functions
+
       - name: Build client + server bundle
         run: npm run build
 
