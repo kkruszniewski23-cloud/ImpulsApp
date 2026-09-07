@@ -671,7 +671,19 @@ service cloud.firestore {
     // match); update only lets a party move status to accepted/rejected --
     // senderId/receiverId are immutable once created.
     match /friend_requests/{requestId} {
-      allow get: if isSignedIn() && (resource.data.senderId == request.auth.uid || resource.data.receiverId == request.auth.uid);
+      // !exists(...) short-circuits before dereferencing resource.data
+      // (independent review, 2026-09-07): App.tsx's accept-request flow
+      // getDoc()s the deterministic reverse-direction doc id
+      // (req_{me}_to_{them}) to check whether it needs cleaning up, and
+      // routinely doesn't have one -- most accepts are one-directional.
+      // Without this branch, Firestore evaluates `resource.data.senderId`
+      // against `resource == null` for a nonexistent document and the
+      // whole get() fails with "Null value error" instead of returning a
+      // snapshot with .exists() === false, so that routine, expected case
+      // threw on every single such accept (caught by the caller's own
+      // try/catch, so functionally silent, but real log noise and not
+      // what that code's own `.exists()` check was written to see).
+      allow get: if isSignedIn() && (!exists(/databases/$(database)/documents/friend_requests/$(requestId)) || resource.data.senderId == request.auth.uid || resource.data.receiverId == request.auth.uid);
       allow list: if isSignedIn() && request.query.limit <= 500 && (resource.data.senderId == request.auth.uid || resource.data.receiverId == request.auth.uid);
       allow create: if isSignedIn() && isValidId(requestId) && request.resource.data.senderId == request.auth.uid
                     && request.resource.data.receiverId is string && request.resource.data.receiverId.size() <= 128

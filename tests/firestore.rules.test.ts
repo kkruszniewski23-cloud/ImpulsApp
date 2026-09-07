@@ -813,6 +813,19 @@ describe("audit C12 -- friend_requests get/list/update had no filter or allowlis
     await assertSucceeds(asUser(USER_B).collection("friend_requests").doc("req-1").get());
   });
 
+  // Found via live QA (independent review, 2026-09-07): App.tsx's
+  // accept-request flow getDoc()s a deterministic id to check whether a
+  // reverse-direction request needs cleaning up, using .exists() -- but a
+  // rule that dereferences resource.data.senderId without first checking
+  // existence fails the whole get() (Firestore evaluates resource as null
+  // for a nonexistent doc) instead of returning a snapshot with
+  // exists()===false, on every such check where no reverse request exists
+  // (the common case). Caught by the caller's own try/catch so it was
+  // functionally silent, but real, routine log noise.
+  it("allows a signed-in user to get() a friend request id that doesn't exist at all (no false 'permission-denied')", async () => {
+    await assertSucceeds(asUser(USER_A).collection("friend_requests").doc("does-not-exist").get());
+  });
+
   it("blocks an unconstrained list query (the old loophole -- full friend graph listable)", async () => {
     await seedFriendRequest("req-1");
     const { query, collection: coll, getDocs } = await import("firebase/firestore");
