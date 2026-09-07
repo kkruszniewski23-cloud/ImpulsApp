@@ -18,8 +18,6 @@ export interface BadgeCheckInput {
   history: Challenge[];
   feedPosts: FeedPost[];
   currentUserId: string | undefined;
-  /** Precomputed: user?.nickname || user?.name (no spaces, lowercased) || auth email local-part, lowercased+trimmed. */
-  activeNick: string;
   userCreatedAt: string | null | undefined;
   userName: string | undefined;
 }
@@ -33,7 +31,7 @@ export interface BadgeCheckResult {
 }
 
 export function checkBadgeUnlocks(input: BadgeCheckInput): BadgeCheckResult {
-  const { currentBadges, defaultBadges, stats, history, feedPosts, currentUserId, activeNick, userCreatedAt, userName } = input;
+  const { currentBadges, defaultBadges, stats, history, feedPosts, currentUserId, userCreatedAt, userName } = input;
 
   const extraXpEarnedRef = { value: 0 };
   const newlyUnlockedTitles: string[] = [];
@@ -41,9 +39,10 @@ export function checkBadgeUnlocks(input: BadgeCheckInput): BadgeCheckResult {
   const reactionsGivenCount = feedPosts?.reduce((acc: number, post) => {
     if (post.authorId === currentUserId) return acc;
     const reactions = post.reactions || {};
-    const hasReacted = Object.values(reactions).some((arr) =>
-      Array.isArray(arr) && arr.map((x) => (typeof x === "string" ? x.trim().toLowerCase() : "")).includes(activeNick)
-    );
+    // audit (independent review, 2026-09-07): reactions are keyed on uid,
+    // not nickname (see functions/src/awardReactionXp.ts) -- currentUserId
+    // is the same identity the reaction arrays now store.
+    const hasReacted = !!currentUserId && Object.values(reactions).some((arr) => Array.isArray(arr) && arr.includes(currentUserId));
     return acc + (hasReacted ? 1 : 0);
   }, 0) || 0;
 
@@ -106,9 +105,7 @@ export function checkBadgeUnlocks(input: BadgeCheckInput): BadgeCheckResult {
       feedPosts?.forEach((post) => {
         if (post.authorId !== currentUserId && post.authorId) {
           const reactions = post.reactions || {};
-          const hasReacted = Object.values(reactions).some((arr) =>
-            Array.isArray(arr) && arr.map((x) => (typeof x === "string" ? x.trim().toLowerCase() : "")).includes(activeNick)
-          );
+          const hasReacted = !!currentUserId && Object.values(reactions).some((arr) => Array.isArray(arr) && arr.includes(currentUserId));
           if (hasReacted) reactedAuthors.add(post.authorId);
         }
       });
@@ -118,9 +115,15 @@ export function checkBadgeUnlocks(input: BadgeCheckInput): BadgeCheckResult {
     // GOLD
     else if (badgeToUse.id === "g_sila_nawykow" && stats.streak >= 60) unlockCondition = true;
     else if (badgeToUse.id === "g_nocny_cien") {
+      // audit (independent review, 2026-09-07): the only badge in this file
+      // still using device-local getHours() instead of getWarsawHour(),
+      // like every sibling time-of-day check above (b_punktualny,
+      // s_przed_switem) already had to be fixed for -- a habit completed at
+      // 23:00 Warsaw time reads as 22:00 or earlier on a device several
+      // hours west, silently miscounting toward/against this badge.
       const lateNightCount = history.filter((h) => {
         if (!h.completed || !h.completedAt) return false;
-        const hours = new Date(h.completedAt).getHours();
+        const hours = getWarsawHour(new Date(h.completedAt));
         return hours >= 22 || hours < 2;
       }).length;
       if (lateNightCount >= 10) unlockCondition = true;

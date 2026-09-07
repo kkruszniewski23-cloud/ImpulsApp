@@ -196,6 +196,7 @@ export default function PomodoroTimer({
         return;
       }
     }
+    const wasRunning = isRunning;
     setIsRunning(false);
     setIsCompleted(false);
     if (timerMode === "work") {
@@ -203,6 +204,14 @@ export default function PomodoroTimer({
     }
     setTimeLeft(minutes * 60);
     setTotalDuration(minutes * 60);
+    // audit (independent review, 2026-09-07): this stopped the timer but
+    // never turned DND back off, unlike resetTimer/toggleTimer's pause
+    // branch -- changing the preset mid-session with "Tryb Nie przeszkadzać"
+    // on left the phone silently muted indefinitely, with no visual sign
+    // anything was wrong.
+    if (wasRunning && isDndActive) {
+      toggleNativeDnd(false, onOpenNotifications);
+    }
   };
 
   // Play / Pause toggle
@@ -607,6 +616,14 @@ export default function PomodoroTimer({
           <button
             type="button"
             onClick={() => {
+              // audit (independent review, 2026-09-07): switching modes
+              // stopped the timer but never turned DND back off, unlike
+              // resetTimer/toggleTimer's pause branch -- left the phone
+              // silently muted indefinitely if "Tryb Nie przeszkadzać" was
+              // on. Same fix applied to all three mode buttons below.
+              if (isRunning && isDndActive) {
+                toggleNativeDnd(false, onOpenNotifications);
+              }
               setIsRunning(false);
               setIsCompleted(false);
               setTimerMode("work");
@@ -624,6 +641,9 @@ export default function PomodoroTimer({
           <button
             type="button"
             onClick={() => {
+              if (isRunning && isDndActive) {
+                toggleNativeDnd(false, onOpenNotifications);
+              }
               setIsRunning(false);
               setIsCompleted(false);
               setTimerMode("shortBreak");
@@ -641,6 +661,9 @@ export default function PomodoroTimer({
           <button
             type="button"
             onClick={() => {
+              if (isRunning && isDndActive) {
+                toggleNativeDnd(false, onOpenNotifications);
+              }
               setIsRunning(false);
               setIsCompleted(false);
               setTimerMode("longBreak");

@@ -254,19 +254,30 @@ function LeagueScreen({ user, stats: _stats, onUpdateUserStats: _onUpdateUserSta
   const currentTier = user?.leagueTier || "BRONZE";
   const meta = TIER_META[currentTier] || TIER_META.BRONZE;
 
+  // Mirrors functions/src/leagues.ts's classifyCohort exactly: fixed
+  // 5-person zones overlap for cohorts of 6-9 (both zones would claim the
+  // same rows), so the promotion/demotion zone size scales down
+  // proportionally for small cohorts instead, reducing to the normal
+  // top-5/bottom-5 split once the cohort has 10+ members (the common case
+  // now that groups target ~30 people).
+  //
+  // Hoisted out of getRowStylesAndBanners (independent review, 2026-09-07):
+  // the zone HEADER labels below used to be hardcoded to index 5 / length-5
+  // regardless of this value, so for any 6-9 person cohort the red "Strefa
+  // Spadku" label rendered above a green promotion-colored row (and vice
+  // versa) -- they now share the exact same zoneSize this function uses to
+  // color the rows.
+  const zoneSize = Math.min(5, Math.floor(leagueUsers.length / 2));
+  // Only a real gap between the two zones counts as a "safe zone" -- for a
+  // cohort of exactly 2*zoneSize (e.g. 6-9 people), promotion and demotion
+  // together already cover every row, so there is nothing safe to label.
+  const hasSafeZone = zoneSize > 0 && zoneSize < leagueUsers.length - zoneSize;
+
   // Helper functions for zoning
   const getRowStylesAndBanners = (rankIndex: number, isMe: boolean) => {
     let style = "bg-slate-950/60 border-slate-850/60 hover:bg-slate-950";
     let icon: React.ReactNode = null;
     let zone = "safe";
-
-    // Mirrors functions/src/leagues.ts's classifyCohort exactly: fixed
-    // 5-person zones overlap for cohorts of 6-9 (both zones would claim the
-    // same rows), so the promotion/demotion zone size scales down
-    // proportionally for small cohorts instead, reducing to the normal
-    // top-5/bottom-5 split once the cohort has 10+ members (the common
-    // case now that groups target ~30 people).
-    const zoneSize = Math.min(5, Math.floor(leagueUsers.length / 2));
 
     // Promotion Zone
     if (zoneSize > 0 && rankIndex < zoneSize) {
@@ -410,16 +421,16 @@ function LeagueScreen({ user, stats: _stats, onUpdateUserStats: _onUpdateUserSta
               return (
                 <React.Fragment key={leagueUser.id}>
                   {/* Zone Header Labels for absolute transparency */}
-                  {index === 0 && (
+                  {index === 0 && zoneSize > 0 && (
                     <div className="flex items-center gap-2 px-1 pt-1 pb-1.5 select-none">
                       <span className="text-[9px] font-extrabold uppercase tracking-widest text-emerald-400 font-mono flex items-center gap-1 bg-emerald-950/40 px-2.5 py-0.5 rounded-full border border-emerald-900/30">
-                        🟢 Strefa Awansu (Top 5)
+                        🟢 Strefa Awansu (Top {zoneSize})
                       </span>
                       <div className="h-px bg-gradient-to-r from-emerald-500/25 to-transparent flex-1" />
                     </div>
                   )}
 
-                  {index === 5 && (
+                  {index === zoneSize && hasSafeZone && (
                     <div className="flex items-center gap-2 px-1 pt-4 pb-1.5 select-none">
                       <span className="text-[9px] font-extrabold uppercase tracking-widest text-slate-400 font-mono flex items-center gap-1 bg-slate-950 px-2.5 py-0.5 rounded-full border border-slate-850">
                         ⚪ Bezpieczna Strefa
@@ -428,10 +439,10 @@ function LeagueScreen({ user, stats: _stats, onUpdateUserStats: _onUpdateUserSta
                     </div>
                   )}
 
-                  {index === leagueUsers.length - 5 && leagueUsers.length > 5 && (
+                  {index === leagueUsers.length - zoneSize && zoneSize > 0 && (
                     <div className="flex items-center gap-2 px-1 pt-4 pb-1.5 select-none">
                       <span className="text-[9px] font-extrabold uppercase tracking-widest text-red-400 font-mono flex items-center gap-1 bg-red-950/40 px-2.5 py-0.5 rounded-full border border-red-900/30">
-                        🔴 Strefa Spadku (Ostatnie 5)
+                        🔴 Strefa Spadku (Ostatnie {zoneSize})
                       </span>
                       <div className="h-px bg-gradient-to-r from-red-500/25 to-transparent flex-1" />
                     </div>

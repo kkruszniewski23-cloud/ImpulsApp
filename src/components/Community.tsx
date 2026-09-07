@@ -4,6 +4,7 @@ import { MessageSquare, Heart, Share2, X, Send, Award, MessageCircle, AlertCircl
 import { CachedImage } from "./CachedImage";
 import { feedback } from "../utils/feedbackUtils";
 import Modal from "./Modal";
+import { auth } from "../firebase";
 
 export function formatRelativeTimePolish(dateInput: string | Date | undefined, fallback: string = "przed chwilą"): string {
   if (!dateInput) return fallback;
@@ -1208,15 +1209,20 @@ function Community({
                     { type: "exaggeration", label: "Przesada", icon: "🤯", xpLabel: "+5" }
                   ];
                   
-                  const activeUserNick = (user?.nickname || user?.name?.replace(/\s+/g, "").toLowerCase() || "uzytkownik").trim().toLowerCase();
-  
+                  // audit (independent review, 2026-09-07): reactions are
+                  // keyed on uid, not nickname (see
+                  // functions/src/awardReactionXp.ts) -- matching against
+                  // the signed-in uid here instead of a mutable nickname
+                  // string closes an XP-farming hole where changing your
+                  // own nickname let you re-react for repeat XP.
+                  const currentUid = auth.currentUser?.uid;
+
                   return (
                     <div className="flex gap-2.5 items-center flex-wrap w-full">
                       {REACTION_TYPES.map(rx => {
                         const list = post.reactions?.[rx.type] || [];
                         const count = list.length;
-                        const normalizedList = list.map((x: any) => typeof x === "string" ? x.trim().toLowerCase() : "");
-                        const hasThis = normalizedList.includes(activeUserNick);
+                        const hasThis = !!currentUid && list.includes(currentUid);
                         
                         return (
                           <button
@@ -1232,7 +1238,7 @@ function Community({
                                 ? "bg-indigo-600/20 border-indigo-500/50 text-indigo-300 shadow shadow-indigo-600/10 animate-pulse-subtle"
                                 : "bg-slate-950 border-slate-900 text-slate-400 hover:text-slate-200 hover:border-slate-800"
                             }`}
-                            title={`${rx.label} (+${rx.xpLabel} XP dla autora): ${list.join(", ")}`}
+                            title={`${rx.label} (+${rx.xpLabel} XP dla autora)${count > 0 ? ` — ${count}` : ""}`}
                           >
                             <span className="text-sm select-none">{rx.icon}</span>
                             <span className="text-[11px] font-sans font-medium flex items-center gap-1">
@@ -1265,9 +1271,27 @@ function Community({
   
                 <button
                   id={`share-post-btn-${post.id}`}
-                  onClick={() => {
-                    alert("Link do tego posta został skopiowany do schowka!");
-                    onOpenNotifications("Skopiowano odnośnik do posta.");
+                  onClick={async () => {
+                    // audit (independent review, 2026-09-07): this used to
+                    // claim success (twice -- an alert() AND a
+                    // notification) without ever calling
+                    // navigator.clipboard or copying anything at all. The
+                    // app has no dedicated per-post permalink route yet, so
+                    // this copies a link back to the feed itself (real,
+                    // working clipboard write) rather than a URL that would
+                    // open this specific post -- a true deep link is a
+                    // separate feature, not a one-line fix.
+                    const shareUrl = `${window.location.origin}${window.location.pathname}`;
+                    try {
+                      if (!navigator.clipboard?.writeText) {
+                        throw new Error("Clipboard API unavailable");
+                      }
+                      await navigator.clipboard.writeText(shareUrl);
+                      onOpenNotifications("Skopiowano odnośnik do aplikacji Impuls do schowka.");
+                    } catch (err) {
+                      console.error("Failed to copy post link to clipboard:", err);
+                      onOpenNotifications("❌ Nie udało się skopiować linku. Spróbuj ponownie.");
+                    }
                   }}
                   className="flex items-center gap-1.5 font-bold text-slate-400 hover:text-white cursor-pointer"
                 >

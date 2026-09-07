@@ -86,6 +86,32 @@ export function getWarsawHour(date: Date = new Date()): number {
 }
 
 /**
+ * A Date object anchored, in the runtime's OWN local time zone, to the
+ * Warsaw calendar day encoded in `warsawDayKey` (a yyyy-mm-dd string from
+ * getWarsawDayKey above). Constructing it from explicit y/m/d components --
+ * not a timestamp -- means .toDateString()/.getDay()/.getMonth() on the
+ * result always reproduce that same calendar day on any device, in any
+ * timezone, with no further conversion.
+ */
+export function warsawDayKeyToLocalDate(warsawDayKey: string): Date {
+  const [y, m, d] = warsawDayKey.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+
+/**
+ * `.toDateString()`-style day-bucket key for `value`'s Europe/Warsaw
+ * calendar day (independent review, 2026-09-07). For UI that buckets
+ * activity by day (heatmaps) and needs a key consistent with dates
+ * generated via warsawDayKeyToLocalDate -- plain `new Date(value).
+ * toDateString()` instead buckets by the DEVICE's own local day for that
+ * instant, which can disagree with Warsaw right around midnight and
+ * silently shift a completion into the wrong day's cell.
+ */
+export function toWarsawDateKey(value: string | number | Date): string {
+  return warsawDayKeyToLocalDate(getWarsawDayKey(new Date(value))).toDateString();
+}
+
+/**
  * Deterministic per-user daily "Golden Day" (3x XP) roll -- exact mirror of
  * functions/src/domain/xp.ts's isGoldenDayForUser. Client-side use is
  * display-only (showing "today is golden" before a challenge is drawn or

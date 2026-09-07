@@ -70,7 +70,8 @@ import {
   writeBatch,
   serverTimestamp,
   arrayUnion,
-  increment
+  increment,
+  runTransaction
 } from "firebase/firestore";
 
 // Matches the "Aktualizacja: 8 lipca 2026 r." date shown on both
@@ -1024,7 +1025,9 @@ export default function App() {
     if (!auth.currentUser) return;
     const userId = auth.currentUser.uid;
 
-    const goalsQuery = query(collection(db, "goals"), where("userId", "==", userId));
+    // limit(500) matches firestore.rules' new request.query.limit cap on
+    // this collection's `list` rule (independent review, 2026-09-07).
+    const goalsQuery = query(collection(db, "goals"), where("userId", "==", userId), limit(500));
     const unsubscribeGoals = onSnapshot(goalsQuery, (snapshot) => {
       const loadedGoals: SmartGoal[] = [];
       snapshot.forEach((doc) => {
@@ -1035,7 +1038,7 @@ export default function App() {
       handleFirestoreError(error, OperationType.GET, "goals");
     });
 
-    const reflectionsQuery = query(collection(db, "reflections"), where("userId", "==", userId));
+    const reflectionsQuery = query(collection(db, "reflections"), where("userId", "==", userId), limit(500));
     const unsubscribeReflections = onSnapshot(reflectionsQuery, (snapshot) => {
       const loadedReflections: DailyReflection[] = [];
       snapshot.forEach((doc) => {
@@ -1046,7 +1049,7 @@ export default function App() {
       handleFirestoreError(error, OperationType.GET, "reflections");
     });
 
-    const habitsQuery = query(collection(db, "habits"), where("userId", "==", userId));
+    const habitsQuery = query(collection(db, "habits"), where("userId", "==", userId), limit(500));
     const unsubscribeHabits = onSnapshot(habitsQuery, (snapshot) => {
       const loadedHabits: Habit[] = [];
       snapshot.forEach((doc) => {
@@ -1418,7 +1421,6 @@ export default function App() {
     if (!isRegistered || !user) return;
 
     const currentBadges = stats.badges || DEFAULT_BADGES;
-    const activeNick = (user?.nickname || user?.name?.replace(/\s+/g, "").toLowerCase() || auth.currentUser?.email?.split("@")[0] || "uzytkownik").trim().toLowerCase();
 
     const { finalBadges, newlyUnlockedTitles, extraXpEarned, badgeSetChanged } = checkBadgeUnlocks({
       currentBadges,
@@ -1433,7 +1435,6 @@ export default function App() {
       history,
       feedPosts,
       currentUserId: auth.currentUser?.uid,
-      activeNick,
       userCreatedAt: user?.created_at,
       userName: user?.name
     });
@@ -1488,6 +1489,20 @@ export default function App() {
               lastXpUpdateWeek: result.lastXpUpdateWeek ?? prev.lastXpUpdateWeek,
               badges: result.badges
             }));
+            // audit (independent review, 2026-09-07): only stats.weeklyXp
+            // was updated here -- handleAwardXp's own optimistic weekly-XP
+            // computation prefers user?.weeklyXp/lastXpUpdateWeek over
+            // stats' copy (see its isSameWeek/currentWeeklyXp logic below),
+            // so a badge unlock's weekly XP change was invisible to the
+            // very next XP award until a full reload resynced `user` from
+            // Firestore, briefly showing a wrong (too low) weekly total.
+            if (result.weeklyXp !== undefined) {
+              setUser(prev => prev ? {
+                ...prev,
+                weeklyXp: result.weeklyXp!,
+                lastXpUpdateWeek: result.lastXpUpdateWeek ?? prev.lastXpUpdateWeek
+              } : null);
+            }
           })
           .catch(err => {
             console.error("Failed to sync new badge state to firestore:", err);
@@ -1720,10 +1735,14 @@ export default function App() {
 
       const resolvedPosts: FeedPost[] = postsToResolve.map((item) => {
         const d = item.data;
-        const activeNick = (user?.nickname || user?.name?.replace(/\s+/g, "").toLowerCase() || auth.currentUser?.email?.split("@")[0] || "uzytkownik").trim().toLowerCase();
+        // audit (independent review, 2026-09-07): keyed on the signed-in
+        // uid, not a nickname string -- see the matching fix in
+        // functions/src/awardReactionXp.ts for why nickname-keyed reactions
+        // let a user re-earn XP by changing their nickname, or collide with
+        // another user who also has no nickname set.
         const reactionsMap = d.reactions || {};
-        const likedByCurrentUser = Object.values(reactionsMap).some((arr: any) =>
-          Array.isArray(arr) && arr.map((x: any) => typeof x === "string" ? x.trim().toLowerCase() : "").includes(activeNick)
+        const likedByCurrentUser = !!auth.currentUser && Object.values(reactionsMap).some((arr: any) =>
+          Array.isArray(arr) && arr.includes(auth.currentUser!.uid)
         );
 
         return {
@@ -2949,7 +2968,11 @@ export default function App() {
     if (foundUser && auth.currentUser) {
       const reqId = `req_${auth.currentUser.uid}_to_${foundUser.id}`;
       try {
-        await setDoc(doc(db, "friend_requests", reqId), {
+        // Batches with a rate_limits/{uid}.lastFriendRequestAt write (audit
+        // #18): this reaches another person's account exactly like
+        // notifications do, but previously had no rate limit at all.
+        const friendReqBatch = writeBatch(db);
+        friendReqBatch.set(doc(db, "friend_requests", reqId), {
           senderId: auth.currentUser.uid,
           senderNickname: user?.nickname || auth.currentUser?.email?.split("@")[0] || "uzytkownik",
           senderName: user?.name || "Krzysztof",
@@ -2959,6 +2982,8 @@ export default function App() {
           status: "pending",
           createdAt: new Date().toISOString()
         });
+        friendReqBatch.set(doc(db, "rate_limits", auth.currentUser.uid), { lastFriendRequestAt: serverTimestamp() }, { merge: true });
+        await friendReqBatch.commit();
 
         // Add real-time in-app notification for the recipient
         await createNotification({
@@ -3217,7 +3242,13 @@ export default function App() {
     const currentUser = auth.currentUser;
     if (!currentUser) return;
 
-    const activeNick = (user?.nickname || user?.name?.replace(/\s+/g, "").toLowerCase() || currentUser.email?.split("@")[0] || "uzytkownik").trim().toLowerCase();
+    // audit (independent review, 2026-09-07): reactions are keyed on uid,
+    // not nickname -- see functions/src/awardReactionXp.ts for why (a
+    // mutable nickname let a user re-earn XP by renaming themselves, or
+    // collide with another user who also had no nickname set). This
+    // optimistic local echo has to use the same key the server will end up
+    // storing, or it desyncs the instant the real onSnapshot update lands.
+    const uid = currentUser.uid;
 
     // Capture the post's pre-reaction state for rollback (audit H9-style,
     // post-merge review finding #14) -- read directly from `feedPosts`
@@ -3245,20 +3276,20 @@ export default function App() {
       let existingReactionType: string | null = null;
       Object.keys(newReactions).forEach((type) => {
         const arr = newReactions[type];
-        if (Array.isArray(arr) && arr.map((x: any) => typeof x === "string" ? x.trim().toLowerCase() : "").includes(activeNick)) {
+        if (Array.isArray(arr) && arr.includes(uid)) {
           existingReactionType = type;
         }
       });
 
       if (existingReactionType === reactionType) {
-        newReactions[reactionType] = (newReactions[reactionType] || []).filter((n: string) => typeof n === "string" && n.trim().toLowerCase() !== activeNick);
+        newReactions[reactionType] = (newReactions[reactionType] || []).filter((n: string) => n !== uid);
       } else {
         if (existingReactionType) {
-          newReactions[existingReactionType] = (newReactions[existingReactionType] || []).filter((n: string) => typeof n === "string" && n.trim().toLowerCase() !== activeNick);
+          newReactions[existingReactionType] = (newReactions[existingReactionType] || []).filter((n: string) => n !== uid);
         }
-        newReactions[reactionType] = [...(newReactions[reactionType] || []).filter((n: string) => typeof n === "string" && n.trim().toLowerCase() !== activeNick), activeNick];
+        newReactions[reactionType] = [...(newReactions[reactionType] || []).filter((n: string) => n !== uid), uid];
       }
-      
+
       const totalLikes = Object.values(newReactions).reduce((acc: number, curr: any) => {
         return acc + (Array.isArray(curr) ? curr.length : 0);
       }, 0);
@@ -3267,8 +3298,8 @@ export default function App() {
         ...post,
         reactions: newReactions,
         likes: totalLikes,
-        likedByCurrentUser: Object.values(newReactions).some((arr: any) => 
-          Array.isArray(arr) && arr.map((x: any) => typeof x === "string" ? x.trim().toLowerCase() : "").includes(activeNick)
+        likedByCurrentUser: Object.values(newReactions).some((arr: any) =>
+          Array.isArray(arr) && arr.includes(uid)
         )
       };
     }));
@@ -3524,32 +3555,49 @@ export default function App() {
   }, [resolveFriendUserIds, triggerAlert]);
 
   const handleReportPost = useCallback(async (postId: string, reason: string, explanation: string) => {
+    // audit (independent review, 2026-09-07): this used to show the
+    // "thank you, submitted" success message for local/not-yet-synced posts
+    // and signed-out sessions, then return WITHOUT ever writing a `reports`
+    // doc -- moderation never saw the report, and the reporter had no way
+    // to know it never actually went through (the H9 anti-pattern the rest
+    // of this file's mutation handlers already avoid).
     if (postId.startsWith("local_post_") || !auth.currentUser) {
-      triggerAlert("Dziękujemy, zgłoszenie zostało przesłane do weryfikacji.");
+      triggerAlert("❌ Ten wpis jeszcze się nie zsynchronizował z serwerem. Odczekaj chwilę i spróbuj zgłosić ponownie.");
       return;
     }
     try {
       const postRef = doc(db, "posts", postId);
       const postSnap = await getDoc(postRef);
-      if (postSnap.exists()) {
-        const postData = postSnap.data();
-        await addDoc(collection(db, "reports"), {
-          reportedPostId: postId,
-          reporterId: auth.currentUser?.uid || "anonymous",
-          reportedBy: auth.currentUser?.uid || "anonymous",
-          reporterName: user?.name || "Krzysztof",
-          reason,
-          explanation: explanation || "",
-          status: "pending",
-          postContent: postData.content || "",
-          postAuthor: postData.authorName || "",
-          authorOfPostId: postData.authorId || "",
-          createdAt: serverTimestamp()
-        });
-        triggerAlert("Dziękujemy, zgłoszenie zostało przesłane do weryfikacji.");
+      if (!postSnap.exists()) {
+        triggerAlert("❌ Nie udało się znaleźć tego wpisu -- mógł zostać już usunięty.");
+        return;
       }
+      const postData = postSnap.data();
+      // Batches with a rate_limits/{uid}.lastReportAt write (audit #18):
+      // this collection reaches the admin moderation queue like
+      // notifications/deletions_feedback do, but previously had no rate
+      // limit at all, unlike either of those.
+      const reportRef = doc(collection(db, "reports"));
+      const batch = writeBatch(db);
+      batch.set(reportRef, {
+        reportedPostId: postId,
+        reporterId: auth.currentUser.uid,
+        reportedBy: auth.currentUser.uid,
+        reporterName: user?.name || "Krzysztof",
+        reason,
+        explanation: explanation || "",
+        status: "pending",
+        postContent: postData.content || "",
+        postAuthor: postData.authorName || "",
+        authorOfPostId: postData.authorId || "",
+        createdAt: serverTimestamp()
+      });
+      batch.set(doc(db, "rate_limits", auth.currentUser.uid), { lastReportAt: serverTimestamp() }, { merge: true });
+      await batch.commit();
+      triggerAlert("Dziękujemy, zgłoszenie zostało przesłane do weryfikacji.");
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, "reports");
+      triggerAlert("❌ Nie udało się przesłać zgłoszenia. Spróbuj ponownie.");
     }
   }, [user, triggerAlert]);
 
@@ -3637,9 +3685,23 @@ export default function App() {
 
     if (auth.currentUser) {
       try {
+        // audit (independent review, 2026-09-07): used to be a plain
+        // getDoc() + updateDoc() -- a classic read-modify-write race. Two
+        // quick actions on the same goal (toggling two steps back to back,
+        // or a toggle racing handleAddStepToGoal's own read-modify-write
+        // below) could both read the same pre-change snapshot, and the
+        // second updateDoc() would silently overwrite the first's change
+        // instead of building on it. runTransaction retries automatically
+        // against whatever the document's current value actually is at
+        // commit time, closing that window (same fix class as
+        // handleAddComment's arrayUnion/increment migration, just via a
+        // transaction here since toggling one element's field inside the
+        // array -- not adding/removing a whole element -- isn't expressible
+        // with arrayUnion alone).
         const goalRef = doc(db, "goals", goalId);
-        const goalSnap = await getDoc(goalRef);
-        if (goalSnap.exists()) {
+        await runTransaction(db, async (tx) => {
+          const goalSnap = await tx.get(goalRef);
+          if (!goalSnap.exists()) return;
           const steps = goalSnap.data().steps || [];
           const updatedSteps = steps.map((s: any) => {
             if (s.id === stepId) {
@@ -3649,11 +3711,11 @@ export default function App() {
           });
           const completedCount = updatedSteps.filter((s: any) => s.completed).length;
           const progress = updatedSteps.length > 0 ? (completedCount / updatedSteps.length) * 100 : 100;
-          await updateDoc(goalRef, { 
+          tx.update(goalRef, {
             steps: updatedSteps,
             progress: Math.min(Math.round(progress), 100)
           });
-        }
+        });
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `goals/${goalId}`);
       }
@@ -3705,17 +3767,23 @@ export default function App() {
 
     if (auth.currentUser) {
       try {
+        // Same read-modify-write race as handleToggleGoalStep above, same
+        // runTransaction fix (independent review, 2026-09-07).
         const goalRef = doc(db, "goals", goalId);
-        const goalSnap = await getDoc(goalRef);
-        if (goalSnap.exists()) {
+        const added = await runTransaction(db, async (tx) => {
+          const goalSnap = await tx.get(goalRef);
+          if (!goalSnap.exists()) return false;
           const steps = goalSnap.data().steps || [];
           const updatedSteps = [...steps, newStep];
           const completedCount = updatedSteps.filter((s: any) => s.completed).length;
           const progress = updatedSteps.length > 0 ? (completedCount / updatedSteps.length) * 100 : 100;
-          await updateDoc(goalRef, { 
-            steps: updatedSteps, 
+          tx.update(goalRef, {
+            steps: updatedSteps,
             progress: Math.min(Math.round(progress), 100)
           });
+          return true;
+        });
+        if (added) {
           triggerAlert("Dodano nowy krok do celu SMART!");
         }
       } catch (err) {

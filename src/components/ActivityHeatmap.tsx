@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from "react";
-import { collection, query, where, getDocs } from "firebase/firestore";
+import { collection, query, where, getDocs, limit } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import { Challenge, UserStats } from "../types";
+import { getWarsawDayKey, warsawDayKeyToLocalDate, toWarsawDateKey } from "../utils/dateUtils";
 import { Calendar, Sparkles, Check, Info } from "lucide-react";
 import {} from "motion/react";
 
@@ -25,16 +26,19 @@ export default function ActivityHeatmap({ history = [], stats: _stats }: Activit
   const [daysCount, setDaysCount] = useState<30 | 60>(60);
   const [activityData, setActivityData] = useState<Map<string, CompletedDayInfo>>(new Map());
   const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [activeTooltip, setActiveTooltip] = useState<string | null>(() => new Date().toDateString());
+  const [activeTooltip, setActiveTooltip] = useState<string | null>(() => toWarsawDateKey(new Date()));
 
-  // Generate calendar dates up to today
+  // Generate calendar dates up to today, on the Europe/Warsaw calendar --
+  // not the device's own "today"/"N days ago", which used to disagree with
+  // every other day-based feature in the app (streaks, badges) right around
+  // Warsaw midnight on a device set to a different timezone.
   const generateDates = (count: number): Date[] => {
     const dates: Date[] = [];
-    const today = new Date();
+    const todayWarsawKey = getWarsawDayKey(new Date());
+    const todayWarsawMidnightUtc = new Date(`${todayWarsawKey}T00:00:00Z`);
     for (let i = count - 1; i >= 0; i--) {
-      const d = new Date(today);
-      d.setDate(today.getDate() - i);
-      dates.push(d);
+      const dayKey = new Date(todayWarsawMidnightUtc.getTime() - i * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      dates.push(warsawDayKeyToLocalDate(dayKey));
     }
     return dates;
   };
@@ -70,8 +74,7 @@ export default function ActivityHeatmap({ history = [], stats: _stats }: Activit
         history.forEach(ch => {
           if (ch.completed && ch.completedAt) {
             try {
-              const compDate = new Date(ch.completedAt);
-              const key = compDate.toDateString();
+              const key = toWarsawDateKey(ch.completedAt);
               if (dataMap.has(key)) {
                 const existing = dataMap.get(key)!;
                 const isGolden = !!ch.isGolden || ch.xpMultiplier === 3 || ch.xp >= 150;
@@ -104,15 +107,14 @@ export default function ActivityHeatmap({ history = [], stats: _stats }: Activit
         try {
           // A. Fetch completed reflections
           const reflectionsRef = collection(db, "reflections");
-          const qReflections = query(reflectionsRef, where("userId", "==", uid));
+          const qReflections = query(reflectionsRef, where("userId", "==", uid), limit(500));
           const snapReflections = await getDocs(qReflections);
 
           snapReflections.forEach(doc => {
             const data = doc.data();
             if (data.createdAt) {
               try {
-                const compDate = new Date(data.createdAt);
-                const key = compDate.toDateString();
+                const key = toWarsawDateKey(data.createdAt);
                 if (dataMap.has(key)) {
                   const existing = dataMap.get(key)!;
                   if (!existing.isCompleted) {
@@ -132,7 +134,7 @@ export default function ActivityHeatmap({ history = [], stats: _stats }: Activit
 
           // B. Fetch daily tasks completions
           const tasksRef = collection(db, "daily_tasks");
-          const qTasks = query(tasksRef, where("user_id", "==", uid), where("is_completed", "==", true));
+          const qTasks = query(tasksRef, where("user_id", "==", uid), where("is_completed", "==", true), limit(500));
           const snapTasks = await getDocs(qTasks);
 
           snapTasks.forEach(doc => {

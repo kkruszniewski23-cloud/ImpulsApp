@@ -303,9 +303,13 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
     try {
       const isPlayer1 = duel.player1Id === auth.currentUser.uid;
       const duelRef = doc(db, "duels", duelId);
+      // audit (independent review, 2026-09-07): firestore.rules' update rule
+      // for duels intentionally allows ONLY player1Progress/player2Progress
+      // (a cosmetic legacy slider) -- writing `updatedAt` alongside it here
+      // made every single progress update fail with permission-denied,
+      // since diff().affectedKeys() then included a key outside hasOnly().
       await updateDoc(duelRef, {
-        [isPlayer1 ? "player1Progress" : "player2Progress"]: progress,
-        updatedAt: new Date().toISOString()
+        [isPlayer1 ? "player1Progress" : "player2Progress"]: progress
       });
 
       feedback.light();

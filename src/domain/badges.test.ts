@@ -33,7 +33,6 @@ const baseInput: BadgeCheckInput = {
   history: [],
   feedPosts: [],
   currentUserId: "u1",
-  activeNick: "tester",
   userCreatedAt: null,
   userName: "Tester",
 };
@@ -99,7 +98,7 @@ describe("checkBadgeUnlocks", () => {
     expect(result.finalBadges[0].unlockedAt).toBeTruthy();
   });
 
-  it("counts reactions the user gave (by nickname) toward g_hojny_darczynca", () => {
+  it("counts reactions the user gave (by uid) toward g_hojny_darczynca", () => {
     const badge = b({ id: "g_hojny_darczynca" });
     const feedPosts = Array.from({ length: 100 }, (_, i) => ({
       id: `p${i}`,
@@ -112,7 +111,7 @@ describe("checkBadgeUnlocks", () => {
       comments: [],
       timeString: "",
       visibility: "public",
-      reactions: { like: ["tester"] },
+      reactions: { like: [baseInput.currentUserId] },
     } as any));
     const result = checkBadgeUnlocks({ ...baseInput, currentBadges: [badge], defaultBadges: [badge], feedPosts });
     expect(result.finalBadges[0].unlockedAt).toBeTruthy();
@@ -201,6 +200,18 @@ describe("checkBadgeUnlocks -- day/hour badges use Europe/Warsaw, not the device
       history: [completedChallenge({ completedAt: "2026-01-06T23:30:00.000Z" })],
     });
     expect(result.finalBadges[0].unlockedAt).toBeFalsy();
+  });
+
+  it("g_nocny_cien counts a completion as late-night using Warsaw hour, not device-local (independent review, 2026-09-07)", () => {
+    // 2026-01-06T21:30:00Z -> Warsaw 22:30 (UTC+1 in January) -- late night
+    // in Warsaw, but the raw UTC hour (21) would NOT count under the badge's
+    // 22:00-02:00 window if read device-local on a UTC-ish machine.
+    const badge = b({ id: "g_nocny_cien" });
+    const history = Array.from({ length: 10 }, (_, i) =>
+      completedChallenge({ id: `ch${i}`, completedAt: "2026-01-06T21:30:00.000Z" })
+    );
+    const result = checkBadgeUnlocks({ ...baseInput, currentBadges: [badge], defaultBadges: [badge], history });
+    expect(result.finalBadges[0].unlockedAt).toBeTruthy();
   });
 
   it("b_szybki_start DOES unlock when account creation and completion genuinely fall on the same Warsaw day", () => {

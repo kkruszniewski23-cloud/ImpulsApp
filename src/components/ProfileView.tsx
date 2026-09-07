@@ -8,7 +8,8 @@ import { CachedImage } from "./CachedImage";
 import AnalyticsDashboard, { AnalyticsData } from "./AnalyticsDashboard";
 import { Purchases } from "@revenuecat/purchases-capacitor";
 import { RevenueCatUI } from "@revenuecat/purchases-capacitor-ui";
-import { isNativeApp } from "../utils/api";
+import { isNativeApp, getApiUrl } from "../utils/api";
+import { getWarsawDayKey, toWarsawDateKey, warsawDayKeyToLocalDate } from "../utils/dateUtils";
 import Modal from "./Modal";
 
 interface ProfileViewProps {
@@ -134,7 +135,7 @@ function ProfileView({
         try {
           // Fetch completed daily tasks
           const tasksRef = collection(db, "daily_tasks");
-          const qTasks = query(tasksRef, where("user_id", "==", uid), where("is_completed", "==", true));
+          const qTasks = query(tasksRef, where("user_id", "==", uid), where("is_completed", "==", true), limit(500));
           const snapTasks = await getDocs(qTasks);
           snapTasks.forEach(docSnap => {
             completedTasks.push(docSnap.data());
@@ -142,7 +143,7 @@ function ProfileView({
 
           // Fetch reflections
           const reflectionsRef = collection(db, "reflections");
-          const qReflections = query(reflectionsRef, where("userId", "==", uid));
+          const qReflections = query(reflectionsRef, where("userId", "==", uid), limit(500));
           const snapReflections = await getDocs(qReflections);
           snapReflections.forEach(docSnap => {
             reflections.push(docSnap.data());
@@ -179,18 +180,25 @@ function ProfileView({
       const today = new Date();
       const activityMap = new Map<string, { count: number; reflections: number; tasks: number }>();
 
-      // Initialize activity map for last 90 days
+      // Initialize activity map for last 90 Europe/Warsaw calendar days --
+      // not the device's own "today"/"N days ago" (independent review,
+      // 2026-09-07: the same bug class already fixed in ActivityHeatmap.tsx
+      // for daily_tasks, but present here in a second, independent
+      // implementation of the same heatmap idea for all three sources).
+      const todayWarsawKey = getWarsawDayKey(today);
+      const todayWarsawMidnightUtc = new Date(`${todayWarsawKey}T00:00:00Z`);
+      const warsawDatesRange: Date[] = [];
       for (let i = 89; i >= 0; i--) {
-        const d = new Date();
-        d.setDate(today.getDate() - i);
+        const dayKey = new Date(todayWarsawMidnightUtc.getTime() - i * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+        const d = warsawDayKeyToLocalDate(dayKey);
+        warsawDatesRange.push(d);
         activityMap.set(d.toDateString(), { count: 0, reflections: 0, tasks: 0 });
       }
 
       // Populate completed daily tasks
       completedTasks.forEach(task => {
         if (task.date) {
-          const taskDate = new Date(task.date);
-          const key = taskDate.toDateString();
+          const key = toWarsawDateKey(task.date);
           if (activityMap.has(key)) {
             const current = activityMap.get(key)!;
             activityMap.set(key, {
@@ -205,8 +213,7 @@ function ProfileView({
       // Populate reflections
       reflections.forEach(refl => {
         if (refl.createdAt) {
-          const reflDate = new Date(refl.createdAt);
-          const key = reflDate.toDateString();
+          const key = toWarsawDateKey(refl.createdAt);
           if (activityMap.has(key)) {
             const current = activityMap.get(key)!;
             activityMap.set(key, {
@@ -222,8 +229,7 @@ function ProfileView({
       if (history && history.length > 0) {
         history.forEach(item => {
           if (item.completedAt) {
-            const challengeDate = new Date(item.completedAt);
-            const key = challengeDate.toDateString();
+            const key = toWarsawDateKey(item.completedAt);
             if (activityMap.has(key)) {
               const current = activityMap.get(key)!;
               activityMap.set(key, {
@@ -237,9 +243,7 @@ function ProfileView({
       }
 
       // Map back to structured array
-      for (let i = 89; i >= 0; i--) {
-        const d = new Date();
-        d.setDate(today.getDate() - i);
+      warsawDatesRange.forEach(d => {
         const key = d.toDateString();
         const info = activityMap.get(key) || { count: 0, reflections: 0, tasks: 0 };
         generatedHeatmap.push({
@@ -251,7 +255,7 @@ function ProfileView({
           reflections: info.reflections,
           tasks: info.tasks
         });
-      }
+      });
 
       // 2. Focus Stats
       // Estimate focus minutes based on completions
@@ -554,7 +558,12 @@ function ProfileView({
 
     try {
       const idToken = await auth.currentUser!.getIdToken();
-      const response = await fetch("/api/analytics/ai-insight", {
+      // audit (independent review, 2026-09-07): was a hardcoded relative
+      // path, the only fetch call in the app that didn't go through
+      // getApiUrl() -- on native (Capacitor) builds a relative path
+      // resolves against capacitor://localhost, not the real API server,
+      // so this always failed with a network error there.
+      const response = await fetch(getApiUrl("/api/analytics/ai-insight"), {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
         body: JSON.stringify(payload)
