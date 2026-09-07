@@ -250,6 +250,50 @@ describe("resolveDuelAction -- raise_stake / accept_ultimatum", () => {
     expect(duelAfter?.player1XpBet).toBe(300);
     expect(duelAfter?.player2XpBet).toBe(300);
   });
+
+  // independent review, 2026-09-07: MAX_DUEL_STAKE (1,000,000) was only
+  // ever checked in createDuel -- raise_stake/accept_ultimatum had no
+  // ceiling, so a duel's pool could be ratcheted arbitrarily high.
+  it("blocks raising a stake that would push the pool past MAX_DUEL_STAKE", async () => {
+    const p1 = await seedUser({ level: 1, xp: 900_000 });
+    const p2 = await seedUser({ level: 1, xp: 900_000 });
+    const duel = await seedDuel({
+      status: "active",
+      player1Id: p1,
+      player2Id: p2,
+      xpPool: 900_000,
+      player1XpBet: 450_000,
+      player2XpBet: 450_000,
+    });
+
+    await expect(
+      resolveDuelAction.run(callableRequest({ duelId: duel.id, action: "raise_stake" as const, addedXp: 100_000 }, p1))
+    ).rejects.toThrow(/maksymalną dozwoloną pulę/);
+
+    const duelAfter = await getDuel(duel.id);
+    expect(duelAfter?.status).toBe("active"); // unchanged -- the raise never took effect
+    const p1After = await getUser(p1);
+    expect(toTotalXp(p1After.level, p1After.xp)).toBe(900_000); // not debited
+  });
+
+  it("blocks accepting an ultimatum that would push the pool past MAX_DUEL_STAKE", async () => {
+    const p1 = await seedUser({ level: 1, xp: 900_000 });
+    const p2 = await seedUser({ level: 1, xp: 900_000 });
+    const duel = await seedDuel({
+      status: "pending_ultimatum",
+      player1Id: p1,
+      player2Id: p2,
+      xpPool: 900_000,
+      player1XpBet: 450_000,
+      player2XpBet: 450_000,
+      lastActionBy: p1,
+      proposedAddedXp: 100_000,
+    });
+
+    await expect(
+      resolveDuelAction.run(callableRequest({ duelId: duel.id, action: "accept_ultimatum" as const }, p2))
+    ).rejects.toThrow(/przekroczyłaby maksymalny/);
+  });
 });
 
 describe("resolveDuelAction -- surrender / report_dispute", () => {
@@ -272,6 +316,66 @@ describe("resolveDuelAction -- surrender / report_dispute", () => {
     ).rejects.toThrow(/nie jest już w toku/);
     const p2Final = await getUser(p2);
     expect(toTotalXp(p2Final.level, p2Final.xp)).toBe(500); // unchanged
+  });
+
+  // independent review, 2026-09-07: an unmatched raise (proposedAddedXp) was
+  // already debited from the raiser in raise_stake but only folded into
+  // xpPool inside accept_ultimatum -- ending the duel any other way while
+  // still "pending_ultimatum" simply destroyed that XP. It must be refunded
+  // to whoever raised it instead.
+  it("surrender folds an unmatched raise into the winner's payout when the raiser is the one who wins", async () => {
+    const p1 = await seedUser({ level: 1, xp: 0 });
+    const p2 = await seedUser({ level: 1, xp: 0 });
+    const duel = await seedDuel({
+      status: "pending_ultimatum",
+      player1Id: p1,
+      player1Name: "P1",
+      player2Id: p2,
+      player2Name: "Rywal",
+      xpPool: 400,
+      player1XpBet: 200,
+      player2XpBet: 200,
+      lastActionBy: p1,
+      proposedAddedXp: 100,
+    });
+
+    // p2 surrenders without ever accepting p1's raise -- p1 (the raiser)
+    // wins by default here, so the merge branch applies: pool + their own
+    // unmatched raise both land in the one payout to the winner, not a
+    // separate refund (that path is exercised by the next test instead,
+    // where the RAISER is the one who surrenders).
+    await resolveDuelAction.run(callableRequest({ duelId: duel.id, action: "surrender" as const }, p2));
+
+    const p1After = await getUser(p1);
+    expect(toTotalXp(p1After.level, p1After.xp)).toBe(500); // pool (400) + their own unmatched raise (100), not destroyed
+
+    const duelAfter = await getDuel(duel.id);
+    expect(duelAfter?.winnerId).toBe(p1);
+  });
+
+  it("surrender by the raiser themself still refunds their own unmatched raise, separately from the pool the opponent wins", async () => {
+    const p1 = await seedUser({ level: 1, xp: 0 });
+    const p2 = await seedUser({ level: 1, xp: 0 });
+    const duel = await seedDuel({
+      status: "pending_ultimatum",
+      player1Id: p1,
+      player1Name: "P1",
+      player2Id: p2,
+      player2Name: "Rywal",
+      xpPool: 400,
+      player1XpBet: 200,
+      player2XpBet: 200,
+      lastActionBy: p1,
+      proposedAddedXp: 100,
+    });
+
+    // p1, the raiser, gives up.
+    await resolveDuelAction.run(callableRequest({ duelId: duel.id, action: "surrender" as const }, p1));
+
+    const p2After = await getUser(p2);
+    expect(toTotalXp(p2After.level, p2After.xp)).toBe(400); // pool only -- the unmatched raise was never opponent's to win
+    const p1After = await getUser(p1);
+    expect(toTotalXp(p1After.level, p1After.xp)).toBe(100); // the unmatched raise still comes back to whoever put it up
   });
 
   it("report_dispute freezes an active duel, and only an active/pending_ultimatum duel can be reported", async () => {
@@ -337,6 +441,31 @@ describe("submitDuelDay -- full submit/approve/reject cycle and payout", () => {
     ).rejects.toThrow(/nie jest aktywny/);
     const p1Final = await getUser(p1);
     expect(toTotalXp(p1Final.level, p1Final.xp)).toBe(300); // unchanged by the rejected second call
+  });
+
+  // independent review, 2026-09-07: unlike approve/reject, "submit" had no
+  // guard on the day's current status -- a player could re-submit one of
+  // their OWN already-approved days, un-finalizing it and forcing another
+  // review round.
+  it("blocks re-submitting a day that's already been approved", async () => {
+    const p1 = await seedUser();
+    const p2 = await seedUser();
+    const duel = await seedDuel({
+      status: "active",
+      phase: "ONGOING",
+      currentDay: 1,
+      durationDays: 3,
+      player1Id: p1,
+      player2Id: p2,
+      xpPool: 300,
+    });
+
+    await submitDuelDay.run(callableRequest({ duelId: duel.id, action: "submit" as const, dayNumber: 1 }, p1));
+    await submitDuelDay.run(callableRequest({ duelId: duel.id, action: "approve" as const, dayNumber: 1 }, p2));
+
+    await expect(
+      submitDuelDay.run(callableRequest({ duelId: duel.id, action: "submit" as const, dayNumber: 1 }, p1))
+    ).rejects.toThrow(/już rozstrzygnięty/);
   });
 
   it("reject requires a reason", async () => {
@@ -479,6 +608,28 @@ describe("submitDuelDay -- claim_missed_opponent's 24h deadline gate", () => {
   });
 });
 
+describe("submitDuelDay -- claim_missed_self guard", () => {
+  // independent review, 2026-09-07: unlike claim_missed_opponent, this had
+  // no guard on the target day's current status at all -- it could rewrite
+  // an already-approved day in the caller's OWN log back to "missed".
+  it("blocks claiming a day in your own log that's already been approved", async () => {
+    const p1 = await seedUser();
+    const p2 = await seedUser();
+    const duel = await seedDuel({
+      status: "active",
+      phase: "SUDDEN_DEATH",
+      currentDay: 1,
+      durationDays: 1,
+      player1Id: p1,
+      player2Id: p2,
+      player1DailyLogs: [{ dayNumber: 1, status: "approved" }],
+    });
+    await expect(
+      submitDuelDay.run(callableRequest({ duelId: duel.id, action: "claim_missed_self" as const, dayNumber: 1 }, p1))
+    ).rejects.toThrow(/już rozstrzygnięty/);
+  });
+});
+
 describe("adminResolveDuel", () => {
   const ADMIN_EMAIL = "k.kruszniewski23@gmail.com"; // matches admin.ts's ADMIN_EMAILS allowlist
 
@@ -508,6 +659,29 @@ describe("adminResolveDuel", () => {
         callableRequest({ duelId: duel.id, action: "resolve_winner" as const, winnerId: p1 }, "admin-uid", ADMIN_EMAIL)
       )
     ).rejects.toThrow(/już zakończony/);
+  });
+
+  it("resolve_winner also refunds an unmatched raise to the raiser when they aren't the declared winner", async () => {
+    const p1 = await seedUser({ level: 1, xp: 0 });
+    const p2 = await seedUser({ level: 1, xp: 0 });
+    const duel = await seedDuel({
+      status: "pending_ultimatum",
+      player1Id: p1,
+      player1Name: "P1",
+      player2Id: p2,
+      player2Name: "P2",
+      xpPool: 400,
+      lastActionBy: p1,
+      proposedAddedXp: 100,
+    });
+
+    await adminResolveDuel.run(
+      callableRequest({ duelId: duel.id, action: "resolve_winner" as const, winnerId: p2 }, "admin-uid", ADMIN_EMAIL)
+    );
+    const p1After = await getUser(p1); // the raiser, not the declared winner
+    const p2After = await getUser(p2);
+    expect(toTotalXp(p1After.level, p1After.xp)).toBe(100); // unmatched raise refunded
+    expect(toTotalXp(p2After.level, p2After.xp)).toBe(400); // pool only
   });
 
   it("resolve_winner rejects a winnerId that isn't one of the two participants", async () => {
@@ -542,6 +716,29 @@ describe("adminResolveDuel", () => {
     expect(toTotalXp(p1After.level, p1After.xp)).toBe(120);
     expect(toTotalXp(p2After.level, p2After.xp)).toBe(90);
     expect((await getDuel(duel.id))?.winnerId).toBe("cancelled");
+  });
+
+  it("cancel_with_refund also refunds an unmatched raise on top of the matched bets", async () => {
+    const p1 = await seedUser({ level: 1, xp: 0 });
+    const p2 = await seedUser({ level: 1, xp: 0 });
+    const duel = await seedDuel({
+      status: "pending_ultimatum",
+      player1Id: p1,
+      player2Id: p2,
+      player1XpBet: 120,
+      player2XpBet: 90,
+      lastActionBy: p2,
+      proposedAddedXp: 30,
+    });
+
+    await adminResolveDuel.run(
+      callableRequest({ duelId: duel.id, action: "cancel_with_refund" as const }, "admin-uid", ADMIN_EMAIL)
+    );
+
+    const p1After = await getUser(p1);
+    const p2After = await getUser(p2);
+    expect(toTotalXp(p1After.level, p1After.xp)).toBe(120); // matched bet only
+    expect(toTotalXp(p2After.level, p2After.xp)).toBe(120); // matched bet (90) + their unmatched raise (30)
   });
 
   it("cancel_with_refund rejects a still-pending (never accepted) duel -- audit finding #16", async () => {

@@ -2,8 +2,85 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
 import type { Query } from "firebase-admin/firestore";
 import { db, authAdmin, storageBucket } from "./admin";
+import { applyXpDelta } from "./domain/xp";
 
 const BATCH_LIMIT = 450;
+const ACTIVE_DUEL_STATUSES = new Set(["pending", "active", "pending_ultimatum", "disputed"]);
+
+/**
+ * audit (independent review, 2026-09-07): deleting a user's account while
+ * they had an active/pending duel left the OTHER participant permanently
+ * stuck -- no one can ever authenticate as the deleted party again to
+ * approve/reject a submission or accept/decline an ultimatum, and every
+ * payout path in duelActions.ts (submitDuelDay, surrender,
+ * adminResolveDuel) reads BOTH participants' user docs via getUserOrThrow,
+ * so once one no longer exists the whole transaction throws "not-found" --
+ * including for actions the survivor tries to take on their own. Resolve
+ * every such duel now, while both docs still exist: refund the survivor
+ * whatever XP they genuinely have at risk and close the duel out.
+ *
+ * Queries by a single equality field only (no composite index needed,
+ * mirrors deleteQuery's own single-field scans below) and filters status in
+ * memory -- this runs once per account deletion, not on a hot path.
+ */
+async function resolveDuelsForDeletedUser(uid: string): Promise<void> {
+  const [asP1, asP2] = await Promise.all([
+    db.collection("duels").where("player1Id", "==", uid).get(),
+    db.collection("duels").where("player2Id", "==", uid).get(),
+  ]);
+  const duelRefs = [...asP1.docs, ...asP2.docs]
+    .filter((d) => ACTIVE_DUEL_STATUSES.has(d.data().status))
+    .map((d) => d.ref);
+
+  for (const duelRef of duelRefs) {
+    await db.runTransaction(async (tx) => {
+      const duelSnap = await tx.get(duelRef);
+      if (!duelSnap.exists) return; // deleted/resolved concurrently
+      const duel = duelSnap.data()!;
+      if (!ACTIVE_DUEL_STATUSES.has(duel.status)) return; // already finalized since the query above
+
+      const isP1 = duel.player1Id === uid;
+      const survivorId: string | undefined = isP1 ? duel.player2Id : duel.player1Id;
+      const nowIso = new Date().toISOString();
+
+      if (!survivorId) {
+        tx.update(duelRef, { status: "completed", winnerId: "cancelled", winnerName: "Anulowano (konto usunięte)", updatedAt: nowIso });
+        return;
+      }
+
+      // Give the survivor back their OWN bet -- not the deleted user's,
+      // which is moot since that account is gone regardless. A still-
+      // "pending" (never accepted) invite is the one exception: only
+      // player1's bet was actually debited at creation time (accept_invite
+      // is what debits player2), so if the deleted user was player1,
+      // player2 never paid anything and gets nothing back here.
+      let refund = isP1 ? (duel.player2XpBet || 0) : (duel.player1XpBet || 0);
+      if (duel.status === "pending" && isP1) {
+        refund = 0;
+      }
+      // An unmatched raise the survivor themselves proposed was already
+      // debited from them and never folded into either XpBet above --
+      // same treatment as resolveDuelAction's surrender/adminResolveDuel.
+      if (duel.status === "pending_ultimatum" && duel.lastActionBy === survivorId) {
+        refund += duel.proposedAddedXp || 0;
+      }
+
+      if (refund > 0) {
+        const survivorRef = db.collection("users").doc(survivorId);
+        const survivorSnap = await tx.get(survivorRef);
+        if (survivorSnap.exists) {
+          tx.update(survivorRef, applyXpDelta(survivorSnap.data()!, refund, new Date()));
+        }
+      }
+      tx.update(duelRef, {
+        status: "completed",
+        winnerId: "cancelled",
+        winnerName: "Anulowano (drugi gracz usunął konto)",
+        updatedAt: nowIso,
+      });
+    });
+  }
+}
 
 async function deleteQuery(query: Query): Promise<void> {
   const snapshot = await query.get();
@@ -72,13 +149,19 @@ export const deleteUserAccount = onCall(async (request) => {
       }
     }
 
+    // Resolve any in-progress duels BEFORE deleting anything else, while
+    // both this user's and the survivor's docs still exist (see the
+    // function's own comment for why this can't happen after the fact).
+    await resolveDuelsForDeletedUser(uid);
+
     // Matches the scope of the previous client-side implementation:
     // notifications are only cleaned up as the recipient (not also
     // wherever this user appears as senderId on someone else's
-    // notification), and `duels`/`deletions_feedback` are intentionally
-    // left untouched (deletions_feedback is the exit-survey record this
-    // same deletion flow just wrote, kept for retention purposes; duels
-    // were never part of the original cleanup either).
+    // notification). `duels` themselves are left as completed/cancelled
+    // records (not deleted) once resolveDuelsForDeletedUser above has run --
+    // deleting them outright would erase the survivor's own duel history.
+    // `deletions_feedback` is the exit-survey record this same deletion flow
+    // just wrote, kept for retention purposes.
     await Promise.all([
       deleteQuery(db.collection("goals").where("userId", "==", uid)),
       deleteQuery(db.collection("reflections").where("userId", "==", uid)),

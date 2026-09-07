@@ -87,3 +87,43 @@ describe("completeChallenge -- mediaUrl/mediaType validation (audit finding #22)
     expect(result.post.mediaType).toBe("image");
   });
 });
+
+describe("completeChallenge -- rest day is only cleared when actually used (independent review, 2026-09-07)", () => {
+  it("does not clear an active rest day when the streak didn't need it (completed on a normal consecutive day)", async () => {
+    const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const uid = await seedUser({
+      streak: 5,
+      lastCompletedAt: yesterday, // a normal, consecutive-day completion
+      isRestDayActive: true, // pre-emptively activated, but never actually needed
+      restDayDate: new Date().toISOString(),
+      availableRestDays: 1,
+      currentChallenge: { id: "ch-1", title: "Test", xp: 50, category: "Ogólne", completed: false },
+    });
+
+    await completeChallenge.run(callableRequest({ challengeId: "ch-1" }, uid));
+
+    const after = (await db.collection("users").doc(uid).get()).data()!;
+    expect(after.streak).toBe(6);
+    // The rest day was never consumed to bridge a gap -- it must survive.
+    expect(after.isRestDayActive).toBe(true);
+    expect(after.availableRestDays).toBe(1);
+  });
+
+  it("clears the rest day when it genuinely bridged a missed day", async () => {
+    const threeDaysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString();
+    const uid = await seedUser({
+      streak: 5,
+      lastCompletedAt: threeDaysAgo, // a real gap -- would normally reset the streak
+      isRestDayActive: true,
+      restDayDate: new Date().toISOString(),
+      availableRestDays: 1,
+      currentChallenge: { id: "ch-1", title: "Test", xp: 50, category: "Ogólne", completed: false },
+    });
+
+    await completeChallenge.run(callableRequest({ challengeId: "ch-1" }, uid));
+
+    const after = (await db.collection("users").doc(uid).get()).data()!;
+    expect(after.streak).toBe(6); // preserved by the rest day, not reset to 1
+    expect(after.isRestDayActive).toBe(false); // genuinely consumed this time
+  });
+});

@@ -233,6 +233,14 @@ export const resolveDuelAction = onCall(async (request) => {
           throw new HttpsError("invalid-argument", "Nieprawidłowa kwota podbicia.");
         }
 
+        // audit (independent review, 2026-09-07): MAX_DUEL_STAKE was only
+        // ever enforced in createDuel -- raise_stake/accept_ultimatum could
+        // ratchet a pool arbitrarily far past it with no ceiling at all.
+        const projectedPool = (duel.xpPool || 0) + addedXp * 2;
+        if (projectedPool > MAX_DUEL_STAKE) {
+          throw new HttpsError("invalid-argument", "Ta podbitka przekroczyłaby maksymalną dozwoloną pulę pojedynku.");
+        }
+
         const { ref: userRef, data: u } = await getUserOrThrow(tx, uid);
         if (toTotalXp(u.level, u.xp) < addedXp) {
           throw new HttpsError("failed-precondition", "Masz za mało XP, aby podbić stawkę o tyle punktów.");
@@ -255,6 +263,13 @@ export const resolveDuelAction = onCall(async (request) => {
 
         const proposedAddedXp = duel.proposedAddedXp || 0;
         const proposedReward = duel.proposedReward || "";
+        // Defensive re-check mirroring raise_stake's own MAX_DUEL_STAKE
+        // guard -- raise_stake is the only path that sets proposedAddedXp,
+        // but this keeps the invariant enforced at the point the pool
+        // actually grows too, not just at the point it was proposed.
+        if ((duel.xpPool || 0) + proposedAddedXp * 2 > MAX_DUEL_STAKE) {
+          throw new HttpsError("failed-precondition", "Ta pula przekroczyłaby maksymalny dozwolony limit.");
+        }
         const { ref: userRef, data: u } = await getUserOrThrow(tx, uid);
         if (toTotalXp(u.level, u.xp) < proposedAddedXp) {
           throw new HttpsError("failed-precondition", "Masz za mało XP, by wyrównać podbicie rywala.");
@@ -283,13 +298,36 @@ export const resolveDuelAction = onCall(async (request) => {
         }
         const winnerId = isPlayer1 ? duel.player2Id : duel.player1Id;
         const winnerName = isPlayer1 ? duel.player2Name : duel.player1Name;
-
-        const { ref: winnerRef, data: winner } = await getUserOrThrow(tx, winnerId);
         const pool = duel.xpPool || 0;
 
-        tx.update(winnerRef, applyXpDelta(winner, pool, now));
+        // audit (independent review, 2026-09-07): an unmatched raise
+        // (proposedAddedXp) is already debited from the raiser in
+        // raise_stake, but only folded into xpPool once accept_ultimatum
+        // runs. If the duel instead ends here (or via admin resolution)
+        // while still "pending_ultimatum", that XP was never added to
+        // anyone's balance -- simply destroyed. It was never actually
+        // agreed to by both sides, so it's returned to whoever raised it
+        // (lastActionBy), same treatment as any other unmatched stake
+        // elsewhere in this file (decline_invite/cancel refund in full).
+        const pendingRaise = duel.status === "pending_ultimatum" ? (duel.proposedAddedXp || 0) : 0;
+        const raiserId = duel.lastActionBy;
+
+        const { ref: winnerRef, data: winner } = await getUserOrThrow(tx, winnerId);
+        const raiserFetch = pendingRaise > 0 && raiserId && raiserId !== winnerId
+          ? await getUserOrThrow(tx, raiserId)
+          : null;
+
+        if (raiserFetch) {
+          tx.update(winnerRef, applyXpDelta(winner, pool, now));
+          tx.update(raiserFetch.ref, applyXpDelta(raiserFetch.data, pendingRaise, now));
+        } else {
+          tx.update(winnerRef, applyXpDelta(winner, pool + pendingRaise, now));
+        }
         tx.update(duelRef, { status: "completed", winnerId, winnerName, updatedAt: nowIso });
-        return { message: `Poddałeś pojedynek. Rywal zgarnia całą pulę: ${pool} XP.` };
+        return {
+          message: `Poddałeś pojedynek. Rywal zgarnia całą pulę: ${pool} XP.` +
+            (raiserFetch ? ` Niewyrównane podbicie (${pendingRaise} XP) wróciło do gracza, który je zaproponował.` : "")
+        };
       }
 
       case "report_dispute": {
@@ -384,6 +422,16 @@ export const submitDuelDay = onCall(async (request) => {
     switch (action) {
       case "submit": {
         if (phase === "COMPLETED") throw new HttpsError("failed-precondition", "Ten pojedynek już się zakończył.");
+        // audit (independent review, 2026-09-07): unlike approve/reject,
+        // this had no guard on the day's current status -- a player could
+        // re-submit one of their OWN already-approved (or rejected/missed)
+        // days, flipping a finalized day back to "submitted_for_review" and
+        // forcing another opponent-approval round. A day is only ever
+        // submittable while still pending.
+        const currentStatus = myLogs.find((l) => l.dayNumber === dayNumber)?.status;
+        if (currentStatus && currentStatus !== "pending") {
+          throw new HttpsError("failed-precondition", "Ten dzień został już rozstrzygnięty i nie można go zgłosić ponownie.");
+        }
         if (duel.startedAt) {
           const daysElapsed = Math.floor((Date.now() - new Date(duel.startedAt).getTime()) / (24 * 60 * 60 * 1000));
           const unlockedDayMax = Math.max(1, daysElapsed + 1);
@@ -428,6 +476,16 @@ export const submitDuelDay = onCall(async (request) => {
       }
       case "claim_missed_self": {
         if (phase !== "SUDDEN_DEATH") throw new HttpsError("failed-precondition", "Zgłoszenie spóźnienia jest dostępne tylko w dogrywce.");
+        // audit (independent review, 2026-09-07): unlike its sibling
+        // claim_missed_opponent, this had no guard on the target day's
+        // current status -- it could silently rewrite an already-approved
+        // historical day back to "missed", corrupting the duel's own log
+        // history (self-harming only, since myLogs is always the caller's
+        // own array, but still a real data-integrity gap).
+        const selfTarget = myLogs.find((l) => l.dayNumber === dayNumber);
+        if (selfTarget?.status !== "pending") {
+          throw new HttpsError("failed-precondition", "Ten dzień został już rozstrzygnięty.");
+        }
         myLogs = setStatus(myLogs, dayNumber, { status: "missed" as DailyStatus });
         message = "Zgłoszono spóźnienie. Pojedynek zostanie rozstrzygnięty.";
         break;
@@ -494,10 +552,15 @@ export const submitDuelDay = onCall(async (request) => {
 
       const pool = duel.xpPool || 100;
       if (evaluation.winnerId === "tie") {
+        // audit (independent review, 2026-09-07): Math.floor(pool/2) for
+        // both players silently dropped 1 XP into the void whenever pool
+        // was odd. Giving the remainder to player1 is arbitrary but
+        // deterministic -- the point is no XP leaks out of the economy.
         const splitXp = Math.floor(pool / 2);
+        const remainder = pool - splitXp * 2;
         const { ref: p1Ref, data: p1 } = await getUserOrThrow(tx, duel.player1Id);
         const { ref: p2Ref, data: p2 } = await getUserOrThrow(tx, duel.player2Id);
-        tx.update(p1Ref, applyXpDelta(p1, splitXp, new Date()));
+        tx.update(p1Ref, applyXpDelta(p1, splitXp + remainder, new Date()));
         tx.update(p2Ref, applyXpDelta(p2, splitXp, new Date()));
       } else {
         const { ref: winnerRef, data: winner } = await getUserOrThrow(tx, evaluation.winnerId);
@@ -563,8 +626,23 @@ export const adminResolveDuel = onCall(async (request) => {
         const winnerName = winnerId === duel.player1Id ? duel.player1Name : duel.player2Name;
         const pool = duel.xpPool || 0;
 
+        // See the matching comment on resolveDuelAction's "surrender" --
+        // an unmatched raise (proposedAddedXp) is never destroyed by any
+        // finalization path, always returned to whoever proposed it.
+        const pendingRaise = duel.status === "pending_ultimatum" ? (duel.proposedAddedXp || 0) : 0;
+        const raiserId = duel.lastActionBy;
+
         const { ref: winnerRef, data: winner } = await getUserOrThrow(tx, winnerId);
-        tx.update(winnerRef, applyXpDelta(winner, pool, now));
+        const raiserFetch = pendingRaise > 0 && raiserId && raiserId !== winnerId
+          ? await getUserOrThrow(tx, raiserId)
+          : null;
+
+        if (raiserFetch) {
+          tx.update(winnerRef, applyXpDelta(winner, pool, now));
+          tx.update(raiserFetch.ref, applyXpDelta(raiserFetch.data, pendingRaise, now));
+        } else {
+          tx.update(winnerRef, applyXpDelta(winner, pool + pendingRaise, now));
+        }
         tx.update(duelRef, {
           status: "completed",
           winnerId,
@@ -598,6 +676,11 @@ export const adminResolveDuel = onCall(async (request) => {
         }
         const p1Bet = duel.player1XpBet || 0;
         const p2Bet = duel.player2XpBet || 0;
+        // See the matching comment on resolveDuelAction's "surrender" -- an
+        // unmatched raise was already debited from the raiser but never
+        // folded into either XpBet, so it has to be refunded on top of
+        // whichever player's bet refund below matches lastActionBy.
+        const pendingRaise = duel.status === "pending_ultimatum" ? (duel.proposedAddedXp || 0) : 0;
 
         // Firestore transactions require every read to happen before any
         // write -- both refund gets must run first, THEN both updates.
@@ -611,10 +694,12 @@ export const adminResolveDuel = onCall(async (request) => {
         const p2Refund = p2Bet > 0 ? await getUserOrThrow(tx, duel.player2Id) : null;
 
         if (p1Refund) {
-          tx.update(p1Refund.ref, applyXpDelta(p1Refund.data, p1Bet, now));
+          const extra = pendingRaise > 0 && duel.lastActionBy === duel.player1Id ? pendingRaise : 0;
+          tx.update(p1Refund.ref, applyXpDelta(p1Refund.data, p1Bet + extra, now));
         }
         if (p2Refund) {
-          tx.update(p2Refund.ref, applyXpDelta(p2Refund.data, p2Bet, now));
+          const extra = pendingRaise > 0 && duel.lastActionBy === duel.player2Id ? pendingRaise : 0;
+          tx.update(p2Refund.ref, applyXpDelta(p2Refund.data, p2Bet + extra, now));
         }
 
         tx.update(duelRef, {

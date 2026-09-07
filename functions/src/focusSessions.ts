@@ -65,6 +65,14 @@ interface EndFocusSessionRequest {
   sessionId: string;
 }
 
+// audit (independent review, 2026-09-07): elapsed time was credited with no
+// upper bound and no check that the app stayed foregrounded/engaged --
+// start a session, background the app for hours, then end it, and the
+// "there's no way to claim more than genuinely elapsed" guarantee above
+// stops meaning anything a real focus session would produce. No legitimate
+// single Pomodoro/Forest-lock sitting runs anywhere near this long.
+const MAX_FOCUS_SESSION_MINUTES = 180;
+
 export const endFocusSession = onCall(async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
@@ -97,7 +105,7 @@ export const endFocusSession = onCall(async (request) => {
     const now = Timestamp.now();
     const startedAt = session.startedAt as Timestamp;
     const elapsedMs = now.toMillis() - startedAt.toMillis();
-    const elapsedMinutes = Math.max(0, elapsedMs / 60000);
+    const elapsedMinutes = Math.min(MAX_FOCUS_SESSION_MINUTES, Math.max(0, elapsedMs / 60000));
 
     tx.update(sessionRef, { status: "completed", endedAt: now, elapsedMinutes });
 

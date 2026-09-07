@@ -134,6 +134,88 @@ describe("audit finding #23 -- deleteUserAccount releases the nicknames/{nicknam
   });
 });
 
+describe("independent review, 2026-09-07 -- deleteUserAccount resolves in-progress duels instead of leaving the survivor stuck", () => {
+  it("refunds the survivor's own bet and closes out an active duel", async () => {
+    const uid = freshId("user"); // being deleted
+    const survivor = freshId("survivor");
+    await db.collection("users").doc(uid).set({ name: "Test User", level: 1, xp: 0 });
+    await db.collection("users").doc(survivor).set({ name: "Survivor", level: 1, xp: 0 });
+    const duelRef = await db.collection("duels").add({
+      player1Id: survivor,
+      player2Id: uid,
+      status: "active",
+      player1XpBet: 150,
+      player2XpBet: 150,
+    });
+
+    await deleteUserAccount.run(callableRequest(uid));
+
+    const survivorAfter = (await db.collection("users").doc(survivor).get()).data()!;
+    expect(survivorAfter.xp).toBe(150); // their own bet back
+    const duelAfter = (await duelRef.get()).data()!;
+    expect(duelAfter.status).toBe("completed");
+    expect(duelAfter.winnerId).toBe("cancelled");
+  });
+
+  it("does not refund the survivor for a still-pending invite they never actually paid into", async () => {
+    const uid = freshId("user"); // being deleted -- the challenger (player1)
+    const survivor = freshId("survivor"); // the challenged party, never accepted
+    await db.collection("users").doc(uid).set({ name: "Test User", level: 1, xp: 0 });
+    await db.collection("users").doc(survivor).set({ name: "Survivor", level: 1, xp: 0 });
+    await db.collection("duels").add({
+      player1Id: uid,
+      player2Id: survivor,
+      status: "pending",
+      player1XpBet: 100,
+      player2XpBet: 100, // set at creation time, but never actually debited from survivor
+    });
+
+    await deleteUserAccount.run(callableRequest(uid));
+
+    const survivorAfter = (await db.collection("users").doc(survivor).get()).data()!;
+    expect(survivorAfter.xp).toBe(0); // no windfall for a bet they never paid
+  });
+
+  it("refunds the survivor's own unmatched raise on top of their bet", async () => {
+    const uid = freshId("user"); // being deleted
+    const survivor = freshId("survivor");
+    await db.collection("users").doc(uid).set({ name: "Test User", level: 1, xp: 0 });
+    await db.collection("users").doc(survivor).set({ name: "Survivor", level: 1, xp: 0 });
+    await db.collection("duels").add({
+      player1Id: survivor,
+      player2Id: uid,
+      status: "pending_ultimatum",
+      player1XpBet: 100,
+      player2XpBet: 100,
+      lastActionBy: survivor,
+      proposedAddedXp: 40,
+    });
+
+    await deleteUserAccount.run(callableRequest(uid));
+
+    const survivorAfter = (await db.collection("users").doc(survivor).get()).data()!;
+    expect(survivorAfter.xp).toBe(140); // bet + their own unmatched raise
+  });
+
+  it("leaves an already-completed duel untouched", async () => {
+    const uid = freshId("user");
+    const survivor = freshId("survivor");
+    await db.collection("users").doc(uid).set({ name: "Test User", level: 1, xp: 0 });
+    await db.collection("users").doc(survivor).set({ name: "Survivor", level: 1, xp: 0 });
+    const duelRef = await db.collection("duels").add({
+      player1Id: survivor,
+      player2Id: uid,
+      status: "completed",
+      winnerId: survivor,
+    });
+
+    await deleteUserAccount.run(callableRequest(uid));
+
+    const duelAfter = (await duelRef.get()).data()!;
+    expect(duelAfter.winnerId).toBe(survivor); // untouched, not overwritten to "cancelled"
+  });
+});
+
 describe("audit (independent review, 2026-09-07) -- Storage cleanup sweeps avatars/ and duel-proofs/, not just users/", () => {
   it("sweeps all three owner-scoped Storage prefixes for the deleted uid", async () => {
     getFilesMock.mockClear();

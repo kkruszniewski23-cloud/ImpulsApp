@@ -98,8 +98,28 @@ export const revenueCatWebhook = onRequest(
           // profile creation finished, or a stale/test app_user_id.
           return "unknown-user" as const;
         }
+        const u = userSnap.data()!;
+
+        // audit (independent review, 2026-09-07): dedup above only catches
+        // an exact repeat of the SAME event id. RevenueCat can also deliver
+        // a genuinely different, older event out of order (e.g. a delayed
+        // EXPIRATION replay for a billing cycle that's since been renewed,
+        // or a dashboard resend) -- with no ordering check, that got applied
+        // as "new" and could revert an active subscription back to free.
+        // event_timestamp_ms is when RevenueCat generated the event, not the
+        // subscription's own purchase/expiration time -- comparing it
+        // against the last event actually applied tells us whether this one
+        // is stale, regardless of event type.
+        const eventTimestampMs: number | undefined =
+          typeof event.event_timestamp_ms === "number" ? event.event_timestamp_ms : undefined;
+        const lastAppliedMs = typeof u.lastRevenueCatEventAtMs === "number" ? u.lastRevenueCatEventAtMs : 0;
+        if (eventTimestampMs !== undefined && eventTimestampMs < lastAppliedMs) {
+          if (eventRef) tx.set(eventRef, { processedAt: new Date().toISOString(), uid, eventType, skippedAsStale: true });
+          return "stale" as const;
+        }
 
         const nowIso = new Date().toISOString();
+        const trackingUpdate = eventTimestampMs !== undefined ? { lastRevenueCatEventAtMs: eventTimestampMs } : {};
 
         if (GRANTING_EVENT_TYPES.has(eventType)) {
           const expirationMs = event.expiration_at_ms;
@@ -112,6 +132,7 @@ export const revenueCatWebhook = onRequest(
             subscriptionCancelled: false,
             subscriptionEndDate: expirationMs ? new Date(expirationMs).toISOString() : null,
             updatedAt: nowIso,
+            ...trackingUpdate,
           });
         } else if (CANCELLING_EVENT_TYPES.has(eventType)) {
           const expirationMs = event.expiration_at_ms;
@@ -119,6 +140,7 @@ export const revenueCatWebhook = onRequest(
             subscriptionCancelled: true,
             subscriptionEndDate: expirationMs ? new Date(expirationMs).toISOString() : null,
             updatedAt: nowIso,
+            ...trackingUpdate,
           });
         } else if (REVOKING_EVENT_TYPES.has(eventType)) {
           tx.update(userRef, {
@@ -127,6 +149,7 @@ export const revenueCatWebhook = onRequest(
             subscriptionCancelled: false,
             subscriptionEndDate: null,
             updatedAt: nowIso,
+            ...trackingUpdate,
           });
         }
 
@@ -139,6 +162,11 @@ export const revenueCatWebhook = onRequest(
       if (outcome === "duplicate") {
         logger.info(`RevenueCat webhook: event ${eventId} already processed, skipping.`);
         res.status(200).send("ok: duplicate ignored");
+        return;
+      }
+      if (outcome === "stale") {
+        logger.info(`RevenueCat webhook: event ${eventId} (${eventType}) for uid ${uid} is older than the last applied event, skipping.`);
+        res.status(200).send("ok: stale event ignored");
         return;
       }
       if (outcome === "unknown-user") {

@@ -42,6 +42,16 @@ export const awardReactionXp = onCall(async (request) => {
     const post = postSnap.data()!;
     const reactor = reactorSnap.data() || {};
 
+    // audit (independent review, 2026-09-07): "already reacted" used to be
+    // keyed on `reactor.nickname`/`name` -- a mutable, non-unique field a
+    // user can freely change via a client update. That let the same person
+    // re-earn XP for the "same" reaction by changing their nickname between
+    // reactions, and caused two users who both fell back to the default
+    // "uzytkownik" string to collide (the second one's reaction silently
+    // erased the first's and could apply a negative xpChange to an author
+    // who did nothing wrong). `uid` is stable and unique per account, so it
+    // closes both holes. `activeNick` is kept only for the notification's
+    // display text below, never for identity/dedup.
     const activeNick = String(reactor.nickname || reactor.name || "uzytkownik").trim().toLowerCase();
 
     const rawReactions = post.reactions || {};
@@ -51,20 +61,20 @@ export const awardReactionXp = onCall(async (request) => {
     }
     if (!newReactions[reactionType]) newReactions[reactionType] = [];
 
-    const hasReacted = newReactions[reactionType].includes(activeNick);
+    const hasReacted = newReactions[reactionType].includes(uid);
     let previousReactionType: string | null = null;
     for (const type of Object.keys(newReactions)) {
-      if (type !== reactionType && newReactions[type].includes(activeNick)) {
+      if (type !== reactionType && newReactions[type].includes(uid)) {
         previousReactionType = type;
       }
     }
 
     if (hasReacted) {
-      newReactions[reactionType] = newReactions[reactionType].filter((n) => n !== activeNick);
+      newReactions[reactionType] = newReactions[reactionType].filter((n) => n !== uid);
     } else {
-      newReactions[reactionType] = [...newReactions[reactionType].filter((n) => n !== activeNick), activeNick];
+      newReactions[reactionType] = [...newReactions[reactionType].filter((n) => n !== uid), uid];
       if (previousReactionType) {
-        newReactions[previousReactionType] = newReactions[previousReactionType].filter((n) => n !== activeNick);
+        newReactions[previousReactionType] = newReactions[previousReactionType].filter((n) => n !== uid);
       }
     }
 

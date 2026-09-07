@@ -116,7 +116,7 @@ export const completeChallenge = onCall(async (request) => {
     const now = new Date();
 
     // 1. Streak (Europe/Warsaw calendar days, not the caller's device clock).
-    const { streak: newStreak } = computeStreak(
+    const { streak: newStreak, usedRestDay } = computeStreak(
       u.streak || 0,
       u.lastCompletedAt || null,
       !!u.isRestDayActive,
@@ -193,8 +193,14 @@ export const completeChallenge = onCall(async (request) => {
       weeklyXp: weekly.value,
       lastXpUpdateWeek: weekly.key,
       availableRestDays: newRestDays,
-      isRestDayActive: false,
-      restDayDate: "",
+      // audit (independent review, 2026-09-07): used to unconditionally
+      // clear isRestDayActive/restDayDate on every completion, regardless
+      // of whether the rest day was actually the thing that saved the
+      // streak (`usedRestDay`, computed above). A user who activated a rest
+      // day pre-emptively and then still completed on schedule (no gap to
+      // bridge) had it silently voided for free. Only clear it when it was
+      // genuinely consumed; otherwise leave it exactly as it was.
+      ...(usedRestDay ? { isRestDayActive: false, restDayDate: "" } : {}),
       bodyXp: totals["Ciało"],
       mindXp: totals["Umysł"],
       workXp: totals["Praca"],
