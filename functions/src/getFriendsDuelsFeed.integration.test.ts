@@ -154,6 +154,34 @@ describe("getFriendsDuelsFeed", () => {
     expect(result.duels.map((d: any) => d.id)).toEqual([duelId]);
   });
 
+  it("independent audit round 7 -- excludes a duel involving a user the caller blocked, even if the other side is a friend", async () => {
+    const me = await seedUser();
+    const friend = await seedUser();
+    const blockedStranger = await seedUser();
+    await seedFriendRequest(me, friend, "accepted");
+    await seedDuel(friend, blockedStranger);
+    await db.collection("blocked_users").doc(`block_${me}_${blockedStranger}`).set({
+      blockerId: me, blockedId: blockedStranger, createdAt: new Date().toISOString(),
+    });
+
+    const result = await getFriendsDuelsFeed.run(callableRequest(me));
+    expect(result.duels).toEqual([]);
+  });
+
+  it("independent audit round 7 -- excludes a duel involving a user who blocked the caller", async () => {
+    const me = await seedUser();
+    const friend = await seedUser();
+    const blocker = await seedUser();
+    await seedFriendRequest(me, friend, "accepted");
+    await seedDuel(friend, blocker);
+    await db.collection("blocked_users").doc(`block_${blocker}_${me}`).set({
+      blockerId: blocker, blockedId: me, createdAt: new Date().toISOString(),
+    });
+
+    const result = await getFriendsDuelsFeed.run(callableRequest(me));
+    expect(result.duels).toEqual([]);
+  });
+
   it("sorts by updatedAt (falling back to createdAt) descending", async () => {
     const me = await seedUser();
     const friend = await seedUser();

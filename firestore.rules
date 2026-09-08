@@ -717,7 +717,16 @@ service cloud.firestore {
          && request.resource.data.commentsCount == resource.data.get('commentsCount', 0) + 1
          && request.resource.data.comments.size() == resource.data.get('comments', []).size() + 1
          && request.resource.data.comments.hasAll(resource.data.get('comments', []))
-         && isValidAppendedComment(request.resource.data.comments[request.resource.data.comments.size() - 1]))
+         && isValidAppendedComment(request.resource.data.comments[request.resource.data.comments.size() - 1])
+         // App Store release readiness review (independent audit round 7):
+         // blocked_users was introduced to cover "posts, comments, friend
+         // requests and duels" per its own header comment, but comments
+         // never actually got an isBlocked() check -- a blocked user could
+         // still comment on the blocker's post (or vice versa), visible to
+         // everyone else who can see that post, defeating the feature for
+         // its most obvious contact vector.
+         && !isBlocked(request.auth.uid, resource.data.authorId)
+         && !isBlocked(resource.data.authorId, request.auth.uid))
       );
 
       // Was `if isSignedIn() && isValidId(postId)` -- no authorId check at
@@ -821,6 +830,14 @@ service cloud.firestore {
       // a scripted blast loop.
       allow create: if isSignedIn() && isValidId(notificationId) && isValidInAppNotification(request.resource.data)
                     && request.resource.data.senderId == request.auth.uid
+                    // App Store release readiness review (independent audit
+                    // round 7): a notification is a direct-contact vector
+                    // exactly like a friend request or comment -- without
+                    // this, a blocked user could still reach the blocker by
+                    // creating a notification doc targeting them straight
+                    // through this rule.
+                    && !isBlocked(request.auth.uid, request.resource.data.recipientId)
+                    && !isBlocked(request.resource.data.recipientId, request.auth.uid)
                     && passesRateLimit('lastNotificationAt', duration.value(3, 's'));
       allow update: if isSignedIn() && isValidId(notificationId) && resource.data.recipientId == request.auth.uid
                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
@@ -945,7 +962,14 @@ service cloud.firestore {
       // request or duel invite) whether the OTHER person has blocked
       // THEM -- exactly the direction a self-scoped `list` below can't
       // answer, and what isBlocked() above relies on.
-      allow get: if isSignedIn() && (request.auth.uid == resource.data.blockerId || request.auth.uid == resource.data.blockedId);
+      // !exists() short-circuit added (independent audit round 7): the same
+      // fix already applied to posts/friend_requests' `get` rules earlier
+      // in this file, for the identical reason -- blockService.ts's
+      // isUserBlocked() calls this get() before every friend request/duel
+      // invite, and in the overwhelmingly common case (no block exists)
+      // the doc doesn't exist, so dereferencing resource.data threw a rule-
+      // evaluation error instead of resolving to .exists()===false.
+      allow get: if isSignedIn() && (!exists(/databases/$(database)/documents/blocked_users/$(blockId)) || request.auth.uid == resource.data.blockerId || request.auth.uid == resource.data.blockedId);
       // `list` is scoped to the caller's own outgoing blocks (App.tsx's
       // live blockedUserIds subscription, ProfileView.tsx's "Zablokowani
       // użytkownicy" management list) -- seeing who blocked YOU in bulk is
@@ -955,8 +979,13 @@ service cloud.firestore {
                     && blockId == ('block_' + request.auth.uid + '_' + request.resource.data.blockedId)
                     && request.resource.data.keys().hasOnly(['blockerId', 'blockedId', 'createdAt'])
                     && request.resource.data.blockerId == request.auth.uid
-                    && request.resource.data.blockedId is string
-                    && request.resource.data.blockedId.size() <= 128
+                    // isValidId() added (independent audit round 7): every
+                    // other id-shaped field in this file goes through this
+                    // charset/length check; blockedId didn't. Not currently
+                    // exploitable (the blockId equality check above already
+                    // forces a strict 1:1 mapping to auth.uid), but keeps
+                    // this field consistent with postId/requestId/etc.
+                    && isValidId(request.resource.data.blockedId)
                     && request.resource.data.blockedId != request.auth.uid
                     && request.resource.data.createdAt == request.time;
       allow delete: if isSignedIn() && resource.data.blockerId == request.auth.uid;

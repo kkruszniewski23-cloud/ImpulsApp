@@ -110,3 +110,32 @@ describe("exportUserData -- reactedPosts and rate_limits (independent review, 6t
     expect(result.rateLimits).toBeNull();
   });
 });
+
+describe("exportUserData -- blockedUsers (independent audit round 7)", () => {
+  it("includes the caller's own outgoing blocks", async () => {
+    const uid = freshId("user");
+    const blocked = freshId("blocked-user");
+    await db.collection("users").doc(uid).set({ name: "Test User", level: 1, xp: 0 });
+    await db.collection("blocked_users").doc(`block_${uid}_${blocked}`).set({
+      blockerId: uid, blockedId: blocked, createdAt: new Date().toISOString(),
+    });
+
+    const result = await exportUserData.run(callableRequest(uid));
+
+    expect(result.blockedUsers).toHaveLength(1);
+    expect((result.blockedUsers as Array<{ blockedId: string }>)[0].blockedId).toBe(blocked);
+  });
+
+  it("does not include a block someone else placed on the caller", async () => {
+    const uid = freshId("user");
+    const blocker = freshId("blocker-user");
+    await db.collection("users").doc(uid).set({ name: "Test User", level: 1, xp: 0 });
+    await db.collection("blocked_users").doc(`block_${blocker}_${uid}`).set({
+      blockerId: blocker, blockedId: uid, createdAt: new Date().toISOString(),
+    });
+
+    const result = await exportUserData.run(callableRequest(uid));
+
+    expect(result.blockedUsers).toEqual([]);
+  });
+});

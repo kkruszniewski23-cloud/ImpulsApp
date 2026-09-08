@@ -173,6 +173,17 @@ export const deleteUserAccount = onCall(async (request) => {
       deleteQuery(db.collection("friend_requests").where("senderId", "==", uid)),
       deleteQuery(db.collection("friend_requests").where("receiverId", "==", uid)),
       deleteQuery(db.collection("posts").where("authorId", "==", uid)),
+      // App Store release readiness review (independent audit round 7):
+      // blocked_users (the user-blocking feature added last round) is
+      // keyed by blockerId/blockedId, the exact same shape as
+      // friend_requests' senderId/receiverId pair right above -- both
+      // directions need a sweep, or a deleted account's own "who I
+      // blocked" list persists forever (a RODO erasure gap for the
+      // deleter's own data), and its uid lingers indefinitely in a
+      // still-active user's "Zablokowani użytkownicy" list, pointing at
+      // nobody.
+      deleteQuery(db.collection("blocked_users").where("blockerId", "==", uid)),
+      deleteQuery(db.collection("blocked_users").where("blockedId", "==", uid)),
       // audit finding #17: users/{uid}/focusSessions is a subcollection --
       // deleting the parent users/{uid} doc below does NOT cascade-delete it
       // in Firestore, so it must be cleared explicitly or it's orphaned forever.

@@ -235,3 +235,50 @@ describe("audit (independent review, 2026-09-07) -- Storage cleanup sweeps avata
     expect(requestedPrefixes).toEqual([`avatars/${uid}/`, `duel-proofs/${uid}/`, `users/${uid}/`].sort());
   });
 });
+
+describe("independent audit round 7 -- deleteUserAccount cleans up blocked_users on both sides", () => {
+  it("deletes docs where the deleted user was the blocker", async () => {
+    const uid = freshId("user");
+    const other = freshId("other-user");
+    await db.collection("users").doc(uid).set({ name: "Test User", level: 1, xp: 0 });
+    await db.collection("users").doc(other).set({ name: "Other User", level: 1, xp: 0 });
+    await db.collection("blocked_users").doc(`block_${uid}_${other}`).set({
+      blockerId: uid, blockedId: other, createdAt: new Date().toISOString(),
+    });
+
+    await deleteUserAccount.run(callableRequest(uid));
+
+    const snap = await db.collection("blocked_users").doc(`block_${uid}_${other}`).get();
+    expect(snap.exists).toBe(false);
+  });
+
+  it("deletes docs where the deleted user was the blocked party", async () => {
+    const uid = freshId("user");
+    const other = freshId("other-user");
+    await db.collection("users").doc(uid).set({ name: "Test User", level: 1, xp: 0 });
+    await db.collection("users").doc(other).set({ name: "Other User", level: 1, xp: 0 });
+    await db.collection("blocked_users").doc(`block_${other}_${uid}`).set({
+      blockerId: other, blockedId: uid, createdAt: new Date().toISOString(),
+    });
+
+    await deleteUserAccount.run(callableRequest(uid));
+
+    const snap = await db.collection("blocked_users").doc(`block_${other}_${uid}`).get();
+    expect(snap.exists).toBe(false);
+  });
+
+  it("leaves an unrelated block between two other accounts untouched", async () => {
+    const uid = freshId("user");
+    const a = freshId("a");
+    const b = freshId("b");
+    await db.collection("users").doc(uid).set({ name: "Test User", level: 1, xp: 0 });
+    await db.collection("blocked_users").doc(`block_${a}_${b}`).set({
+      blockerId: a, blockedId: b, createdAt: new Date().toISOString(),
+    });
+
+    await deleteUserAccount.run(callableRequest(uid));
+
+    const snap = await db.collection("blocked_users").doc(`block_${a}_${b}`).get();
+    expect(snap.exists).toBe(true);
+  });
+});

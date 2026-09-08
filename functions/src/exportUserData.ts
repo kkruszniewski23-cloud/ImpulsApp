@@ -61,6 +61,7 @@ export const exportUserData = onCall(async (request) => {
     badgeProgressSnap,
     reactedPostsSnap,
     rateLimitsSnap,
+    blockedUsersSnap,
   ] = await Promise.all([
     db.collection("users").doc(uid).get(),
     db.collection("users").doc(uid).collection("private").doc("pii").get(),
@@ -101,6 +102,15 @@ export const exportUserData = onCall(async (request) => {
     // before them.
     db.collection("users").doc(uid).collection("private").doc("badgeProgress").collection("reactedPosts").get(),
     db.collection("rate_limits").doc(uid).get(),
+    // App Store release readiness review (independent audit round 7):
+    // blocked_users (the user-blocking feature added last round) is
+    // deleted by deleteUserAccount.ts on both sides (blockerId/blockedId)
+    // but was missing here, same gap as every collection above it. Only
+    // the caller's own OUTGOING blocks -- matches what firestore.rules'
+    // `list` rule already lets the client itself read in bulk (scoped to
+    // blockerId == auth.uid); who blocked the caller isn't otherwise
+    // exposed to them today, so this export doesn't add a new way to see it.
+    db.collection("blocked_users").where("blockerId", "==", uid).get(),
   ]);
 
   // A duel the user's on either side of should appear once, not duplicated
@@ -130,5 +140,6 @@ export const exportUserData = onCall(async (request) => {
     badgeProgress: mapDoc(badgeProgressSnap),
     reactedPosts: mapDocs(reactedPostsSnap),
     rateLimits: mapDoc(rateLimitsSnap),
+    blockedUsers: mapDocs(blockedUsersSnap),
   };
 });

@@ -137,3 +137,48 @@ describe("awardReactionXp -- badgeProgress tracking (independent review, 4th aud
     expect(progress.reactionsGivenCount ?? 0).toBe(0);
   });
 });
+
+describe("awardReactionXp -- block check (independent audit round 7)", () => {
+  it("rejects a new reaction when the reactor has blocked the post's author", async () => {
+    const author = await seedUser();
+    const reactor = await seedUser();
+    const postId = await seedPost(author);
+    await db.collection("blocked_users").doc(`block_${reactor}_${author}`).set({
+      blockerId: reactor, blockedId: author, createdAt: new Date().toISOString(),
+    });
+
+    await expect(
+      awardReactionXp.run(callableRequest({ postId, reactionType: "like" }, reactor))
+    ).rejects.toThrow(/Nie możesz zareagować/);
+  });
+
+  it("rejects a new reaction when the post's author has blocked the reactor", async () => {
+    const author = await seedUser();
+    const reactor = await seedUser();
+    const postId = await seedPost(author);
+    await db.collection("blocked_users").doc(`block_${author}_${reactor}`).set({
+      blockerId: author, blockedId: reactor, createdAt: new Date().toISOString(),
+    });
+
+    await expect(
+      awardReactionXp.run(callableRequest({ postId, reactionType: "like" }, reactor))
+    ).rejects.toThrow(/Nie możesz zareagować/);
+  });
+
+  it("still allows withdrawing an existing reaction after a block, just not adding a new one", async () => {
+    const author = await seedUser();
+    const reactor = await seedUser();
+    const postId = await seedPost(author);
+
+    // React first, while unblocked.
+    await awardReactionXp.run(callableRequest({ postId, reactionType: "like" }, reactor));
+
+    await db.collection("blocked_users").doc(`block_${author}_${reactor}`).set({
+      blockerId: author, blockedId: reactor, createdAt: new Date().toISOString(),
+    });
+
+    // Same call again toggles the existing reaction off -- should succeed.
+    const result = await awardReactionXp.run(callableRequest({ postId, reactionType: "like" }, reactor));
+    expect(result.hasReacted).toBe(false);
+  });
+});

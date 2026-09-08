@@ -220,6 +220,64 @@ describe("resolveDuelAction -- accept/decline/cancel", () => {
     ).rejects.toThrow(/Tylko wyzwany gracz/);
   });
 
+  it("independent audit round 7 -- rejects accept_invite when player2 blocked player1 after the invite was sent", async () => {
+    const p1 = await seedUser();
+    const p2 = await seedUser({ level: 2, xp: 50 });
+    const duel = await seedDuel({
+      status: "pending",
+      player1Id: p1,
+      player2Id: p2,
+      player1XpBet: 200,
+      player2XpBet: 200,
+    });
+    await db.collection("blocked_users").doc(`block_${p2}_${p1}`).set({
+      blockerId: p2, blockedId: p1, createdAt: new Date().toISOString(),
+    });
+
+    await expect(
+      resolveDuelAction.run(callableRequest({ duelId: duel.id, action: "accept_invite" as const }, p2))
+    ).rejects.toThrow(/Nie możesz kontynuować/);
+
+    // No XP moved -- the block check runs before any write.
+    const p2After = await getUser(p2);
+    expect(toTotalXp(p2After.level, p2After.xp)).toBe(250);
+    const duelAfter = await getDuel(duel.id);
+    expect(duelAfter?.status).toBe("pending");
+  });
+
+  it("independent audit round 7 -- rejects accept_invite when player1 blocked player2 after the invite was sent", async () => {
+    const p1 = await seedUser();
+    const p2 = await seedUser({ level: 2, xp: 50 });
+    const duel = await seedDuel({
+      status: "pending",
+      player1Id: p1,
+      player2Id: p2,
+      player1XpBet: 200,
+      player2XpBet: 200,
+    });
+    await db.collection("blocked_users").doc(`block_${p1}_${p2}`).set({
+      blockerId: p1, blockedId: p2, createdAt: new Date().toISOString(),
+    });
+
+    await expect(
+      resolveDuelAction.run(callableRequest({ duelId: duel.id, action: "accept_invite" as const }, p2))
+    ).rejects.toThrow(/Nie możesz kontynuować/);
+  });
+
+  it("independent audit round 7 -- decline_invite still works even when a block exists (exit paths stay open)", async () => {
+    const p1 = await seedUser({ level: 1, xp: 0 });
+    const p2 = await seedUser();
+    const duel = await seedDuel({ status: "pending", player1Id: p1, player2Id: p2, player1XpBet: 150 });
+    await db.collection("blocked_users").doc(`block_${p2}_${p1}`).set({
+      blockerId: p2, blockedId: p1, createdAt: new Date().toISOString(),
+    });
+
+    await resolveDuelAction.run(callableRequest({ duelId: duel.id, action: "decline_invite" as const }, p2));
+
+    const duelAfter = await getDuel(duel.id);
+    expect(duelAfter?.status).toBe("completed");
+  });
+
   it("decline_invite refunds player1's stake and completes the duel", async () => {
     const p1 = await seedUser({ level: 1, xp: 0 }); // already debited when the duel was created
     const p2 = await seedUser();

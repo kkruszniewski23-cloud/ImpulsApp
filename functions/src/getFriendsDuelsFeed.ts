@@ -46,9 +46,17 @@ export const getFriendsDuelsFeed = onCall(async (request) => {
   // party, in either direction. Two participant-scoped queries (provably
   // allowed by firestore.rules too, not just here) instead of one
   // unfiltered scan.
-  const [sentSnap, receivedSnap] = await Promise.all([
+  // App Store release readiness review (independent audit round 7): this
+  // server-composed feed had no block-awareness at all, unlike the
+  // client's own equivalent filtering for posts/comments (Community.tsx).
+  // Both directions matter -- a duel involving someone the caller blocked,
+  // or someone who blocked the caller, shouldn't surface here even if the
+  // other participant is a genuine mutual friend.
+  const [sentSnap, receivedSnap, blockedByMeSnap, blockedMeSnap] = await Promise.all([
     db.collection("friend_requests").where("senderId", "==", uid).where("status", "==", "accepted").get(),
     db.collection("friend_requests").where("receiverId", "==", uid).where("status", "==", "accepted").get(),
+    db.collection("blocked_users").where("blockerId", "==", uid).get(),
+    db.collection("blocked_users").where("blockedId", "==", uid).get(),
   ]);
 
   const friendUids = new Set<string>();
@@ -59,6 +67,16 @@ export const getFriendsDuelsFeed = onCall(async (request) => {
   receivedSnap.forEach((doc) => {
     const senderId = doc.data().senderId;
     if (typeof senderId === "string") friendUids.add(senderId);
+  });
+
+  const blockedUids = new Set<string>();
+  blockedByMeSnap.forEach((doc) => {
+    const blockedId = doc.data().blockedId;
+    if (typeof blockedId === "string") blockedUids.add(blockedId);
+  });
+  blockedMeSnap.forEach((doc) => {
+    const blockerId = doc.data().blockerId;
+    if (typeof blockerId === "string") blockedUids.add(blockerId);
   });
 
   if (friendUids.size === 0) {
@@ -85,6 +103,7 @@ export const getFriendsDuelsFeed = onCall(async (request) => {
       // matching the old client-side filter's intent.
       const data = doc.data();
       if (data.player1Id === uid || data.player2Id === uid) continue;
+      if (blockedUids.has(data.player1Id) || blockedUids.has(data.player2Id)) continue;
       byId.set(doc.id, { id: doc.id, ...data });
     }
   }

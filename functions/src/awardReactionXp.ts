@@ -123,6 +123,26 @@ export const awardReactionXp = onCall(async (request) => {
     }
 
     const authorId: string | undefined = post.authorId;
+
+    // App Store release readiness review (independent audit round 7): this
+    // Admin-SDK call bypasses firestore.rules' own isBlocked() check (only
+    // wired into the client-facing comment-append/friend_requests/
+    // notifications create rules), so without this, a blocked user could
+    // still react to -- and thereby award XP and send a notification to --
+    // the blocker's post, or vice versa. Gated on `!hasReacted` (this call
+    // is adding a new reaction, not removing an existing one) so a user who
+    // reacted before a block can still withdraw that reaction afterwards --
+    // only NEW contact is what blocking is meant to stop.
+    if (!hasReacted && authorId && authorId !== uid) {
+      const [blockSnapA, blockSnapB] = await Promise.all([
+        tx.get(db.collection("blocked_users").doc(`block_${uid}_${authorId}`)),
+        tx.get(db.collection("blocked_users").doc(`block_${authorId}_${uid}`)),
+      ]);
+      if (blockSnapA.exists || blockSnapB.exists) {
+        throw new HttpsError("permission-denied", "Nie możesz zareagować na ten wpis.");
+      }
+    }
+
     const shouldAwardAuthor = !!authorId && authorId !== uid && xpChange !== 0;
     const authorRef = shouldAwardAuthor ? db.collection("users").doc(authorId!) : null;
     const authorSnap = authorRef ? await tx.get(authorRef) : null;

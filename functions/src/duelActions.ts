@@ -219,6 +219,28 @@ export const resolveDuelAction = onCall(async (request) => {
     const now = new Date();
     const nowIso = now.toISOString();
 
+    // App Store release readiness review (independent audit round 7):
+    // createDuel already checks blocked_users before an invite is created,
+    // but nothing re-checked it here -- if either party blocked the other
+    // AFTER an invite went out (or after a raised-stake ultimatum), the
+    // other side could still commit to the duel via accept_invite/
+    // accept_ultimatum, forcing days of further forced interaction
+    // (submitDuelDay proof submission/approval) between two people one of
+    // whom explicitly asked to never interact with the other again. Only
+    // gated on the two "commit to new/escalated interaction" actions --
+    // decline_invite/cancel/surrender/report_dispute stay open regardless
+    // of a block, since those are exit paths, not new contact.
+    if (action === "accept_invite" || action === "accept_ultimatum") {
+      const otherId = isPlayer1 ? duel.player2Id : duel.player1Id;
+      const [blockSnapA, blockSnapB] = await Promise.all([
+        tx.get(db.collection("blocked_users").doc(`block_${uid}_${otherId}`)),
+        tx.get(db.collection("blocked_users").doc(`block_${otherId}_${uid}`)),
+      ]);
+      if (blockSnapA.exists || blockSnapB.exists) {
+        throw new HttpsError("permission-denied", "Nie możesz kontynuować tego pojedynku.");
+      }
+    }
+
     switch (action) {
       case "accept_invite": {
         if (!isPlayer2) throw new HttpsError("permission-denied", "Tylko wyzwany gracz może zaakceptować.");

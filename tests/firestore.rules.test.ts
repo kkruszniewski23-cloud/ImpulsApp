@@ -818,6 +818,79 @@ describe("App Store release readiness review -- blocked_users", () => {
   });
 });
 
+describe("independent audit round 7 -- blocked users can no longer comment on or notify each other", () => {
+  it("blocks a comment from someone the post author has blocked", async () => {
+    await seedPost("post-1", { authorId: USER_A, comments: [], commentsCount: 0 });
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("blocked_users").doc(`block_${USER_A}_${USER_B}`).set({
+        blockerId: USER_A, blockedId: USER_B, createdAt: new Date(),
+      });
+    });
+    await assertFails(
+      asUser(USER_B).collection("posts").doc("post-1").update({
+        commentsCount: 1,
+        comments: [{ id: "c1", authorId: USER_B, authorName: "User B", content: "hi" }],
+      })
+    );
+  });
+
+  it("blocks a comment from the post author onto a post by someone who blocked them", async () => {
+    await seedPost("post-1", { authorId: USER_A, comments: [], commentsCount: 0 });
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("blocked_users").doc(`block_${USER_B}_${USER_A}`).set({
+        blockerId: USER_B, blockedId: USER_A, createdAt: new Date(),
+      });
+    });
+    await assertFails(
+      asUser(USER_B).collection("posts").doc("post-1").update({
+        commentsCount: 1,
+        comments: [{ id: "c1", authorId: USER_B, authorName: "User B", content: "hi" }],
+      })
+    );
+  });
+
+  it("still allows a comment when no block exists between the two", async () => {
+    await seedPost("post-1", { authorId: USER_A, comments: [], commentsCount: 0 });
+    await assertSucceeds(
+      asUser(USER_B).collection("posts").doc("post-1").update({
+        commentsCount: 1,
+        comments: [{ id: "c1", authorId: USER_B, authorName: "User B", content: "hi" }],
+      })
+    );
+  });
+
+  it("blocks a notification create when the recipient has blocked the sender", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("blocked_users").doc(`block_${USER_B}_${USER_A}`).set({
+        blockerId: USER_B, blockedId: USER_A, createdAt: new Date(),
+      });
+    });
+    await assertFails(asUser(USER_A).collection("notifications").add(notificationPayload()));
+  });
+
+  it("blocks a notification create when the sender has blocked the recipient", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("blocked_users").doc(`block_${USER_A}_${USER_B}`).set({
+        blockerId: USER_A, blockedId: USER_B, createdAt: new Date(),
+      });
+    });
+    await assertFails(asUser(USER_A).collection("notifications").add(notificationPayload()));
+  });
+
+  it("lets blocked_users' get() on a nonexistent doc succeed instead of throwing an eval error (isUserBlocked's common case)", async () => {
+    await assertSucceeds(asUser("user-c").collection("blocked_users").doc(`block_${USER_A}_${USER_B}`).get());
+  });
+
+  it("rejects a blocked_users create whose blockedId fails isValidId()'s charset check", async () => {
+    const { serverTimestamp } = await import("firebase/firestore");
+    await assertFails(
+      asUser(USER_A).collection("blocked_users").doc(`block_${USER_A}_weird id!`).set({
+        blockerId: USER_A, blockedId: "weird id!", createdAt: serverTimestamp(),
+      })
+    );
+  });
+});
+
 describe("audit C10 -- post visibility (private/friends) was never enforced server-side", () => {
   it("blocks a non-friend from reading another user's private post", async () => {
     await seedPost("post-1", { authorId: USER_A, visibility: "private", audience: [USER_A] });
