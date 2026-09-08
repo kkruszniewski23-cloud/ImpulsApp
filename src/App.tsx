@@ -2157,10 +2157,10 @@ export default function App() {
     mediaType: "image" | "video",
     visibility: "private" | "friends" | "public" = "public"
   ) => {
-    if (!currentChallenge || currentChallenge.completed) return;
+    if (!currentChallenge || currentChallenge.completed) return false;
     if (!auth.currentUser) {
       triggerAlert("Musisz być zalogowany, aby ukończyć wyzwanie.");
-      return;
+      return false;
     }
 
     // Optimistic local UI: mark the challenge complete right away so the
@@ -2251,6 +2251,7 @@ export default function App() {
       const bonusXP = result.streak;
       const baseXP = result.totalAwardedXP - bonusXP;
       triggerAlert(`Wyzwanie wykonane! Zdobywasz ${baseXP} XP + ${bonusXP} XP za serię ${result.streak} dni! 🔥 ${shareSuffix}`);
+      return true;
     } catch (error: any) {
       console.error("completeChallenge failed:", error);
       // Roll back the optimistic completion -- the server didn't accept it.
@@ -2267,6 +2268,16 @@ export default function App() {
       } else {
         triggerAlert("Błąd podczas zapisywania postępu. Spróbuj ponownie. ❌");
       }
+      // audit (independent review, 4th audit round): this used to swallow
+      // every failure without signaling it to the caller at all -- the
+      // promise always resolved, so Dashboard.tsx's proof-upload modal
+      // (which awaits this and then unconditionally closes itself and
+      // discards the uploaded media) had no way to tell a real failure
+      // apart from success, and did exactly that on every error: closed the
+      // modal and threw away the user's photo/video with nothing to show
+      // for it but this toast. Returning false lets the caller keep the
+      // modal open (and the upload intact) so the user can just retry.
+      return false;
     }
   }, [currentChallenge, drawnChallengesThisDay, triggerAlert]);
 
@@ -3628,28 +3639,56 @@ export default function App() {
     }
   };
 
-  // Goal Setting and Tracking Management
+  // Goal Setting and Tracking Management.
+  // audit (independent review, 4th audit round): this used to `setDoc`
+  // straight to Firestore -- firestore.rules' goals `create` rule could only
+  // ever type-check the document, with no way to see the caller's
+  // premiumPlan or count their existing active goals, so GoalsView.tsx's
+  // "free plan = 1 active goal" limit was enforced ONLY by disabling the
+  // "add goal" button client-side; a direct write bypassed it entirely.
+  // createSmartGoal (Cloud Function, Admin SDK) is the real gate now --
+  // firestore.rules' `goals` create rule is `if false`, so this is the only
+  // path left for a signed-in user to create one.
   const handleAddGoal = useCallback(async (newGoal: SmartGoal) => {
-    setGoals(prev => {
-      if (prev.some(g => g.id === newGoal.id)) return prev;
-      const updated = [...prev, newGoal];
-      localStorage.setItem("dc_goals", JSON.stringify(updated));
-      return updated;
-    });
-
-    if (auth.currentUser) {
-      try {
-        await setDoc(doc(db, "goals", newGoal.id), {
-          ...newGoal,
-          userId: auth.currentUser.uid,
-          createdAt: new Date().toISOString()
-        });
-        triggerAlert("Dodano nowy cel SMART! Trzymamy kciuki! 🎯");
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, `goals/${newGoal.id}`);
-      }
-    } else {
+    if (!auth.currentUser) {
+      setGoals(prev => {
+        if (prev.some(g => g.id === newGoal.id)) return prev;
+        const updated = [...prev, newGoal];
+        localStorage.setItem("dc_goals", JSON.stringify(updated));
+        return updated;
+      });
       triggerAlert("Zapisano nowy cel SMART lokalnie! Trzymamy kciuki! 🎯");
+      return;
+    }
+
+    // Optimistic local echo for instant feedback -- the goals onSnapshot
+    // listener elsewhere in this file reconciles it against the real,
+    // server-created doc shortly after a successful call; a rejection
+    // (e.g. the free-tier limit) rolls this specific entry back below
+    // instead of leaving a goal in the UI that was never actually created.
+    setGoals(prev => (prev.some(g => g.id === newGoal.id) ? prev : [...prev, newGoal]));
+
+    try {
+      const callCreateSmartGoal = httpsCallable(functions, "createSmartGoal");
+      await callCreateSmartGoal({
+        title: newGoal.title,
+        measurable: newGoal.measurable,
+        achievable: newGoal.achievable,
+        relevance: newGoal.relevance,
+        category: newGoal.category,
+        targetDate: newGoal.targetDate,
+        steps: newGoal.steps.map(s => ({ title: s.title }))
+      });
+      triggerAlert("Dodano nowy cel SMART! Trzymamy kciuki! 🎯");
+    } catch (err: any) {
+      setGoals(prev => prev.filter(g => g.id !== newGoal.id));
+      handleFirestoreError(err, OperationType.CREATE, "goals");
+      const code = String(err?.code || "");
+      if (code.includes("resource-exhausted")) {
+        triggerAlert(err?.message || "Osiągnąłeś limit darmowych celów SMART. Przejdź na Premium, by dodać ich więcej. 🔒");
+      } else {
+        triggerAlert("Nie udało się dodać celu SMART. Spróbuj ponownie. ❌");
+      }
     }
   }, [triggerAlert]);
 

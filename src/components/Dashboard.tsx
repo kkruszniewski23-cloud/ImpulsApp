@@ -207,7 +207,11 @@ interface DashboardProps {
   stats: UserStats;
   currentChallenge: Challenge | null;
   isLoading: boolean;
-  onCompleteChallenge: (mediaUrl: string, mediaType: "image" | "video", visibility: "private" | "friends" | "public") => void;
+  // Returns whether the completion actually succeeded server-side (audit:
+  // independent review, 4th audit round) -- the proof modal below needs
+  // this to decide whether it's safe to close itself and discard the
+  // upload, instead of assuming success just because the call resolved.
+  onCompleteChallenge: (mediaUrl: string, mediaType: "image" | "video", visibility: "private" | "friends" | "public") => Promise<boolean>;
   onRefreshChallenge: (category?: string) => void;
   onOpenNotifications: (text: string) => void;
   goals: any[];
@@ -232,9 +236,33 @@ interface DashboardProps {
   onFocusMinutesUpdated?: (newFocusMinutesSpent: number) => void;
 }
 
+// audit (independent review, 4th audit round): mediaUrl ends up as a base64
+// data URL embedded directly in the post document (completeChallenge.ts caps
+// the resulting string at 900,000 chars -- comfortably under Firestore's
+// 1MiB document limit with headroom for the rest of the post's fields), and
+// only rejects an oversized one AFTER the whole file has already been read
+// client-side and the completion request sent. Images go through actual
+// compression (canvas resize) below, but video never did -- any real video
+// clip is virtually guaranteed to exceed that cap once base64-encoded, so
+// every video "proof" attempt failed late, with a generic server error,
+// after the user had already waited through picking, submitting and
+// uploading it. Checking the raw file size up front, before ever reading it
+// into memory, gives an immediate, honest error instead.
+const MAX_VIDEO_FILE_BYTES = 600_000; // ~0.6MB raw -- base64 inflates by ~4/3, staying under completeChallenge.ts's 900,000-char cap with headroom
+
 // Helper to compress images client-side before upload to stay within Firestore limits (max 1MB per document)
-const compressImageAndGetURL = (file: File, callback: (base64: string, isVideo: boolean) => void) => {
+const compressImageAndGetURL = (
+  file: File,
+  callback: (base64: string, isVideo: boolean) => void,
+  onError: (message: string) => void
+) => {
   if (file.type.startsWith("video/")) {
+    if (file.size > MAX_VIDEO_FILE_BYTES) {
+      onError(
+        `❌ Wideo jest za duże (${(file.size / 1_000_000).toFixed(1)} MB). Maksymalny rozmiar to ok. ${(MAX_VIDEO_FILE_BYTES / 1_000_000).toFixed(1)} MB -- nagraj krótszy klip lub dodaj zdjęcie zamiast wideo.`
+      );
+      return;
+    }
     const reader = new FileReader();
     reader.onloadend = () => {
       callback(reader.result as string, true);
@@ -1530,10 +1558,14 @@ function Dashboard({
                   onChange={(e) => {
                     const file = e.target.files?.[0];
                     if (file) {
-                      compressImageAndGetURL(file, (url, isVideo) => {
-                        setUploadedMediaUrl(url);
-                        setUploadedMediaType(isVideo ? "video" : "image");
-                      });
+                      compressImageAndGetURL(
+                        file,
+                        (url, isVideo) => {
+                          setUploadedMediaUrl(url);
+                          setUploadedMediaType(isVideo ? "video" : "image");
+                        },
+                        (message) => onOpenNotifications(message)
+                      );
                     }
                   }}
                   accept="image/*,video/*"
@@ -1555,10 +1587,14 @@ function Dashboard({
                     setDragActive(false);
                     const file = e.dataTransfer.files?.[0];
                     if (file) {
-                      compressImageAndGetURL(file, (url, isVideo) => {
-                        setUploadedMediaUrl(url);
-                        setUploadedMediaType(isVideo ? "video" : "image");
-                      });
+                      compressImageAndGetURL(
+                        file,
+                        (url, isVideo) => {
+                          setUploadedMediaUrl(url);
+                          setUploadedMediaType(isVideo ? "video" : "image");
+                        },
+                        (message) => onOpenNotifications(message)
+                      );
                     }
                   }}
                   onClick={() => fileInputRef.current?.click()}
@@ -1672,9 +1708,23 @@ function Dashboard({
                   if (uploadedMediaUrl) {
                     try {
                       setIsPublishing(true);
-                      await onCompleteChallenge(uploadedMediaUrl, uploadedMediaType, completionVisibility);
-                      setShowProofModal(false);
-                      setUploadedMediaUrl("");
+                      const succeeded = await onCompleteChallenge(uploadedMediaUrl, uploadedMediaType, completionVisibility);
+                      // audit (independent review, 4th audit round): used to
+                      // close the modal and discard uploadedMediaUrl
+                      // unconditionally here, as soon as the awaited call
+                      // resolved -- but onCompleteChallenge caught and
+                      // toast-reported its own failures internally and
+                      // always resolved regardless, so a failed completion
+                      // (already completed, stale challenge, network error)
+                      // silently threw away the user's photo/video too, with
+                      // only the toast to show for it. Only tear down the
+                      // modal/upload on a real, server-confirmed success now
+                      // -- on failure the upload stays intact so the user can
+                      // just press the button again.
+                      if (succeeded) {
+                        setShowProofModal(false);
+                        setUploadedMediaUrl("");
+                      }
                     } catch (err) {
                       console.error("Błąd podczas kończenia wyzwania:", err);
                     } finally {

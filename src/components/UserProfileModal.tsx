@@ -108,7 +108,15 @@ export function getUserProfileData(
       streak: dbUser.streak || 0,
       completedCount: dbUser.completedCount || 0,
       rank: rank,
-      badges: dbUser.badges || getMockBadgesForUser(level, dbUser.streak || 0),
+      // audit (independent review, 4th audit round): used to fall back to
+      // getMockBadgesForUser -- a level/streak heuristic that FABRICATED an
+      // entirely fictitious badge-unlock history (complete with invented
+      // unlockedAt dates) for any real account whose own `badges` field
+      // happened to be empty/missing, displaying achievements the person
+      // never actually earned on their own public profile. An honest empty
+      // list (all-locked, matching what the badge grid already renders for
+      // a genuinely new account) is what a viewer should see instead.
+      badges: dbUser.badges || [],
       avatarUrl: dbUser.avatarUrl || "",
       isBanned: dbUser.isBanned === true
     };
@@ -132,70 +140,6 @@ export function getUserProfileData(
   };
 }
 
-function getMockBadgesForUser(level: number, streak: number): Badge[] {
-  const baseBadges: Badge[] = [
-    { id: "b1", title: "Pierwsze Wyzwanie", description: "Zrealizowałeś swoje pierwsze codzienne wyzwanie! Początek ścieżki do mistrzostwa.", tier: "Bronze" as const, icon: "Award", xpBonus: 50 },
-    { id: "b2", title: "Mistrz 7-Dniówki", description: "Utrzymałeś nieprzerwaną serię przez równe 7 dni. Nawyki zaczynają się utrwalać!", tier: "Silver" as const, icon: "Shield", xpBonus: 150 },
-    { id: "b3", title: "Ogień 30 Dni", description: "Osiągnąłeś imponującą serię 30 dni! Jesteś inspiracją dla całej społeczności.", tier: "Gold" as const, icon: "Star", xpBonus: 300 },
-    { id: "b4", title: "Stulecie Nawyków", description: "Ukończyłeś ponad 100 wyzwań. Twój rozwój osobisty wszedł na elitarny poziom.", tier: "Platinum" as const, icon: "Sparkles", xpBonus: 500 },
-    { id: "b5", title: "Lider Społeczności", description: "Wybitna aktywność na forum. Tworzysz inspirujące wpisy i wspierasz rówieśników.", tier: "Diamond" as const, icon: "Gem", xpBonus: 1000 },
-    
-    // Friend badges representation
-    { id: "f1", title: "Pierwsza Więź", description: "Dodałeś swojego pierwszego znajomego na Impulsie! Razem raźniej.", tier: "Bronze" as const, icon: "Users", xpBonus: 50 },
-    { id: "f3", title: "Mała Paczka", description: "Posiadasz przynajmniej 3 znajomych. Twoja sieć wsparcia zaczyna rosnąć.", tier: "Bronze" as const, icon: "Users", xpBonus: 100 },
-    { id: "f5", title: "Wspierające Grono", description: "Posiadasz przynajmniej 5 znajomych. Współpraca przynosi owoce!", tier: "Silver" as const, icon: "Users", xpBonus: 200 },
-    { id: "f10", title: "Członek Elity", description: "Posiadasz przynajmniej 10 znajomych. Masz wokół siebie wspaniałą paczkę.", tier: "Gold" as const, icon: "Users", xpBonus: 400 },
-    { id: "f25", title: "Dusza Towarzystwa", description: "Posiadasz przynajmniej 25 znajomych. Twoja energia przyciąga innych!", tier: "Gold" as const, icon: "Users", xpBonus: 750 },
-    { id: "f50", title: "Wpływowy Impulsator", description: "Posiadasz przynajmniej 50 znajomych. Jesteś sercem tutejszej społeczności.", tier: "Platinum" as const, icon: "Users", xpBonus: 1200 },
-    { id: "f100", title: "Ikona Inspiracji", description: "Posiadasz imponujące grono 100 znajomych! Prawdziwy wzór do naśladowania.", tier: "Diamond" as const, icon: "Users", xpBonus: 2500 },
-
-    // Goal & Reflection badges
-    { id: "g_smart", title: "Wizjoner SMART", description: "Utworzyłeś swój pierwszy spersonalizowany cel SMART w planerze.", tier: "Bronze" as const, icon: "Target", xpBonus: 80 },
-    { id: "g_smart5", title: "Strategiczny Planista", description: "Zapisałeś przynajmniej 5 ustrukturyzowanych celów SMART.", tier: "Gold" as const, icon: "Target", xpBonus: 400 },
-    { id: "refl5", title: "Głęboka Refleksja", description: "Zapisałeś 5 codziennych autorefleksji. Twój wgląd w siebie rośnie.", tier: "Silver" as const, icon: "Shield", xpBonus: 250 },
-
-    // Difficulty milestones (tasks completed in each difficulty range)
-    { id: "diff_beg_5", title: "Krok po kroku", description: "Ukończyłeś przynajmniej 5 wyzwań na poziomie Początkującym (Łatwym).", tier: "Bronze" as const, icon: "Award", xpBonus: 120 },
-    { id: "diff_int_5", title: "Złoty Środek", description: "Ukończyłeś przynajmniej 5 wyzwań na poziomie Średniozaawansowanym.", tier: "Silver" as const, icon: "Shield", xpBonus: 185 },
-    { id: "diff_adv_5", title: "Wojownik Impulsu", description: "Ukończyłeś przynajmniej 5 wyzwań na poziomie Zaawansowanym (Trudnym). Pokonujesz wszelkie przeciwności!", tier: "Gold" as const, icon: "Target", xpBonus: 260 },
-    { id: "diff_exp_5", title: "Żelazna Wola", description: "Ukończyłeś przynajmniej 5 wyzwań na poziomie Ekspert. Udowadniasz swoje bezkompromisowe mistrzostwo!", tier: "Diamond" as const, icon: "Gem", xpBonus: 400 }
-  ];
-
-  return baseBadges.map((badge, idx) => {
-    let unlocked = false;
-    // Mock unlocking based on users relative level or streak to make it realistic
-    if (badge.id === "b1") unlocked = level >= 1;
-    else if (badge.id === "b2") unlocked = streak >= 7 || level >= 4;
-    else if (badge.id === "b3") unlocked = streak >= 30 || level >= 10;
-    else if (badge.id === "b4") unlocked = level >= 15;
-    else if (badge.id === "b5") unlocked = level >= 8;
-    else if (badge.id === "f1") unlocked = level >= 2;
-    else if (badge.id === "f3") unlocked = level >= 3;
-    else if (badge.id === "f5") unlocked = level >= 5;
-    else if (badge.id === "f10") unlocked = level >= 8;
-    else if (badge.id === "f25") unlocked = level >= 12;
-    else if (badge.id === "f50") unlocked = level >= 20;
-    else if (badge.id === "f100") unlocked = level >= 28;
-    else if (badge.id === "g1") unlocked = level >= 2;
-    else if (badge.id === "g3") unlocked = level >= 6;
-    else if (badge.id === "g_smart") unlocked = level >= 2;
-    else if (badge.id === "g_smart5") unlocked = level >= 9;
-    else if (badge.id === "refl5") unlocked = level >= 4;
-    else if (badge.id === "diff_beg_5") unlocked = level >= 2;
-    else if (badge.id === "diff_int_5") unlocked = level >= 5;
-    else if (badge.id === "diff_adv_5") unlocked = level >= 10;
-    else if (badge.id === "diff_exp_5") unlocked = level >= 15;
-
-    // (12 - idx) went negative once baseBadges grew past 13 entries, putting
-    // unlockedAt in the future for later badges (audit G10). Clamped at 0 so
-    // the fabricated date is never later than "today".
-    const daysAgo = Math.max(0, 12 - idx);
-    return {
-      ...badge,
-      unlockedAt: unlocked ? new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000).toISOString() : undefined
-    };
-  });
-}
 
 export default function UserProfileModal({
   isOpen,
@@ -305,6 +249,17 @@ export default function UserProfileModal({
            rNoSpaces === profileNickLowerNoSpaces ||
            rNoSpaces === lowercaseNameNoSpaces;
   });
+
+  // audit (independent review, 4th audit round): the sections below marked
+  // "BLURRED FOR NON-FRIENDS" used to render the real streak/completedCount/
+  // interests/goals/badge-count into the DOM unconditionally and only apply
+  // a CSS `filter: blur` on top -- the real data was already in the page,
+  // trivially recovered via devtools (inspect the element, disable the
+  // filter, or just read textContent) without ever becoming a friend.
+  // canViewPrivateData now gates what actually gets rendered, not just how
+  // it's styled; the blur/lock overlay stays purely as the visual affordance
+  // it always looked like.
+  const canViewPrivateData = isOwnProfile || isFriend;
 
   const isReceivedRequest = receivedRequests.some(r => {
     const rLower = r.toLowerCase().trim();
@@ -446,16 +401,16 @@ export default function UserProfileModal({
             </div>
           </div>
 
-          {/* Core Level-Stats Grid (BLURRED FOR NON-FRIENDS AND NOT SELF) */}
+          {/* Core Level-Stats Grid (REDACTED, NOT JUST BLURRED, FOR NON-FRIENDS) */}
           <div className="relative">
-            <div className={`grid grid-cols-2 gap-4 transition-all duration-300 ${(!isOwnProfile && !isFriend) ? "filter blur-md pointer-events-none select-none grayscale" : ""}`}>
+            <div className={`grid grid-cols-2 gap-4 transition-all duration-300 ${!canViewPrivateData ? "filter blur-md pointer-events-none select-none grayscale" : ""}`}>
               <div className="p-4 rounded-[20px] bg-slate-950/40 border border-slate-850/40 flex flex-col justify-between">
                 <span className="text-slate-400 text-[11px] font-semibold flex items-center gap-1.5 mb-2 uppercase tracking-wider font-mono">
                   <Calendar className="w-3.5 h-3.5 text-indigo-400" /> Seria dni
                 </span>
                 <div>
                   <div className="text-xl font-black text-white leading-tight">
-                    {profile.streak} <span className="text-xs font-bold text-indigo-400">dni</span>
+                    {canViewPrivateData ? profile.streak : "•••"} <span className="text-xs font-bold text-indigo-400">dni</span>
                   </div>
                   <p className="text-[9px] text-slate-500">Nieprzerwana seria wyzwań</p>
                 </div>
@@ -467,13 +422,13 @@ export default function UserProfileModal({
                 </span>
                 <div>
                   <div className="text-xl font-black text-white leading-tight">
-                    {profile.completedCount}
+                    {canViewPrivateData ? profile.completedCount : "•••"}
                   </div>
                   <p className="text-[9px] text-slate-500">Zwycięstwa nad nawykami</p>
                 </div>
               </div>
             </div>
-            {(!isOwnProfile && !isFriend) && (
+            {!canViewPrivateData && (
               <div className="absolute inset-0 flex flex-col items-center justify-center text-center p-4 bg-slate-950/40 rounded-[20px] border border-slate-850/20 backdrop-blur-xs">
                 <Lock className="w-5 h-5 text-indigo-400 mb-1" />
                 <span className="text-[10px] font-black text-slate-300 font-mono uppercase tracking-wider">Zablokowane</span>
@@ -481,21 +436,25 @@ export default function UserProfileModal({
             )}
           </div>
 
-          {/* Interests & Goals List (BLURRED FOR NON-FRIENDS AND NOT SELF) */}
+          {/* Interests & Goals List (REDACTED, NOT JUST BLURRED, FOR NON-FRIENDS) */}
           <div className="relative">
-            <div className={`p-5 rounded-[24px] bg-slate-950/40 border border-slate-850/40 space-y-4 transition-all duration-300 ${(!isOwnProfile && !isFriend) ? "filter blur-md pointer-events-none select-none grayscale" : ""}`}>
+            <div className={`p-5 rounded-[24px] bg-slate-950/40 border border-slate-850/40 space-y-4 transition-all duration-300 ${!canViewPrivateData ? "filter blur-md pointer-events-none select-none grayscale" : ""}`}>
               <div>
                 <span className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2 font-mono">Główne Zainteresowania</span>
                 <div className="flex flex-wrap gap-1.5">
-                  {profile.interests.map(interest => (
-                    <span key={interest} className="text-[11px] bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 px-2.5 py-1 rounded-full font-bold">
-                      {interest}
-                    </span>
-                  ))}
+                  {canViewPrivateData ? (
+                    profile.interests.map(interest => (
+                      <span key={interest} className="text-[11px] bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 px-2.5 py-1 rounded-full font-bold">
+                        {interest}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="text-[11px] bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 px-2.5 py-1 rounded-full font-bold">•••</span>
+                  )}
                 </div>
               </div>
 
-              {profile.goals && profile.goals.length > 0 && (
+              {canViewPrivateData && profile.goals && profile.goals.length > 0 && (
                 <div>
                   <span className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2 font-mono font-bold">Misje i Cele rozwojowe</span>
                   <ul className="space-y-1.5">
@@ -509,7 +468,7 @@ export default function UserProfileModal({
                 </div>
               )}
             </div>
-            {(!isOwnProfile && !isFriend) && (
+            {!canViewPrivateData && (
               <div className="absolute inset-0 flex flex-col items-center justify-center text-center p-4 bg-slate-950/40 rounded-[24px] border border-slate-850/20 backdrop-blur-xs">
                 <Lock className="w-5 h-5 text-indigo-400 mb-1" />
                 <span className="text-[10px] font-black text-slate-300 font-mono uppercase tracking-wider">Zablokowane</span>
@@ -517,21 +476,21 @@ export default function UserProfileModal({
             )}
           </div>
 
-          {/* Gamified unlocked badges list (BLURRED FOR NON-FRIENDS AND NOT SELF) */}
+          {/* Gamified unlocked badges list (REDACTED, NOT JUST BLURRED, FOR NON-FRIENDS) */}
           <div className="relative">
-            <div className={`p-5 rounded-[24px] bg-slate-950/40 border border-slate-850/40 transition-all duration-300 ${(!isOwnProfile && !isFriend) ? "filter blur-md pointer-events-none select-none grayscale" : ""}`}>
+            <div className={`p-5 rounded-[24px] bg-slate-950/40 border border-slate-850/40 transition-all duration-300 ${!canViewPrivateData ? "filter blur-md pointer-events-none select-none grayscale" : ""}`}>
               <span className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-3.5 font-mono">
-                Zdobyte Odznaczenia ({profile.badges.filter(b => b.unlockedAt).length})
+                Zdobyte Odznaczenia ({canViewPrivateData ? profile.badges.filter(b => b.unlockedAt).length : "?"})
               </span>
-              
+
               <div className="grid grid-cols-5 gap-2">
                 {profile.badges.map((badge) => {
-                  const isUnlocked = !(!isOwnProfile && !isFriend) && !!badge.unlockedAt;
+                  const isUnlocked = canViewPrivateData && !!badge.unlockedAt;
                   return (
                     <button
                       key={badge.id}
-                      onClick={() => !(!isOwnProfile && !isFriend) && setSelectedBadge(badge)}
-                      disabled={!isOwnProfile && !isFriend}
+                      onClick={() => canViewPrivateData && setSelectedBadge(badge)}
+                      disabled={!canViewPrivateData}
                       className={`relative p-1.5 rounded-lg border flex flex-col items-center justify-center transition-all cursor-pointer ${
                         isUnlocked 
                           ? "bg-slate-900 border-slate-800 hover:border-indigo-400" 

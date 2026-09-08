@@ -89,6 +89,37 @@ export interface AnalyticsData {
   aiInsight: string;
 }
 
+/**
+ * audit (independent review, 4th audit round): the whole `command-center-root`
+ * tree below used to always mount with the caller's REAL `data` (and the
+ * real `stats`/`history`/`habits` props threaded into ActivityHeatmap/
+ * DailyBalanceWidget), with only a CSS `filter: blur` toggled on top for a
+ * non-premium viewer -- the actual computed analytics were already sitting
+ * in the DOM, trivially recoverable via devtools without ever paying.
+ * Generic, fixed placeholder numbers (never derived from any real prop) are
+ * what a non-premium viewer's DOM now actually contains; the same blur
+ * treatment is still applied on top purely for the "there's something rich
+ * here" preview aesthetic, which is fine now that there's nothing real
+ * underneath it.
+ */
+const PREVIEW_ANALYTICS_DATA: AnalyticsData = {
+  impulsScore: 62,
+  levelStatus: "Rozwijający się",
+  weeklyTrend: "Stabilny postęp",
+  scoreBreakdown: { dailyChallenges: 55, focusTimer: 40, smartGoals: 35, duels: 20 },
+  streak: { current: 4, best: 12 },
+  heatmap: [],
+  focus: {
+    dailyFocusMinutes: [20, 35, 15, 40, 25, 10, 30],
+    totalHours: 2,
+    totalMinutes: 55,
+    efficiencyPeak: { days: "Wt, Czw", hours: "9:00-11:00" },
+  },
+  categories: [],
+  duels: { winRate: 50, totalWon: 3, totalLost: 3, xpWon: 300, xpBet: 300, physicalPrizes: [] },
+  aiInsight: "Odblokuj Premium, aby zobaczyć spersonalizowaną analizę behawioralną AI opartą na Twoich prawdziwych postępach.",
+};
+
 interface AnalyticsDashboardProps {
   data: AnalyticsData | null;
   isLoading?: boolean;
@@ -308,11 +339,15 @@ export default function AnalyticsDashboard({
     );
   }
 
+  // Non-premium viewers get fabricated placeholder numbers, never the real
+  // computed `data` -- see PREVIEW_ANALYTICS_DATA's comment above.
+  const displayData: AnalyticsData = isPremium ? data : PREVIEW_ANALYTICS_DATA;
+
   // Radial Progress Ring Constants for mobile-first scaling (w-28 h-28 representation)
   const rCircle = 35;
   const strokeWidth = 7;
   const circumference = rCircle * 2 * Math.PI;
-  const strokeDashoffset = circumference - (data.impulsScore / 100) * circumference;
+  const strokeDashoffset = circumference - (displayData.impulsScore / 100) * circumference;
 
   return (
     <div className="relative w-full overflow-hidden">
@@ -338,14 +373,14 @@ export default function AnalyticsDashboard({
             <Flame className="w-4 h-4 text-orange-500 fill-orange-50 shrink-0" />
             <div className="text-left">
               <p className="text-[9px] font-bold text-stone-400 uppercase tracking-wider font-mono">Seria</p>
-              <p className="text-xs sm:text-sm font-black text-emerald-950 font-mono">{(data.streak?.current || 0)} dni</p>
+              <p className="text-xs sm:text-sm font-black text-emerald-950 font-mono">{(displayData.streak?.current || 0)} dni</p>
             </div>
           </div>
           <div className="flex-1 sm:flex-initial bg-white border border-stone-200/60 rounded-2xl px-3.5 py-2 shadow-xs flex items-center justify-center sm:justify-start gap-2.5">
             <Trophy className="w-4 h-4 text-amber-500 fill-amber-50 shrink-0" />
             <div className="text-left">
               <p className="text-[9px] font-bold text-stone-400 uppercase tracking-wider font-mono">Rekord</p>
-              <p className="text-xs sm:text-sm font-black text-emerald-950 font-mono">{(data.streak?.best || 0)} dni</p>
+              <p className="text-xs sm:text-sm font-black text-emerald-950 font-mono">{(displayData.streak?.best || 0)} dni</p>
             </div>
           </div>
         </div>
@@ -380,16 +415,16 @@ export default function AnalyticsDashboard({
               />
             </svg>
             <div className="absolute flex flex-col items-center justify-center">
-              <span className="text-2xl font-black text-emerald-950 font-mono">{data.impulsScore}</span>
+              <span className="text-2xl font-black text-emerald-950 font-mono">{displayData.impulsScore}</span>
               <span className="text-[9px] font-extrabold text-stone-400 tracking-wider uppercase font-mono">Indeks</span>
             </div>
           </div>
 
           <div className="space-y-1">
-            <h3 className="text-base font-extrabold text-emerald-950">{data.levelStatus}</h3>
+            <h3 className="text-base font-extrabold text-emerald-950">{displayData.levelStatus}</h3>
             <p className="text-xs font-bold text-emerald-700 flex items-center gap-1 justify-center sm:justify-start md:justify-center">
               <TrendingUp className="w-3.5 h-3.5 shrink-0" />
-              <span>{data.weeklyTrend}</span>
+              <span>{displayData.weeklyTrend}</span>
             </p>
           </div>
         </div>
@@ -402,10 +437,10 @@ export default function AnalyticsDashboard({
             </h4>
             <div className="grid grid-cols-1 min-[480px]:grid-cols-2 gap-2.5">
               {[
-                { label: "Wyzwania Dnia", val: data.scoreBreakdown?.dailyChallenges || 0, desc: "Systematyczność realizacji", icon: <CheckCircle2 className="w-4 h-4 text-emerald-700" /> },
-                { label: "Refleksje Codzienne", val: data.scoreBreakdown?.focusTimer || 0, desc: "Uważność i synteza", icon: <Brain className="w-4 h-4 text-emerald-700" /> },
-                { label: "Cele SMART", val: data.scoreBreakdown?.smartGoals || 0, desc: "Długoterminowe kamienie", icon: <Target className="w-4 h-4 text-emerald-700" /> },
-                { label: "Pojedynki 1v1", val: data.scoreBreakdown?.duels || 0, desc: "Rywalizacja bezpośrednia", icon: <Zap className="w-4 h-4 text-emerald-700" /> },
+                { label: "Wyzwania Dnia", val: displayData.scoreBreakdown?.dailyChallenges || 0, desc: "Systematyczność realizacji", icon: <CheckCircle2 className="w-4 h-4 text-emerald-700" /> },
+                { label: "Refleksje Codzienne", val: displayData.scoreBreakdown?.focusTimer || 0, desc: "Uważność i synteza", icon: <Brain className="w-4 h-4 text-emerald-700" /> },
+                { label: "Cele SMART", val: displayData.scoreBreakdown?.smartGoals || 0, desc: "Długoterminowe kamienie", icon: <Target className="w-4 h-4 text-emerald-700" /> },
+                { label: "Pojedynki 1v1", val: displayData.scoreBreakdown?.duels || 0, desc: "Rywalizacja bezpośrednia", icon: <Zap className="w-4 h-4 text-emerald-700" /> },
               ].map((item, idx) => (
                 <div key={idx} className="bg-[#FAF8F3] border border-stone-200/50 p-3 rounded-2xl flex items-start gap-2.5">
                   <div className="w-7 h-7 rounded-lg bg-emerald-50 flex items-center justify-center shrink-0 mt-0.5">
@@ -432,7 +467,7 @@ export default function AnalyticsDashboard({
       </div>
 
       {/* SECTION B: KALENDARZ KONSEKWENCJI (REAL HEATMAP) */}
-      <ActivityHeatmap history={history} stats={stats} />
+      <ActivityHeatmap history={isPremium ? history : []} stats={isPremium ? stats : undefined} />
 
       {/* TWO-COLUMN LOWER DASHBOARD GRID */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -451,7 +486,7 @@ export default function AnalyticsDashboard({
             </div>
             <div className="text-right shrink-0">
               <p className="text-[9px] font-bold text-stone-400 uppercase tracking-wider font-mono">Suma w tygodniu</p>
-              <p className="text-xs sm:text-sm font-black text-emerald-950 font-mono">{(data.focus?.totalHours || 0)}h {(data.focus?.totalMinutes || 0)}m</p>
+              <p className="text-xs sm:text-sm font-black text-emerald-950 font-mono">{(displayData.focus?.totalHours || 0)}h {(displayData.focus?.totalMinutes || 0)}m</p>
             </div>
           </div>
 
@@ -462,9 +497,9 @@ export default function AnalyticsDashboard({
               <div className="absolute inset-x-0 top-1/2 border-t border-stone-100/60 pointer-events-none" />
               <div className="absolute inset-x-0 bottom-0 border-b border-stone-200 pointer-events-none" />
 
-              {(data.focus?.dailyFocusMinutes || [0, 0, 0, 0, 0, 0, 0]).map((mins, idx) => {
+              {(displayData.focus?.dailyFocusMinutes || [0, 0, 0, 0, 0, 0, 0]).map((mins, idx) => {
                 const daysAbbr = ["Pon", "Wt", "Śr", "Czw", "Pt", "Sob", "Nie"];
-                const maxVal = Math.max(...(data.focus?.dailyFocusMinutes || [1]));
+                const maxVal = Math.max(...(displayData.focus?.dailyFocusMinutes || [1]));
                 const heightPercent = maxVal > 0 ? (mins / maxVal) * 85 : 5;
 
                 return (
@@ -490,7 +525,7 @@ export default function AnalyticsDashboard({
               <div className="space-y-1">
                 <p className="text-[10px] font-bold text-stone-400 uppercase tracking-wider font-mono">Szczyt Efektywności</p>
                 <p className="text-xs font-black text-emerald-950">
-                  {data.focus?.efficiencyPeak?.days}, {data.focus?.efficiencyPeak?.hours}
+                  {displayData.focus?.efficiencyPeak?.days}, {displayData.focus?.efficiencyPeak?.hours}
                 </p>
                 <p className="text-[11px] text-stone-500 leading-normal">
                   To Twoje optymalne okno odporności na dystrakcje. Blokuj te godziny na najtrudniejsze zadania koncepcyjne.
@@ -501,7 +536,7 @@ export default function AnalyticsDashboard({
         </div>
 
         {/* SECTION D: DEVELOPMENT BALANCE / PILLARS */}
-        <DailyBalanceWidget tasks={balanceTasks} stats={stats} />
+        <DailyBalanceWidget tasks={isPremium ? balanceTasks : []} stats={isPremium ? stats : undefined} />
       </div>
 
       {/* SECTION E: 1v1 DUEL STATISTICS */}
@@ -517,7 +552,7 @@ export default function AnalyticsDashboard({
             </div>
           </div>
           <div className="bg-emerald-50 text-emerald-800 font-mono text-xs font-extrabold px-3 py-1 rounded-full border border-emerald-950/5 self-start sm:self-auto shrink-0">
-            ⚔️ Win Rate: {(data.duels?.winRate || 0)}%
+            ⚔️ Win Rate: {(displayData.duels?.winRate || 0)}%
           </div>
         </div>
 
@@ -527,12 +562,12 @@ export default function AnalyticsDashboard({
             <h4 className="text-[10px] font-bold text-stone-400 uppercase tracking-wider font-mono text-center">Bilans Rozgrywek</h4>
             <div className="flex justify-around items-center">
               <div className="text-center">
-                <span className="text-2xl font-black text-emerald-700 font-mono">{(data.duels?.totalWon || 0)}</span>
+                <span className="text-2xl font-black text-emerald-700 font-mono">{(displayData.duels?.totalWon || 0)}</span>
                 <p className="text-[9px] text-stone-400 font-semibold uppercase mt-0.5">Wygrane</p>
               </div>
               <div className="h-8 w-px bg-stone-200" />
               <div className="text-center">
-                <span className="text-2xl font-black text-stone-400 font-mono">{(data.duels?.totalLost || 0)}</span>
+                <span className="text-2xl font-black text-stone-400 font-mono">{(displayData.duels?.totalLost || 0)}</span>
                 <p className="text-[9px] text-stone-400 font-semibold uppercase mt-0.5">Przegrane</p>
               </div>
             </div>
@@ -541,15 +576,15 @@ export default function AnalyticsDashboard({
             <div className="border-t border-stone-200/60 pt-3 space-y-1.5 text-xs">
               <div className="flex justify-between">
                 <span className="text-stone-500 text-[11px]">Zdobyte XP z wygranych:</span>
-                <span className="font-bold text-emerald-800 font-mono">+{data.duels?.xpWon || 0} XP</span>
+                <span className="font-bold text-emerald-800 font-mono">+{displayData.duels?.xpWon || 0} XP</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-stone-500 text-[11px]">Postawione XP w pulach:</span>
-                <span className="font-bold text-stone-500 font-mono">-{data.duels?.xpBet || 0} XP</span>
+                <span className="font-bold text-stone-500 font-mono">-{displayData.duels?.xpBet || 0} XP</span>
               </div>
               <div className="flex justify-between border-t border-dashed border-stone-200 pt-1.5">
                 <span className="font-semibold text-stone-600 text-[11px]">Zysk netto:</span>
-                <span className="font-black text-emerald-700 font-mono">+{Math.max(0, (data.duels?.xpWon || 0) - (data.duels?.xpBet || 0))} XP</span>
+                <span className="font-black text-emerald-700 font-mono">+{Math.max(0, (displayData.duels?.xpWon || 0) - (displayData.duels?.xpBet || 0))} XP</span>
               </div>
             </div>
           </div>
@@ -559,7 +594,7 @@ export default function AnalyticsDashboard({
             <h4 className="text-[10px] font-bold text-stone-400 uppercase tracking-wider font-mono">Odebrane Stawki Honorowe</h4>
             
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {(data.duels?.physicalPrizes || []).map((prize, idx) => (
+              {(displayData.duels?.physicalPrizes || []).map((prize, idx) => (
                 <div key={idx} className="bg-white border border-stone-200/20 rounded-xl p-2.5 flex flex-col items-center justify-center text-center shadow-sm space-y-1">
                   <div className={`w-7 h-7 rounded-full flex items-center justify-center ${prize.color || "bg-stone-100"}`}>
                     {renderPrizeIcon(prize.icon)}
@@ -594,7 +629,7 @@ export default function AnalyticsDashboard({
         </div>
 
         <p className="text-sm text-slate-200 leading-relaxed relative z-10 font-sans">
-          "{data.aiInsight}"
+          "{displayData.aiInsight}"
         </p>
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-3.5 border-t border-slate-800 relative z-10">
