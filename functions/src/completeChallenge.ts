@@ -238,6 +238,17 @@ export const completeChallenge = onCall(async (request) => {
     };
     tx.set(postRef, post);
 
+    // audit (independent review, 4th audit round): completion history used
+    // to exist only as a client-side localStorage array (App.tsx's
+    // `history` state, never synced to Firestore) -- src/domain/badges.ts's
+    // time-of-day/day-of-week badge conditions (b_szybki_start,
+    // b_srodek_tygodnia, b_punktualny, s_przed_switem, g_nocny_cien) had no
+    // server-queryable source of truth at all, so awardBadgeUnlocks could
+    // only ever trust the client's own claim that one of them had unlocked.
+    // This per-completion record (server clock, Admin-SDK-only, never
+    // client-writable) is what awardBadgeUnlocks now queries instead.
+    tx.set(userRef.collection("history").doc(), { completedAt: nowIso });
+
     return {
       xp: mainXp.xp,
       level: mainXp.level,

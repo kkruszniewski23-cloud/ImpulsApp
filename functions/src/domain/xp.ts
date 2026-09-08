@@ -187,6 +187,32 @@ export function getWarsawDayKey(date: Date = new Date()): string {
   return formatter.format(date);
 }
 
+const WARSAW_WEEKDAY_MAP: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+
+/**
+ * Mirrors src/utils/dateUtils.ts getWarsawDayOfWeek exactly (independent
+ * review, 4th audit round): awardBadgeUnlocks needs a server-side copy of
+ * this to re-verify the time-of-day/day-of-week badge conditions itself
+ * instead of trusting whatever the client claims it computed.
+ */
+export function getWarsawDayOfWeek(date: Date = new Date()): number {
+  const weekday = new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Warsaw", weekday: "short" }).format(date);
+  return WARSAW_WEEKDAY_MAP[weekday] ?? 0;
+}
+
+/**
+ * Mirrors src/utils/dateUtils.ts getWarsawHour exactly, `% 24` ICU
+ * inconsistency guard included. See that file's comment for the Node
+ * version discrepancy this works around.
+ */
+export function getWarsawHour(date: Date = new Date()): number {
+  const hour = parseInt(
+    new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Warsaw", hour: "numeric", hour12: false }).format(date),
+    10
+  );
+  return hour % 24;
+}
+
 /**
  * Deterministic per-user daily "Golden Day" (3x XP) roll: same uid + day
  * always gives the same answer, computed fresh every time rather than

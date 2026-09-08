@@ -1619,3 +1619,58 @@ describe("independent review, 2026-09-07 (4th audit round) -- hasOnly() regressi
     await assertSucceeds(asUser(USER_A).collection("posts").doc("does-not-exist").get());
   });
 });
+
+describe("independent review, 4th audit round -- goals create is server-only now (createSmartGoal Cloud Function)", () => {
+  it("denies a direct client create even with an otherwise perfectly valid payload", async () => {
+    await assertFails(
+      asUser(USER_A)
+        .collection("goals")
+        .doc("goal-1")
+        .set({
+          userId: USER_A,
+          title: "Czytać 20 minut dziennie",
+          measurable: "Codziennie przez miesiąc",
+          achievable: "Mam czas wieczorem",
+          relevance: "Rozwój osobisty",
+          category: "Ogólne",
+          targetDate: "2026-12-31",
+          steps: [],
+          progress: 0,
+          createdAt: new Date().toISOString(),
+        })
+    );
+  });
+
+  it("denies a direct client create attempting to fake premiumPlan-gated unlimited goals", async () => {
+    // Even a payload that looks identical to what createSmartGoal itself
+    // would write is rejected -- there is no premium/active-count check a
+    // rules-only allow could express, so create is unconditionally denied.
+    await assertFails(
+      asUser(USER_A)
+        .collection("goals")
+        .doc("goal-2")
+        .set({ userId: USER_A, title: "Drugi aktywny cel", measurable: "x", targetDate: "2026-12-31", steps: [], progress: 0, createdAt: new Date().toISOString() })
+    );
+  });
+
+  it("still allows the owner to update/delete a goal that already exists (server-created)", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("goals").doc("goal-3").set({
+        userId: USER_A,
+        title: "Serwerowy cel",
+        measurable: "x",
+        achievable: "y",
+        relevance: "z",
+        category: "Ogólne",
+        targetDate: "2026-12-31",
+        steps: [],
+        progress: 0,
+        createdAt: new Date().toISOString(),
+      });
+    });
+    await assertSucceeds(
+      asUser(USER_A).collection("goals").doc("goal-3").update({ progress: 50 })
+    );
+    await assertSucceeds(asUser(USER_A).collection("goals").doc("goal-3").delete());
+  });
+});

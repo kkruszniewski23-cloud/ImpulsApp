@@ -3,28 +3,26 @@ import type { CallableRequest } from "firebase-functions/v2/https";
 import { awardBadgeUnlocks } from "./awardBadgeUnlocks";
 import { db } from "./admin";
 import { toTotalXp } from "./domain/xp";
+import { BADGE_XP_BONUS } from "./domain/badgeCatalog";
 
 /**
- * Integration tests for audit finding #6's fix: awardBadgeUnlocks used to
- * count a duplicate badge id within one request multiple times, and trusted
- * the client's own `badges` array (the thing it overwrites) as the record
- * of what was already awarded -- a client could omit an already-unlocked
- * id from a later request and re-claim its XP repeatedly. These verify the
- * new server-owned xpAwardedBadgeIds ledger actually closes both holes.
- * See duelActions.integration.test.ts's header for why .run() and the
- * emulator requirement.
+ * Integration tests for audit finding #6's original fix (duplicate-id and
+ * replay exploits, still enforced by the xpAwardedBadgeIds ledger) AND for
+ * the independent review's 4th-round finding: this function used to trust
+ * the client's own `badge.unlockedAt` claim entirely, with no server-side
+ * re-verification of *why* a badge unlocked. Any signed-in user could call
+ * this directly with all ~25 catalog ids and unlockedAt set, and free-ride
+ * the app's entire badge XP pool (~18,500 XP) with zero corresponding
+ * activity. The tests below exercise both the pre-existing ledger
+ * protections and the new server-side verification against real seeded
+ * Firestore data (stats, history subcollection, own posts, badgeProgress
+ * counters). See duelActions.integration.test.ts's header for why .run()
+ * and the emulator requirement.
  */
 
 let seq = 0;
 function freshId(label: string): string {
   seq += 1;
-  // Random suffix (not just Date.now()+seq): every *.integration.test.ts
-  // file has its own freshId with seq starting at 1, and vitest runs these
-  // files in parallel against the same emulator -- two files' first
-  // seedUser() calls landing in the same millisecond otherwise collide on
-  // the exact same doc id and silently overwrite each other's seeded data
-  // (observed in practice: a passing suite intermittently failing on a
-  // completely unrelated test file).
   return `${label}-${Date.now()}-${seq}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
@@ -34,6 +32,8 @@ async function seedUser(overrides: Record<string, unknown> = {}): Promise<string
     name: "Test User",
     level: 1,
     xp: 0,
+    streak: 0,
+    completedCount: 0,
     monthlyXp: 0,
     lastXpUpdateMonth: "",
     weeklyXp: 0,
@@ -47,6 +47,25 @@ async function seedUser(overrides: Record<string, unknown> = {}): Promise<string
 async function getUser(id: string) {
   const snap = await db.collection("users").doc(id).get();
   return snap.data()!;
+}
+
+async function seedHistoryEntry(uid: string, completedAt: string) {
+  await db.collection("users").doc(uid).collection("history").add({ completedAt });
+}
+
+async function seedOwnPost(uid: string, overrides: Record<string, unknown> = {}) {
+  await db.collection("posts").add({
+    authorId: uid,
+    content: "test post",
+    reactions: {},
+    commentsCount: 0,
+    comments: [],
+    ...overrides,
+  });
+}
+
+async function seedBadgeProgress(uid: string, data: Record<string, unknown>) {
+  await db.collection("users").doc(uid).collection("private").doc("badgeProgress").set(data, { merge: true });
 }
 
 function callableRequest<T>(data: T, uid: string): CallableRequest<T> {
@@ -68,12 +87,12 @@ beforeAll(async () => {
   }
 });
 
-describe("awardBadgeUnlocks -- happy path", () => {
-  it("credits the catalog's fixed XP for a genuinely new unlock", async () => {
-    const uid = await seedUser();
+describe("awardBadgeUnlocks -- happy path (server-verified)", () => {
+  it("credits the catalog's fixed XP for a genuinely (server-verifiable) new unlock", async () => {
+    const uid = await seedUser({ streak: 3 }); // b_odkrywca: streak >= 3
     const result = await awardBadgeUnlocks.run(
       callableRequest(
-        { badges: [{ id: "b_szybki_start", title: "Szybki Start", unlockedAt: "2020-01-01T00:00:00.000Z" }] },
+        { badges: [{ id: "b_odkrywca", title: "Odkrywca", unlockedAt: "2020-01-01T00:00:00.000Z" }] },
         uid
       )
     );
@@ -81,8 +100,8 @@ describe("awardBadgeUnlocks -- happy path", () => {
 
     const user = await getUser(uid);
     expect(toTotalXp(user.level, user.xp)).toBe(50);
-    expect(user.xpAwardedBadgeIds).toEqual(["b_szybki_start"]);
-    const stored = user.badges.find((b: any) => b.id === "b_szybki_start");
+    expect(user.xpAwardedBadgeIds).toEqual(["b_odkrywca"]);
+    const stored = user.badges.find((b: any) => b.id === "b_odkrywca");
     expect(stored.unlockedAt).not.toBe("2020-01-01T00:00:00.000Z"); // server-forced, not the client's claimed date
   });
 
@@ -100,7 +119,7 @@ describe("awardBadgeUnlocks -- happy path", () => {
 
 describe("awardBadgeUnlocks -- audit finding #6 (duplicate-id and replay exploits)", () => {
   it("counts a duplicate id within one request only once", async () => {
-    const uid = await seedUser();
+    const uid = await seedUser({ completedCount: 500 }); // d_panteon_impulsu: completedCount >= 500
     const badge = { id: "d_panteon_impulsu", title: "Panteon Impulsu", unlockedAt: new Date().toISOString() };
     const result = await awardBadgeUnlocks.run(
       callableRequest({ badges: Array.from({ length: 50 }, () => ({ ...badge })) }, uid)
@@ -111,7 +130,7 @@ describe("awardBadgeUnlocks -- audit finding #6 (duplicate-id and replay exploit
   });
 
   it("cannot be replayed across separate calls even if the client omits the badge from its own array", async () => {
-    const uid = await seedUser();
+    const uid = await seedUser({ streak: 60 }); // g_sila_nawykow: streak >= 60
     await awardBadgeUnlocks.run(
       callableRequest({ badges: [{ id: "g_sila_nawykow", title: "Siła Nawyków", unlockedAt: new Date().toISOString() }] }, uid)
     );
@@ -154,6 +173,7 @@ describe("awardBadgeUnlocks -- audit finding #6 (duplicate-id and replay exploit
 
   it("ignores a client's attempt to alter an already-recorded unlock's cosmetic fields", async () => {
     const uid = await seedUser();
+    await seedOwnPost(uid, { mediaUrl: "https://example.com/photo.jpg", mediaType: "image" }); // s_fotoreporter
     await awardBadgeUnlocks.run(
       callableRequest({ badges: [{ id: "s_fotoreporter", title: "Fotoreporter", unlockedAt: new Date().toISOString() }] }, uid)
     );
@@ -169,5 +189,100 @@ describe("awardBadgeUnlocks -- audit finding #6 (duplicate-id and replay exploit
     const uid = await seedUser();
     const huge = Array.from({ length: 200 }, (_, i) => ({ id: `x${i}` }));
     await expect(awardBadgeUnlocks.run(callableRequest({ badges: huge }, uid))).rejects.toThrow(/Zbyt wiele odznak/);
+  });
+});
+
+describe("awardBadgeUnlocks -- independent review, 4th audit round (server-side unlock re-verification)", () => {
+  it("the original exploit repro: claiming every catalog badge unlocked on a fresh account grants zero XP", async () => {
+    const uid = await seedUser(); // streak 0, completedCount 0, xp 0 -- nothing genuinely earned
+    const allIds = Object.keys(BADGE_XP_BONUS);
+    const result = await awardBadgeUnlocks.run(
+      callableRequest(
+        { badges: allIds.map((id) => ({ id, title: id, unlockedAt: new Date().toISOString() })) },
+        uid
+      )
+    );
+    expect(result.extraXpEarned).toBe(0);
+    const user = await getUser(uid);
+    expect(toTotalXp(user.level, user.xp)).toBe(0);
+    expect(user.xpAwardedBadgeIds ?? []).toEqual([]);
+    // None of the fabricated claims left a fake "achieved" entry either.
+    for (const id of allIds) {
+      const stored = user.badges.find((b: any) => b.id === id);
+      expect(stored?.unlockedAt).toBeFalsy();
+    }
+  });
+
+  it("rejects a claimed unlock for a stats-based badge when the server's own streak doesn't back it up", async () => {
+    const uid = await seedUser({ streak: 2 }); // b_odkrywca needs streak >= 3
+    const result = await awardBadgeUnlocks.run(
+      callableRequest({ badges: [{ id: "b_odkrywca", title: "Odkrywca", unlockedAt: new Date().toISOString() }] }, uid)
+    );
+    expect(result.extraXpEarned).toBe(0);
+  });
+
+  it("verifies a time-of-day badge against the server-recorded history subcollection, not the client's claim", async () => {
+    const uidNoHistory = await seedUser();
+    const rejected = await awardBadgeUnlocks.run(
+      callableRequest({ badges: [{ id: "b_punktualny", title: "Punktualny", unlockedAt: new Date().toISOString() }] }, uidNoHistory)
+    );
+    expect(rejected.extraXpEarned).toBe(0);
+
+    const uidWithHistory = await seedUser();
+    // 2026-01-07T11:00:00Z -> Warsaw noon (UTC+1 in January).
+    await seedHistoryEntry(uidWithHistory, "2026-01-07T11:00:00.000Z");
+    const accepted = await awardBadgeUnlocks.run(
+      callableRequest({ badges: [{ id: "b_punktualny", title: "Punktualny", unlockedAt: new Date().toISOString() }] }, uidWithHistory)
+    );
+    expect(accepted.extraXpEarned).toBe(50);
+  });
+
+  it("verifies an own-post badge by querying the posts collection, not the client's claim", async () => {
+    const uidNoPost = await seedUser();
+    const rejected = await awardBadgeUnlocks.run(
+      callableRequest({ badges: [{ id: "p_ulubieniec_tlumow", title: "Ulubieniec Tłumów", unlockedAt: new Date().toISOString() }] }, uidNoPost)
+    );
+    expect(rejected.extraXpEarned).toBe(0);
+
+    const uidWithPost = await seedUser();
+    await seedOwnPost(uidWithPost, { reactions: { like: Array.from({ length: 100 }, (_, i) => `u${i}`) } });
+    const accepted = await awardBadgeUnlocks.run(
+      callableRequest({ badges: [{ id: "p_ulubieniec_tlumow", title: "Ulubieniec Tłumów", unlockedAt: new Date().toISOString() }] }, uidWithPost)
+    );
+    expect(accepted.extraXpEarned).toBe(600);
+  });
+
+  it("verifies reactions-given badges against the server-maintained badgeProgress counters", async () => {
+    const uidNoProgress = await seedUser();
+    const rejected = await awardBadgeUnlocks.run(
+      callableRequest({ badges: [{ id: "g_hojny_darczynca", title: "Hojny Darczyńca", unlockedAt: new Date().toISOString() }] }, uidNoProgress)
+    );
+    expect(rejected.extraXpEarned).toBe(0);
+
+    const uidWithProgress = await seedUser();
+    await seedBadgeProgress(uidWithProgress, { reactionsGivenCount: 100 });
+    const accepted = await awardBadgeUnlocks.run(
+      callableRequest({ badges: [{ id: "g_hojny_darczynca", title: "Hojny Darczyńca", unlockedAt: new Date().toISOString() }] }, uidWithProgress)
+    );
+    expect(accepted.extraXpEarned).toBe(300);
+  });
+
+  it("verifies s_lodolamacz against the distinct reactedAuthorIds count, not just a truthy claim", async () => {
+    const uid = await seedUser();
+    await seedBadgeProgress(uid, { reactedAuthorIds: ["a1", "a2", "a3", "a4", "a5"] });
+    const result = await awardBadgeUnlocks.run(
+      callableRequest({ badges: [{ id: "s_lodolamacz", title: "Lodołamacz", unlockedAt: new Date().toISOString() }] }, uid)
+    );
+    expect(result.extraXpEarned).toBe(150);
+  });
+
+  it("never awards b_pierwsze_slowo via this endpoint (comments-given has no server-side signal yet)", async () => {
+    const uid = await seedUser();
+    const result = await awardBadgeUnlocks.run(
+      callableRequest({ badges: [{ id: "b_pierwsze_slowo", title: "Pierwsze Słowo", unlockedAt: new Date().toISOString() }] }, uid)
+    );
+    expect(result.extraXpEarned).toBe(0);
+    const user = await getUser(uid);
+    expect(user.badges.find((b: any) => b.id === "b_pierwsze_slowo")?.unlockedAt).toBeFalsy();
   });
 });

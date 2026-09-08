@@ -1,7 +1,7 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
 import { db } from "./admin";
-import { applyXpDelta } from "./domain/xp";
+import { applyXpDelta, toTotalXp, getWarsawDayKey, getWarsawDayOfWeek, getWarsawHour } from "./domain/xp";
 import { BADGE_XP_BONUS } from "./domain/badgeCatalog";
 
 interface ClientBadge {
@@ -15,6 +15,113 @@ interface AwardBadgeUnlocksRequest {
 }
 
 const MAX_PROPOSED_BADGES = 100; // generous headroom over the real ~25-badge catalog
+const MAX_HISTORY_ENTRIES = 3650; // ~10 years of one-completion-per-day, generous headroom
+const MAX_OWN_POSTS = 5000; // generous headroom over any realistic per-user post count
+
+interface OwnPostShape {
+  mediaUrl?: string;
+  mediaType?: string;
+  reactions?: Record<string, unknown>;
+  commentsCount?: number;
+  comments?: unknown[];
+}
+
+function sumReactions(post: OwnPostShape): number {
+  return Object.values(post.reactions || {}).reduce(
+    (sum: number, arr) => sum + (Array.isArray(arr) ? arr.length : 0),
+    0
+  );
+}
+
+/**
+ * Independent, server-side re-derivation of which badge ids' unlock
+ * conditions are ACTUALLY satisfied right now, using only data this
+ * function itself fetched from Firestore/the user's own Admin-SDK-owned
+ * fields -- never the client's own claim. Mirrors src/domain/badges.ts's
+ * condition logic (audit: independent review, 4th audit round -- see that
+ * file's own history for why the client-only version can't be trusted for
+ * anything that pays out XP).
+ *
+ * b_pierwsze_slowo (comments given >= 1) is deliberately absent: comments
+ * are appended by the client directly to posts.comments via arrayUnion
+ * (firestore.rules' isValidFeedPost), not through a Cloud Function, so
+ * there's no Admin-SDK checkpoint today that could verify "this user wrote
+ * a comment" independently of trusting the client. Moving comment-adding
+ * through a callable (mirroring awardReactionXp) would close this, but is a
+ * larger, separate change for a single 50 XP badge -- until then, this
+ * function simply never awards it (client can still show it as unlocked
+ * cosmetically; see the `else if` branch below), rather than trusting an
+ * unverifiable claim.
+ */
+function computeServerVerifiedUnlocks(params: {
+  userData: FirebaseFirestore.DocumentData;
+  historyCompletedAts: string[];
+  ownPosts: OwnPostShape[];
+  reactionsGivenCount: number;
+  reactedAuthorsCount: number;
+}): Set<string> {
+  const { userData, historyCompletedAts, ownPosts, reactionsGivenCount, reactedAuthorsCount } = params;
+  const streak = userData.streak || 0;
+  const completedCount = userData.completedCount || 0;
+  const cumulativeXp = toTotalXp(userData.level || 1, userData.xp || 0);
+  const createdAtStr: string | undefined = typeof userData.created_at === "string" ? userData.created_at : undefined;
+
+  const verified = new Set<string>();
+
+  // Stats-only: streak/completedCount/level/xp are exclusively written by
+  // Admin-SDK Cloud Functions (completeChallenge, awardRewardXp,
+  // awardReactionXp, this function itself) -- trustworthy as-is.
+  if (streak >= 3) verified.add("b_odkrywca");
+  if (streak >= 14) verified.add("s_stabilny_krok");
+  if (streak >= 1 && completedCount >= 8) verified.add("s_wielki_powrot");
+  if (streak >= 60) verified.add("g_sila_nawykow");
+  if (completedCount >= 50) verified.add("g_lowca_wyzwan");
+  if (streak >= 180) verified.add("p_pol_roku_skupienia");
+  if (cumulativeXp >= 50000) verified.add("p_weteran_xp");
+  if (completedCount >= 200) verified.add("p_maratonczyk");
+  if (streak >= 30) verified.add("p_zawsze_na_czas");
+  if (streak >= 500) verified.add("d_wladca_czasu");
+  if (cumulativeXp >= 250000) verified.add("d_gora_olimp");
+  if (completedCount >= 500) verified.add("d_panteon_impulsu");
+
+  // History-based (Warsaw calendar, from completeChallenge.ts's server-side
+  // history subcollection -- only completions recorded AFTER that write
+  // shipped are queryable here, so a genuinely-earning long-time user may
+  // need one more qualifying completion post-migration before these unlock).
+  if (
+    createdAtStr &&
+    historyCompletedAts.some((d) => getWarsawDayKey(new Date(d)) === getWarsawDayKey(new Date(createdAtStr)))
+  ) {
+    verified.add("b_szybki_start");
+  }
+  if (historyCompletedAts.some((d) => getWarsawDayOfWeek(new Date(d)) === 3)) verified.add("b_srodek_tygodnia");
+  if (historyCompletedAts.some((d) => getWarsawHour(new Date(d)) === 12)) verified.add("b_punktualny");
+  if (historyCompletedAts.some((d) => getWarsawHour(new Date(d)) < 6)) verified.add("s_przed_switem");
+  const lateNightCount = historyCompletedAts.filter((d) => {
+    const h = getWarsawHour(new Date(d));
+    return h >= 22 || h < 2;
+  }).length;
+  if (lateNightCount >= 10) verified.add("g_nocny_cien");
+
+  // Own-post-based: the posts collection is already server-queryable (it's
+  // just filtered to this uid's own authored posts, so no wider scan).
+  if (ownPosts.some((p) => !!p.mediaUrl && p.mediaType === "image")) verified.add("s_fotoreporter");
+  if (ownPosts.some((p) => sumReactions(p) + (p.commentsCount || p.comments?.length || 0) > 20)) {
+    verified.add("g_goracy_wpis");
+  }
+  if (ownPosts.some((p) => sumReactions(p) >= 100)) verified.add("p_ulubieniec_tlumow");
+  const totalReactionsReceived = ownPosts.reduce((acc, p) => acc + sumReactions(p), 0);
+  if (totalReactionsReceived >= 5000) verified.add("d_wielki_wplyw");
+
+  // Reactions-given: server-maintained counters, see awardReactionXp.ts's
+  // users/{uid}/private/badgeProgress doc (only counts reactions given
+  // AFTER that tracking shipped, same caveat as the history-based badges).
+  if (reactionsGivenCount >= 100) verified.add("g_hojny_darczynca");
+  if (reactionsGivenCount >= 5000) verified.add("d_serce_spolecznosci");
+  if (reactedAuthorsCount >= 5) verified.add("s_lodolamacz");
+
+  return verified;
+}
 
 /**
  * App.tsx's "unified automatic badge monitoring" effect used to write
@@ -26,33 +133,30 @@ const MAX_PROPOSED_BADGES = 100; // generous headroom over the real ~25-badge ca
  * XP bonuses entirely -- this Cloud Function is what that write now goes
  * through instead.
  *
- * Deliberate limitation, unchanged from before (post-merge review finding
- * #6 fixed a different problem): this does NOT re-verify *why* a badge
- * unlocked (that unlock-condition evaluation reads `history`/`feedPosts`,
- * which aren't tracked in a server-queryable form yet -- a bigger data-model
- * migration, tracked separately). What it DOES guarantee is that only badge
- * ids in BADGE_XP_BONUS (the real, fixed catalog) ever contribute XP, each
- * exactly once ever, at exactly this server's own fixed amount.
+ * audit (independent review, 4th audit round): this used to ONLY guarantee
+ * that a given badge id could be awarded at most once ever, at its fixed
+ * catalog XP value -- it never re-verified *why* the badge unlocked, so any
+ * signed-in user could call this directly with all ~25 badge ids and
+ * unlockedAt set, and free-ride the app's entire badge XP pool (~18,500 XP)
+ * with zero corresponding activity. computeServerVerifiedUnlocks above now
+ * independently re-derives, from data this function fetched itself, which
+ * ids are ACTUALLY unlocked right now; only ids that are both in that set
+ * AND claimed unlocked by the client ever get awarded or ledgered.
  *
- * audit (post-merge review finding #6): the "once ever" part used to be
- * checked against `userData.badges` -- the very array this function itself
- * overwrites wholesale with whatever the client proposed. Two ways to abuse
- * that: (1) send the same not-yet-unlocked id multiple times in one
- * `badges` array -- the old per-call unlocked-id set was computed once
- * before the loop, so every occurrence counted as "newly unlocked" and each
- * added its bonus again; (2) send a `badges` array that simply OMITS an
- * already-unlocked id -- since that array *was* the source of truth for
- * "already awarded", the next call could then re-claim the same badge's XP
- * again, repeatably. `xpAwardedBadgeIds` below is a separate, server-owned,
- * append-only ledger the client never sees or sends -- membership in it is
- * the only thing that ever decides "already awarded", so neither omitting
+ * audit (post-merge review finding #6, unchanged): the "once ever" part is
+ * checked against `xpAwardedBadgeIds` -- a separate, server-owned,
+ * append-only ledger the client never sees or sends -- so neither omitting
  * nor duplicating an id in the client's `badges` payload can replay a
  * reward. The `badges` array itself is still written for display purposes,
  * but reconstructed from the server's own existing entries plus only the
- * ids this call's ledger check actually approved -- an id the client
- * invents (not in BADGE_XP_BONUS) or an already-recorded unlock's
- * unlockedAt/cosmetic fields the client tries to alter are both dropped
- * rather than persisted.
+ * ids this call's ledger+verification checks actually approved -- an id the
+ * client invents, one that fails server verification, or an
+ * already-recorded unlock's unlockedAt/cosmetic fields the client tries to
+ * alter are all dropped rather than persisted with the client's own claimed
+ * unlockedAt (a failed-verification id is still stored, but as an explicitly
+ * locked placeholder -- otherwise a fabricated claim for an unverifiable id
+ * would still leave a fake "achieved" entry in the publicly displayed
+ * badges array even though no XP was granted for it).
  */
 export const awardBadgeUnlocks = onCall(async (request) => {
   const uid = request.auth?.uid;
@@ -67,14 +171,39 @@ export const awardBadgeUnlocks = onCall(async (request) => {
   }
 
   const userRef = db.collection("users").doc(uid);
+  const badgeProgressRef = userRef.collection("private").doc("badgeProgress");
+  const historyQuery = userRef.collection("history").orderBy("completedAt", "desc").limit(MAX_HISTORY_ENTRIES);
+  const ownPostsQuery = db.collection("posts").where("authorId", "==", uid).limit(MAX_OWN_POSTS);
+
   const result = await db.runTransaction(async (tx) => {
-    const snap = await tx.get(userRef);
+    const [snap, badgeProgressSnap, historySnap, ownPostsSnap] = await Promise.all([
+      tx.get(userRef),
+      tx.get(badgeProgressRef),
+      tx.get(historyQuery),
+      tx.get(ownPostsQuery),
+    ]);
     if (!snap.exists) throw new HttpsError("not-found", "Nie znaleziono profilu użytkownika.");
     const userData = snap.data()!;
     const currentBadges: ClientBadge[] = userData.badges || [];
     const existingById = new Map(currentBadges.map((b) => [b.id, b]));
     const awardedIds: string[] = Array.isArray(userData.xpAwardedBadgeIds) ? userData.xpAwardedBadgeIds : [];
     const alreadyAwarded = new Set(awardedIds);
+
+    const badgeProgress = badgeProgressSnap.data() || {};
+    const reactionsGivenCount = typeof badgeProgress.reactionsGivenCount === "number" ? badgeProgress.reactionsGivenCount : 0;
+    const reactedAuthorsCount = Array.isArray(badgeProgress.reactedAuthorIds) ? badgeProgress.reactedAuthorIds.length : 0;
+    const historyCompletedAts = historySnap.docs
+      .map((d) => d.data().completedAt)
+      .filter((v): v is string => typeof v === "string");
+    const ownPosts: OwnPostShape[] = ownPostsSnap.docs.map((d) => d.data() as OwnPostShape);
+
+    const verifiedUnlocks = computeServerVerifiedUnlocks({
+      userData,
+      historyCompletedAts,
+      ownPosts,
+      reactionsGivenCount,
+      reactedAuthorsCount,
+    });
 
     // Dedupe by id within this single request (first occurrence wins) so a
     // repeated id in one payload can't count toward extraXpEarned more than
@@ -93,7 +222,7 @@ export const awardBadgeUnlocks = onCall(async (request) => {
       seenIds.add(id);
       if (alreadyAwarded.has(id)) continue; // real ledger check -- not the client's own badges array
 
-      if (badge.unlockedAt) {
+      if (badge.unlockedAt && verifiedUnlocks.has(id)) {
         extraXpEarned += BADGE_XP_BONUS[id];
         newlyAwardedIds.push(id);
         alreadyAwarded.add(id); // guards against the same id appearing again later in this same array
@@ -105,10 +234,14 @@ export const awardBadgeUnlocks = onCall(async (request) => {
         // comment), and none of it affects XP.
         existingById.set(id, { ...badge, id, unlockedAt: nowIso });
       } else if (!existingById.has(id)) {
-        // A genuinely new, still-locked placeholder (e.g. a badge added to
-        // the catalog after this account was created) -- cosmetic only,
-        // carries no XP, accepted as-is like before.
-        existingById.set(id, badge);
+        // Not (yet) server-verified as unlocked: stored as an explicitly
+        // locked placeholder regardless of what unlockedAt the client sent,
+        // so a fabricated claim for an id that fails verification (or one
+        // this function can't verify at all, like b_pierwsze_slowo) can't
+        // leave a fake "achieved" entry sitting in the publicly displayed
+        // badges array with no XP behind it.
+        const { unlockedAt: _clientClaimedUnlockedAt, ...lockedBadge } = badge;
+        existingById.set(id, { ...lockedBadge, id });
       }
       // An id already present in existingById that isn't a new unlock is
       // left untouched: the client's copy of an already-recorded entry

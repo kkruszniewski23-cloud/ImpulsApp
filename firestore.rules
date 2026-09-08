@@ -708,10 +708,17 @@ service cloud.firestore {
     match /goals/{goalId} {
       allow get: if isSignedIn() && isValidId(goalId) && resource.data.userId == request.auth.uid;
       allow list: if isSignedIn() && request.query.limit <= 500 && resource.data.userId == request.auth.uid;
-      allow create: if isSignedIn() && isValidId(goalId)
-                    && request.resource.data.userId == request.auth.uid 
-                    && isValidSmartGoal(request.resource.data);
-      allow update: if isSignedIn() && isValidId(goalId) 
+      // audit (independent review, 4th audit round): a direct client create
+      // here could only ever be type-checked by isValidSmartGoal, which has
+      // no way to see the caller's premiumPlan or count their existing
+      // active goals -- GoalsView.tsx's "free plan = 1 active goal" limit
+      // was enforced ONLY by disabling the UI button client-side, so any
+      // free-tier account could bypass it with a direct write. createSmartGoal
+      // (Cloud Function, Admin SDK) is the only writer now: it re-derives
+      // premium status server-side and counts active goals itself before
+      // ever creating one.
+      allow create: if false;
+      allow update: if isSignedIn() && isValidId(goalId)
                     && resource.data.userId == request.auth.uid 
                     && isValidSmartGoal(request.resource.data)
                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly([

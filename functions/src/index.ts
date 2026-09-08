@@ -15,3 +15,4 @@ export { deleteUserAccount } from "./deleteUserAccount";
 export { exportUserData } from "./exportUserData";
 export { sendStreakReminders } from "./streakReminders";
 export { checkNicknameAvailable } from "./checkNicknameAvailable";
+export { createSmartGoal } from "./createSmartGoal";

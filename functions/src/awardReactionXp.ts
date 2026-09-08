@@ -1,5 +1,6 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
+import { FieldValue } from "firebase-admin/firestore";
 import { db } from "./admin";
 import { applyXpDelta } from "./domain/xp";
 
@@ -35,12 +36,28 @@ export const awardReactionXp = onCall(async (request) => {
 
   const postRef = db.collection("posts").doc(postId);
   const reactorRef = db.collection("users").doc(uid);
+  // audit (independent review, 4th audit round): awardBadgeUnlocks used to
+  // have no server-side signal at all for "reactions given" (g_hojny_darczynca,
+  // d_serce_spolecznosci) or "distinct authors reacted to" (s_lodolamacz) --
+  // it only had the client's own claim that the condition was met, which any
+  // caller could fabricate. This doc, off the public users/{uid} document
+  // (kept out of it entirely -- audit C15 already flagged the transfer cost
+  // every list/get of that widely-shared doc pays for its size) and outside
+  // any firestore.rules match block (denied to clients by the top-level
+  // deny-by-default), is where that real signal now lives.
+  const badgeProgressRef = db.collection("users").doc(uid).collection("private").doc("badgeProgress");
 
   const result = await db.runTransaction(async (tx) => {
-    const [postSnap, reactorSnap] = await Promise.all([tx.get(postRef), tx.get(reactorRef)]);
+    const [postSnap, reactorSnap, badgeProgressSnap] = await Promise.all([
+      tx.get(postRef),
+      tx.get(reactorRef),
+      tx.get(badgeProgressRef),
+    ]);
     if (!postSnap.exists) throw new HttpsError("not-found", "Nie znaleziono wpisu.");
     const post = postSnap.data()!;
     const reactor = reactorSnap.data() || {};
+    const badgeProgress = badgeProgressSnap.data() || {};
+    const everReactedPostIds: string[] = Array.isArray(badgeProgress.everReactedPostIds) ? badgeProgress.everReactedPostIds : [];
 
     // audit (independent review, 2026-09-07): "already reacted" used to be
     // keyed on `reactor.nickname`/`name` -- a mutable, non-unique field a
@@ -94,6 +111,26 @@ export const awardReactionXp = onCall(async (request) => {
     const authorSnap = authorRef ? await tx.get(authorRef) : null;
 
     tx.update(postRef, { reactions: newReactions, likes });
+
+    // `!hasReacted` here means "was NOT reacted before this call, so this
+    // call is adding one" (see the toggle branch above). Gated on
+    // everReactedPostIds so re-reacting to a post after having un-reacted
+    // from it -- or switching reaction type on a post already reacted to --
+    // never counts again: without that gate, toggling one reaction on/off
+    // repeatedly against a single post would let a client farm
+    // reactionsGivenCount/reactedAuthorIds arbitrarily, defeating the whole
+    // point of using them as a badge-unlock signal.
+    if (!hasReacted && authorId && authorId !== uid && !everReactedPostIds.includes(postId)) {
+      tx.set(
+        badgeProgressRef,
+        {
+          reactionsGivenCount: FieldValue.increment(1),
+          reactedAuthorIds: FieldValue.arrayUnion(authorId),
+          everReactedPostIds: FieldValue.arrayUnion(postId),
+        },
+        { merge: true }
+      );
+    }
 
     if (authorRef && authorSnap?.exists) {
       tx.update(authorRef, applyXpDelta(authorSnap.data()!, xpChange, new Date()));
