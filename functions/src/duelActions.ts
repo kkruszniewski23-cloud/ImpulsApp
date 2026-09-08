@@ -98,13 +98,27 @@ export const createDuel = onCall(async (request) => {
   // stakeXp=1) with nothing to stop it.
   const MIN_DUEL_CREATION_INTERVAL_MS = 10_000;
   const limitRef = db.collection("rate_limits").doc(uid);
+  // App Store release readiness review: this Admin-SDK call bypasses
+  // firestore.rules' own isBlocked() check (that one only guards the
+  // client-side friend_requests create rule), so a block has to be
+  // enforced here explicitly too, in both directions -- otherwise a
+  // blocked account could still challenge (or be challenged by) the
+  // person who blocked them straight through this callable.
+  const blockRefA = db.collection("blocked_users").doc(`block_${uid}_${opponentId}`);
+  const blockRefB = db.collection("blocked_users").doc(`block_${opponentId}_${uid}`);
 
   const result = await db.runTransaction(async (tx) => {
-    const [{ ref: p1Ref, data: p1 }, { data: p2 }, limitSnap] = await Promise.all([
+    const [{ ref: p1Ref, data: p1 }, { data: p2 }, limitSnap, blockSnapA, blockSnapB] = await Promise.all([
       getUserOrThrow(tx, uid),
       getUserOrThrow(tx, opponentId),
       tx.get(limitRef),
+      tx.get(blockRefA),
+      tx.get(blockRefB),
     ]);
+
+    if (blockSnapA.exists || blockSnapB.exists) {
+      throw new HttpsError("permission-denied", "Nie możesz wyzwać tego użytkownika.");
+    }
 
     const lastDuelCreatedAt = limitSnap.data()?.lastDuelCreatedAt;
     if (typeof lastDuelCreatedAt === "string" && Date.now() - new Date(lastDuelCreatedAt).getTime() < MIN_DUEL_CREATION_INTERVAL_MS) {

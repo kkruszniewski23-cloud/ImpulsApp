@@ -56,6 +56,15 @@ service cloud.firestore {
         || request.time > get(/databases/$(database)/documents/rate_limits/$(request.auth.uid)).data.get(field, timestamp.date(1970, 1, 1)) + cooldown;
     }
 
+    // App Store release readiness review: true if `a` has blocked `b` (doc
+    // id is deterministic, see the blocked_users match block below). Used
+    // both directions -- friend_requests' create rule below checks
+    // isBlocked(sender, receiver) || isBlocked(receiver, sender) so neither
+    // party can reach the other once either side has blocked.
+    function isBlocked(a, b) {
+      return exists(/databases/$(database)/documents/blocked_users/$('block_' + a + '_' + b));
+    }
+
     // Validation Helpers
     function isValidUserPublic(data) {
       return (!data.keys().hasAny(['name']) || (data.name is string && data.name.size() <= 500))
@@ -891,6 +900,13 @@ service cloud.firestore {
                     && request.resource.data.receiverId is string && request.resource.data.receiverId.size() <= 128
                     && request.resource.data.receiverId != request.auth.uid
                     && request.resource.data.status == 'pending'
+                    // App Store release readiness review: neither party can
+                    // send a request once either has blocked the other --
+                    // client-side (App.tsx's handleSendFriendRequest) checks
+                    // this first for a clean error message, this is the
+                    // actual enforcement.
+                    && !isBlocked(request.auth.uid, request.resource.data.receiverId)
+                    && !isBlocked(request.resource.data.receiverId, request.auth.uid)
                     && passesRateLimit('lastFriendRequestAt', duration.value(5, 's'));
       // Split into two branches (independent review, 2026-09-07): the
       // combined `(sender || receiver) && status in [accepted, rejected]`
@@ -912,6 +928,40 @@ service cloud.firestore {
                       || (request.resource.data.status == 'rejected' && (resource.data.senderId == request.auth.uid || resource.data.receiverId == request.auth.uid))
                     );
       allow delete: if isSignedIn() && isValidId(requestId) && (resource.data.senderId == request.auth.uid || resource.data.receiverId == request.auth.uid);
+    }
+
+    // H2. Blocked Users (App Store release readiness review, 2026-09-08):
+    // Apple's App Review Guideline 1.2 (User Generated Content) requires a
+    // way for a user to block another user -- this app has posts,
+    // comments, friend requests and duels between accounts, but had no
+    // such mechanism at all. Doc id is deterministic
+    // (`block_{blockerId}_{blockedId}`), so a block can never be
+    // duplicated and blockUser()/unblockUser() (src/utils/blockService.ts)
+    // are plain set()/delete() calls -- no transaction needed.
+    match /blocked_users/{blockId} {
+      // Either party can `get` the specific doc: the blocker needs it to
+      // render "already blocked" state and their own block list; the
+      // blocked party needs it too, to check (before sending a friend
+      // request or duel invite) whether the OTHER person has blocked
+      // THEM -- exactly the direction a self-scoped `list` below can't
+      // answer, and what isBlocked() above relies on.
+      allow get: if isSignedIn() && (request.auth.uid == resource.data.blockerId || request.auth.uid == resource.data.blockedId);
+      // `list` is scoped to the caller's own outgoing blocks (App.tsx's
+      // live blockedUserIds subscription, ProfileView.tsx's "Zablokowani
+      // użytkownicy" management list) -- seeing who blocked YOU in bulk is
+      // not something this app exposes.
+      allow list: if isSignedIn() && request.query.limit <= 200 && resource.data.blockerId == request.auth.uid;
+      allow create: if isSignedIn()
+                    && blockId == ('block_' + request.auth.uid + '_' + request.resource.data.blockedId)
+                    && request.resource.data.keys().hasOnly(['blockerId', 'blockedId', 'createdAt'])
+                    && request.resource.data.blockerId == request.auth.uid
+                    && request.resource.data.blockedId is string
+                    && request.resource.data.blockedId.size() <= 128
+                    && request.resource.data.blockedId != request.auth.uid
+                    && request.resource.data.createdAt == request.time;
+      allow delete: if isSignedIn() && resource.data.blockerId == request.auth.uid;
+      // No update rule: a block is create-or-delete only, nothing about an
+      // existing one is ever edited in place.
     }
 
     // I. Hashed Phones lookup directory - REMOVED (audit C5): the app no longer

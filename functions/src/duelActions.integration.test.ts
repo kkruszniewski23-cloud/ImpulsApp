@@ -143,6 +143,34 @@ describe("createDuel", () => {
     ).rejects.toThrow(/samego siebie/);
   });
 
+  it("App Store release readiness review -- rejects a challenge when the challenger has blocked the opponent", async () => {
+    const p1 = await seedUser({ level: 5, xp: 100 });
+    const p2 = await seedUser({ level: 5, xp: 100 });
+    await db.collection("blocked_users").doc(`block_${p1}_${p2}`).set({
+      blockerId: p1,
+      blockedId: p2,
+      createdAt: new Date().toISOString(),
+    });
+    await expect(
+      createDuel.run(callableRequest({ opponentId: p2, challengeTitle: "X", stakeXp: 10 }, p1))
+    ).rejects.toThrow(/Nie możesz wyzwać/);
+    // Neither side's XP moved -- the block check runs before any write.
+    expect(toTotalXp((await getUser(p1)).level, (await getUser(p1)).xp)).toBe(toTotalXp(5, 100));
+  });
+
+  it("App Store release readiness review -- rejects a challenge when the OPPONENT has blocked the challenger", async () => {
+    const p1 = await seedUser({ level: 5, xp: 100 });
+    const p2 = await seedUser({ level: 5, xp: 100 });
+    await db.collection("blocked_users").doc(`block_${p2}_${p1}`).set({
+      blockerId: p2,
+      blockedId: p1,
+      createdAt: new Date().toISOString(),
+    });
+    await expect(
+      createDuel.run(callableRequest({ opponentId: p2, challengeTitle: "X", stakeXp: 10 }, p1))
+    ).rejects.toThrow(/Nie możesz wyzwać/);
+  });
+
   it("rejects a non-positive or absurdly large stake", async () => {
     const p1 = await seedUser({ level: 50, xp: 0 });
     const p2 = await seedUser({ level: 50, xp: 0 });

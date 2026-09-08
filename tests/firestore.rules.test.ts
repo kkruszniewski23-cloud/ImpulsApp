@@ -679,6 +679,145 @@ describe("independent review, 2026-09-07 -- rate limiting for reports/friend_req
   });
 });
 
+describe("App Store release readiness review -- blocked_users", () => {
+  it("allows a user to block another with a correctly-shaped doc", async () => {
+    const { serverTimestamp } = await import("firebase/firestore");
+    await assertSucceeds(
+      asUser(USER_A)
+        .collection("blocked_users")
+        .doc(`block_${USER_A}_${USER_B}`)
+        .set({ blockerId: USER_A, blockedId: USER_B, createdAt: serverTimestamp() })
+    );
+  });
+
+  it("rejects a create whose doc id doesn't match blockerId_blockedId", async () => {
+    const { serverTimestamp } = await import("firebase/firestore");
+    await assertFails(
+      asUser(USER_A)
+        .collection("blocked_users")
+        .doc("not-the-right-id")
+        .set({ blockerId: USER_A, blockedId: USER_B, createdAt: serverTimestamp() })
+    );
+  });
+
+  it("rejects a create where blockerId isn't the caller (spoofing a block on someone else's behalf)", async () => {
+    const { serverTimestamp } = await import("firebase/firestore");
+    await assertFails(
+      asUser(USER_A)
+        .collection("blocked_users")
+        .doc(`block_${USER_B}_${USER_A}`)
+        .set({ blockerId: USER_B, blockedId: USER_A, createdAt: serverTimestamp() })
+    );
+  });
+
+  it("rejects blocking yourself", async () => {
+    const { serverTimestamp } = await import("firebase/firestore");
+    await assertFails(
+      asUser(USER_A)
+        .collection("blocked_users")
+        .doc(`block_${USER_A}_${USER_A}`)
+        .set({ blockerId: USER_A, blockedId: USER_A, createdAt: serverTimestamp() })
+    );
+  });
+
+  it("rejects a create padded with an unexpected extra field", async () => {
+    const { serverTimestamp } = await import("firebase/firestore");
+    await assertFails(
+      asUser(USER_A)
+        .collection("blocked_users")
+        .doc(`block_${USER_A}_${USER_B}`)
+        .set({ blockerId: USER_A, blockedId: USER_B, createdAt: serverTimestamp(), note: "why" })
+    );
+  });
+
+  it("rejects a create with a backdated (not request.time) createdAt", async () => {
+    const { Timestamp } = await import("firebase/firestore");
+    await assertFails(
+      asUser(USER_A)
+        .collection("blocked_users")
+        .doc(`block_${USER_A}_${USER_B}`)
+        .set({ blockerId: USER_A, blockedId: USER_B, createdAt: Timestamp.fromDate(new Date(0)) })
+    );
+  });
+
+  it("lets the blocked party (not just the blocker) read the specific block doc", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("blocked_users").doc(`block_${USER_A}_${USER_B}`).set({
+        blockerId: USER_A, blockedId: USER_B, createdAt: new Date(),
+      });
+    });
+    await assertSucceeds(asUser(USER_B).collection("blocked_users").doc(`block_${USER_A}_${USER_B}`).get());
+  });
+
+  it("blocks an unrelated third party from reading someone else's block doc", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("blocked_users").doc(`block_${USER_A}_${USER_B}`).set({
+        blockerId: USER_A, blockedId: USER_B, createdAt: new Date(),
+      });
+    });
+    await assertFails(asUser("user-c").collection("blocked_users").doc(`block_${USER_A}_${USER_B}`).get());
+  });
+
+  it("lets a user list their own outgoing blocks", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("blocked_users").doc(`block_${USER_A}_${USER_B}`).set({
+        blockerId: USER_A, blockedId: USER_B, createdAt: new Date(),
+      });
+    });
+    const { query, collection: coll, where, limit, getDocs } = await import("firebase/firestore");
+    await assertSucceeds(
+      getDocs(query(coll(asUser(USER_A), "blocked_users"), where("blockerId", "==", USER_A), limit(200)))
+    );
+  });
+
+  it("blocks listing blocks filtered by someone else's blockerId", async () => {
+    const { query, collection: coll, where, limit, getDocs } = await import("firebase/firestore");
+    await assertFails(
+      getDocs(query(coll(asUser(USER_A), "blocked_users"), where("blockerId", "==", USER_B), limit(200)))
+    );
+  });
+
+  it("lets the blocker delete (unblock)", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("blocked_users").doc(`block_${USER_A}_${USER_B}`).set({
+        blockerId: USER_A, blockedId: USER_B, createdAt: new Date(),
+      });
+    });
+    await assertSucceeds(asUser(USER_A).collection("blocked_users").doc(`block_${USER_A}_${USER_B}`).delete());
+  });
+
+  it("blocks the blocked party from deleting someone else's block of them", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("blocked_users").doc(`block_${USER_A}_${USER_B}`).set({
+        blockerId: USER_A, blockedId: USER_B, createdAt: new Date(),
+      });
+    });
+    await assertFails(asUser(USER_B).collection("blocked_users").doc(`block_${USER_A}_${USER_B}`).delete());
+  });
+
+  it("blocks a friend_requests create from the blocker to the party they blocked", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("blocked_users").doc(`block_${USER_A}_${USER_B}`).set({
+        blockerId: USER_A, blockedId: USER_B, createdAt: new Date(),
+      });
+    });
+    await assertFails(
+      asUser(USER_A).collection("friend_requests").doc("req_a_to_b").set(friendRequestPayload())
+    );
+  });
+
+  it("blocks a friend_requests create from someone who was themselves blocked by the receiver", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("blocked_users").doc(`block_${USER_B}_${USER_A}`).set({
+        blockerId: USER_B, blockedId: USER_A, createdAt: new Date(),
+      });
+    });
+    await assertFails(
+      asUser(USER_A).collection("friend_requests").doc("req_a_to_b").set(friendRequestPayload())
+    );
+  });
+});
+
 describe("audit C10 -- post visibility (private/friends) was never enforced server-side", () => {
   it("blocks a non-friend from reading another user's private post", async () => {
     await seedPost("post-1", { authorId: USER_A, visibility: "private", audience: [USER_A] });
