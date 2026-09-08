@@ -34,7 +34,13 @@ async function seedUser(overrides: Record<string, unknown> = {}): Promise<string
 
 async function seedPost(authorId: string, overrides: Record<string, unknown> = {}): Promise<string> {
   const ref = db.collection("posts").doc();
-  await ref.set({ authorId, content: "test post", reactions: {}, likes: 0, ...overrides });
+  // visibility/audience default to "public"/[] here to match how every real
+  // post is actually written (App.tsx's handleAddPost defaults visibility to
+  // "public" too) -- the tests above this file's visibility-check describe
+  // block predate awardReactionXp.ts's canSeePost check (independent audit
+  // round 8) and never set visibility at all, which would otherwise now be
+  // read as undefined and rejected as neither public nor in-audience.
+  await ref.set({ authorId, content: "test post", reactions: {}, likes: 0, visibility: "public", audience: [], ...overrides });
   return ref.id;
 }
 
@@ -180,5 +186,74 @@ describe("awardReactionXp -- block check (independent audit round 7)", () => {
     // Same call again toggles the existing reaction off -- should succeed.
     const result = await awardReactionXp.run(callableRequest({ postId, reactionType: "like" }, reactor));
     expect(result.hasReacted).toBe(false);
+  });
+});
+
+describe("awardReactionXp -- visibility check (independent audit round 8)", () => {
+  it("rejects a new reaction on a private post the reactor isn't the author of or in the audience of", async () => {
+    const author = await seedUser();
+    const reactor = await seedUser();
+    const postId = await seedPost(author, { visibility: "private", audience: [author] });
+
+    await expect(
+      awardReactionXp.run(callableRequest({ postId, reactionType: "like" }, reactor))
+    ).rejects.toThrow(/Nie możesz zareagować/);
+  });
+
+  it("rejects a new reaction on a friends-only post after the reactor was removed from its audience", async () => {
+    const author = await seedUser();
+    const reactor = await seedUser();
+    const postId = await seedPost(author, { visibility: "friends", audience: [author] });
+
+    await expect(
+      awardReactionXp.run(callableRequest({ postId, reactionType: "like" }, reactor))
+    ).rejects.toThrow(/Nie możesz zareagować/);
+  });
+
+  it("still allows a new reaction on a public post regardless of audience", async () => {
+    const author = await seedUser();
+    const reactor = await seedUser();
+    const postId = await seedPost(author, { visibility: "public", audience: [] });
+
+    const result = await awardReactionXp.run(callableRequest({ postId, reactionType: "like" }, reactor));
+    expect(result.hasReacted).toBe(true);
+  });
+
+  it("still allows a new reaction on a friends-only post while the reactor is in the audience", async () => {
+    const author = await seedUser();
+    const reactor = await seedUser();
+    const postId = await seedPost(author, { visibility: "friends", audience: [author, reactor] });
+
+    const result = await awardReactionXp.run(callableRequest({ postId, reactionType: "like" }, reactor));
+    expect(result.hasReacted).toBe(true);
+  });
+});
+
+describe("awardReactionXp -- reactorIds tracking (RODO fix, independent audit round 8)", () => {
+  it("adds the reactor's uid to reactorIds on a new reaction, and removes it once withdrawn", async () => {
+    const author = await seedUser();
+    const reactor = await seedUser();
+    const postId = await seedPost(author);
+
+    await awardReactionXp.run(callableRequest({ postId, reactionType: "like" }, reactor));
+    let postSnap = await db.collection("posts").doc(postId).get();
+    expect(postSnap.data()?.reactorIds).toEqual([reactor]);
+
+    // Same call again toggles the reaction off.
+    await awardReactionXp.run(callableRequest({ postId, reactionType: "like" }, reactor));
+    postSnap = await db.collection("posts").doc(postId).get();
+    expect(postSnap.data()?.reactorIds).toEqual([]);
+  });
+
+  it("keeps a distinct reactorIds entry per reactor, not duplicated when switching reaction type", async () => {
+    const author = await seedUser();
+    const reactor = await seedUser();
+    const postId = await seedPost(author);
+
+    await awardReactionXp.run(callableRequest({ postId, reactionType: "like" }, reactor));
+    await awardReactionXp.run(callableRequest({ postId, reactionType: "great" }, reactor));
+
+    const postSnap = await db.collection("posts").doc(postId).get();
+    expect(postSnap.data()?.reactorIds).toEqual([reactor]);
   });
 });

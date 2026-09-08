@@ -1,5 +1,6 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
+import { FieldValue } from "firebase-admin/firestore";
 import type { Query } from "firebase-admin/firestore";
 import { db, authAdmin, storageBucket } from "./admin";
 import { applyXpDelta } from "./domain/xp";
@@ -82,6 +83,63 @@ async function resolveDuelsForDeletedUser(uid: string): Promise<void> {
   }
 }
 
+/**
+ * RODO fix (independent audit round 8): posts.comments/reactions the
+ * deleted user left on OTHER users' posts used to survive account deletion
+ * entirely -- this function (and exportUserData.ts) only ever handled posts
+ * the user themselves AUTHORED (deleted wholesale below). commentAuthorIds/
+ * reactorIds (see firestore.rules' isValidCommentAuthorIds and
+ * awardReactionXp.ts) index which posts to even look at, since Firestore
+ * can't query "does this array-of-maps field contain authorId==X" or
+ * "does this map-of-arrays field have X in any value array" directly.
+ * Posts this user themselves authored are skipped here -- they're deleted
+ * wholesale by the authorId query below, and touching them here first would
+ * race with that delete.
+ */
+async function scrubCommentsAndReactionsForDeletedUser(uid: string): Promise<void> {
+  const [commentedSnap, reactedSnap] = await Promise.all([
+    db.collection("posts").where("commentAuthorIds", "array-contains", uid).get(),
+    db.collection("posts").where("reactorIds", "array-contains", uid).get(),
+  ]);
+
+  const postRefsToScrub = new Map<string, FirebaseFirestore.DocumentReference>();
+  for (const doc of [...commentedSnap.docs, ...reactedSnap.docs]) {
+    if (doc.data().authorId !== uid) postRefsToScrub.set(doc.id, doc.ref);
+  }
+
+  for (const ref of postRefsToScrub.values()) {
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) return; // deleted concurrently
+      const data = snap.data()!;
+      const update: Record<string, unknown> = {};
+
+      const oldComments: Array<{ authorId?: string }> = Array.isArray(data.comments) ? data.comments : [];
+      const keptComments = oldComments.filter((c) => c?.authorId !== uid);
+      if (keptComments.length !== oldComments.length) {
+        update.comments = keptComments;
+        update.commentsCount = FieldValue.increment(keptComments.length - oldComments.length);
+        update.commentAuthorIds = FieldValue.arrayRemove(uid);
+      }
+
+      const oldReactions: Record<string, string[]> = data.reactions || {};
+      if (Object.values(oldReactions).some((arr) => Array.isArray(arr) && arr.includes(uid))) {
+        const newReactions: Record<string, string[]> = {};
+        for (const key of Object.keys(oldReactions)) {
+          newReactions[key] = (Array.isArray(oldReactions[key]) ? oldReactions[key] : []).filter((id) => id !== uid);
+        }
+        update.reactions = newReactions;
+        update.likes = Object.values(newReactions).reduce((acc, arr) => acc + arr.length, 0);
+        update.reactorIds = FieldValue.arrayRemove(uid);
+      }
+
+      if (Object.keys(update).length > 0) {
+        tx.update(ref, update as FirebaseFirestore.UpdateData<FirebaseFirestore.DocumentData>);
+      }
+    });
+  }
+}
+
 async function deleteQuery(query: Query): Promise<void> {
   const snapshot = await query.get();
   let batch = db.batch();
@@ -148,11 +206,30 @@ export const deleteUserAccount = onCall(async (request) => {
         await nicknameRef.delete();
       }
     }
+    // HIGH fix (independent audit round 8): the lookup above only finds a
+    // reservation reachable through THIS user's own users/{uid} doc -- it
+    // does nothing for a nickname reserved via App.tsx's reserveNickname()
+    // (a plain, unauthenticated-by-rules-alone create on /nicknames/{nick})
+    // when registration was then abandoned before the matching users/{uid}
+    // doc was ever created. That's every deleted account that never
+    // finished signing up, and firestore.rules' `update`/`delete` on
+    // /nicknames denied everyone but this Cloud Function, so such a
+    // reservation stayed squatted forever even after the Auth account
+    // itself was gone. A direct query by uid catches it regardless of
+    // whether users/{uid} ever existed.
+    await deleteQuery(db.collection("nicknames").where("uid", "==", uid));
 
     // Resolve any in-progress duels BEFORE deleting anything else, while
     // both this user's and the survivor's docs still exist (see the
     // function's own comment for why this can't happen after the fact).
     await resolveDuelsForDeletedUser(uid);
+
+    // RODO fix (independent audit round 8): scrub this user's own comments/
+    // reactions off OTHER people's posts before those posts' authors keep
+    // them forever with no owner. Run before the authorId-scoped posts
+    // delete below, same reasoning as resolveDuelsForDeletedUser above --
+    // see the function's own comment for why it skips this user's own posts.
+    await scrubCommentsAndReactionsForDeletedUser(uid);
 
     // Matches the scope of the previous client-side implementation:
     // notifications are only cleaned up as the recipient (not also
@@ -184,6 +261,12 @@ export const deleteUserAccount = onCall(async (request) => {
       // nobody.
       deleteQuery(db.collection("blocked_users").where("blockerId", "==", uid)),
       deleteQuery(db.collection("blocked_users").where("blockedId", "==", uid)),
+      // MEDIUM/RODO fix (independent audit round 8): revenuecat_processed_events
+      // (revenueCatWebhook.ts's per-event dedup record, keyed by RevenueCat's
+      // own event id, carrying this uid) was never swept -- a deleted
+      // account's full purchase/subscription-event history stayed in
+      // Firestore forever with no owner.
+      deleteQuery(db.collection("revenuecat_processed_events").where("uid", "==", uid)),
       // audit finding #17: users/{uid}/focusSessions is a subcollection --
       // deleting the parent users/{uid} doc below does NOT cascade-delete it
       // in Firestore, so it must be cleared explicitly or it's orphaned forever.

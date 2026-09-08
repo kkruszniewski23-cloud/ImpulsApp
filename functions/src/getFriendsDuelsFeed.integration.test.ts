@@ -154,6 +154,26 @@ describe("getFriendsDuelsFeed", () => {
     expect(result.duels.map((d: any) => d.id)).toEqual([duelId]);
   });
 
+  it("HIGH fix, independent audit round 8 -- never leaks player1DailyLogs/player2DailyLogs (proof photos/text) to a friend of a participant", async () => {
+    const me = await seedUser();
+    const friend = await seedUser();
+    const stranger = await seedUser();
+    await seedFriendRequest(me, friend, "accepted");
+    const duelId = await seedDuel(friend, stranger, {
+      player1DailyLogs: [{ dayNumber: 1, status: "approved", proofUrl: "https://example.com/secret-photo.jpg", proofText: "private note" }],
+      player2DailyLogs: [{ dayNumber: 1, status: "rejected", rejectReason: "not convincing" }],
+    });
+
+    const result = await getFriendsDuelsFeed.run(callableRequest(me));
+    const duel = result.duels.find((d: any) => d.id === duelId) as any;
+    expect(duel).toBeTruthy();
+    expect(duel.player1DailyLogs).toBeUndefined();
+    expect(duel.player2DailyLogs).toBeUndefined();
+    // Sanity check the fields the UI actually needs are still present.
+    expect(duel.challengeTitle).toBe("Test duel");
+    expect(duel.xpPool).toBe(100);
+  });
+
   it("independent audit round 7 -- excludes a duel involving a user the caller blocked, even if the other side is a friend", async () => {
     const me = await seedUser();
     const friend = await seedUser();

@@ -62,6 +62,9 @@ export const exportUserData = onCall(async (request) => {
     reactedPostsSnap,
     rateLimitsSnap,
     blockedUsersSnap,
+    revenueCatEventsSnap,
+    commentedElsewhereSnap,
+    reactedElsewhereSnap,
   ] = await Promise.all([
     db.collection("users").doc(uid).get(),
     db.collection("users").doc(uid).collection("private").doc("pii").get(),
@@ -111,6 +114,19 @@ export const exportUserData = onCall(async (request) => {
     // blockerId == auth.uid); who blocked the caller isn't otherwise
     // exposed to them today, so this export doesn't add a new way to see it.
     db.collection("blocked_users").where("blockerId", "==", uid).get(),
+    // MEDIUM/RODO fix (independent audit round 8): revenuecat_processed_events
+    // (revenueCatWebhook.ts's per-event dedup record, carrying this uid) is
+    // deleted by deleteUserAccount.ts but was missing from this export, same
+    // gap as every collection above it.
+    db.collection("revenuecat_processed_events").where("uid", "==", uid).get(),
+    // RODO fix (independent audit round 8): `posts` above only covers posts
+    // this user themselves AUTHORED -- comments/reactions left on OTHER
+    // users' posts were never included, despite being personal data about
+    // this user (what they wrote, what they reacted to). commentAuthorIds/
+    // reactorIds (see firestore.rules' isValidCommentAuthorIds and
+    // awardReactionXp.ts) index which posts to even look at.
+    db.collection("posts").where("commentAuthorIds", "array-contains", uid).get(),
+    db.collection("posts").where("reactorIds", "array-contains", uid).get(),
   ]);
 
   // A duel the user's on either side of should appear once, not duplicated
@@ -119,6 +135,29 @@ export const exportUserData = onCall(async (request) => {
   const duelsById = new Map<string, Record<string, unknown>>();
   for (const d of mapDocs(duelsAsPlayer1Snap)) duelsById.set(d.id as string, d);
   for (const d of mapDocs(duelsAsPlayer2Snap)) duelsById.set(d.id as string, d);
+
+  // Own posts already appear in `posts` above -- exclude them here to avoid
+  // duplicating the same comment/reaction data under two different keys.
+  // Only this user's OWN comment entries (not the whole post/other people's
+  // comments) are surfaced, matching this export's scope everywhere else:
+  // the caller's own data, not a copy of someone else's document.
+  const commentsOnOtherPosts = commentedElsewhereSnap.docs
+    .filter((d) => d.data().authorId !== uid)
+    .flatMap((d) => {
+      const comments = Array.isArray(d.data().comments) ? d.data().comments : [];
+      return comments
+        .filter((c: Record<string, unknown>) => c?.authorId === uid)
+        .map((c: Record<string, unknown>) => ({ postId: d.id, ...(serialize(c) as Record<string, unknown>) }));
+    });
+
+  const reactionsOnOtherPosts = reactedElsewhereSnap.docs
+    .filter((d) => d.data().authorId !== uid)
+    .flatMap((d) => {
+      const reactions: Record<string, unknown> = d.data().reactions || {};
+      return Object.keys(reactions)
+        .filter((type) => Array.isArray(reactions[type]) && (reactions[type] as string[]).includes(uid))
+        .map((reactionType) => ({ postId: d.id, reactionType }));
+    });
 
   return {
     exportedAt: new Date().toISOString(),
@@ -141,5 +180,8 @@ export const exportUserData = onCall(async (request) => {
     reactedPosts: mapDocs(reactedPostsSnap),
     rateLimits: mapDoc(rateLimitsSnap),
     blockedUsers: mapDocs(blockedUsersSnap),
+    revenueCatProcessedEvents: mapDocs(revenueCatEventsSnap),
+    commentsOnOtherPosts,
+    reactionsOnOtherPosts,
   };
 });

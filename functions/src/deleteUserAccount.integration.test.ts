@@ -132,6 +132,22 @@ describe("audit finding #23 -- deleteUserAccount releases the nicknames/{nicknam
 
     await expect(deleteUserAccount.run(callableRequest(uid))).resolves.toEqual({ success: true });
   });
+
+  it("independent audit round 8 -- releases an orphaned reservation (no users/{uid} doc ever existed) by querying nicknames directly by uid", async () => {
+    const uid = freshId("user");
+    const nicknameLower = freshId("nick").toLowerCase();
+    // This is the actual squatting-DoS scenario: a nickname was reserved
+    // (App.tsx's reserveNickname, the first step of registration) but
+    // registration was abandoned before users/{uid} was ever created --
+    // the old lookup (users/{uid}.nicknameLowercase) had nothing to read,
+    // so it never found this reservation at all.
+    await db.collection("nicknames").doc(nicknameLower).set({ uid, createdAt: new Date().toISOString() });
+
+    await deleteUserAccount.run(callableRequest(uid));
+
+    const nicknameSnap = await db.collection("nicknames").doc(nicknameLower).get();
+    expect(nicknameSnap.exists).toBe(false);
+  });
 });
 
 describe("independent review, 2026-09-07 -- deleteUserAccount resolves in-progress duels instead of leaving the survivor stuck", () => {
@@ -280,5 +296,105 @@ describe("independent audit round 7 -- deleteUserAccount cleans up blocked_users
 
     const snap = await db.collection("blocked_users").doc(`block_${a}_${b}`).get();
     expect(snap.exists).toBe(true);
+  });
+});
+
+describe("RODO fix, independent audit round 8 -- deleteUserAccount scrubs comments/reactions left on OTHER users' posts", () => {
+  it("removes the deleted user's own comment from someone else's post, keeping others' comments intact", async () => {
+    const uid = freshId("user");
+    const authorId = freshId("author");
+    await db.collection("users").doc(uid).set({ name: "Deleted User", level: 1, xp: 0 });
+    await db.collection("users").doc(authorId).set({ name: "Post Author", level: 1, xp: 0 });
+    const postRef = await db.collection("posts").add({
+      authorId,
+      content: "post",
+      comments: [
+        { id: "c1", authorId, authorName: "Post Author", content: "own comment" },
+        { id: "c2", authorId: uid, authorName: "Deleted User", content: "this should be scrubbed" },
+      ],
+      commentsCount: 2,
+      commentAuthorIds: [authorId, uid],
+      reactions: {},
+      likes: 0,
+    });
+
+    await deleteUserAccount.run(callableRequest(uid));
+
+    const snap = await postRef.get();
+    const data = snap.data()!;
+    expect(data.comments).toHaveLength(1);
+    expect(data.comments[0].id).toBe("c1");
+    expect(data.commentsCount).toBe(1);
+    expect(data.commentAuthorIds).not.toContain(uid);
+  });
+
+  it("removes the deleted user's uid from every reaction-type array on someone else's post", async () => {
+    const uid = freshId("user");
+    const authorId = freshId("author");
+    const otherReactor = freshId("other-reactor");
+    await db.collection("users").doc(uid).set({ name: "Deleted User", level: 1, xp: 0 });
+    await db.collection("users").doc(authorId).set({ name: "Post Author", level: 1, xp: 0 });
+    const postRef = await db.collection("posts").add({
+      authorId,
+      content: "post",
+      comments: [],
+      commentsCount: 0,
+      reactions: { like: [uid, otherReactor], great: [uid] },
+      likes: 3,
+      reactorIds: [uid, otherReactor],
+    });
+
+    await deleteUserAccount.run(callableRequest(uid));
+
+    const snap = await postRef.get();
+    const data = snap.data()!;
+    expect(data.reactions.like).toEqual([otherReactor]);
+    expect(data.reactions.great).toEqual([]);
+    expect(data.likes).toBe(1);
+    expect(data.reactorIds).not.toContain(uid);
+  });
+
+  it("does not touch a post the deleted user themselves authored (deleted wholesale separately)", async () => {
+    const uid = freshId("user");
+    await db.collection("users").doc(uid).set({ name: "Deleted User", level: 1, xp: 0 });
+    const postRef = await db.collection("posts").add({
+      authorId: uid,
+      content: "my own post",
+      comments: [{ id: "c1", authorId: uid, authorName: "Deleted User", content: "self comment" }],
+      commentsCount: 1,
+      commentAuthorIds: [uid],
+      reactions: {},
+      likes: 0,
+    });
+
+    await deleteUserAccount.run(callableRequest(uid));
+
+    const snap = await postRef.get();
+    expect(snap.exists).toBe(false);
+  });
+
+  it("leaves an unrelated post the deleted user never touched completely untouched", async () => {
+    const uid = freshId("user");
+    const authorId = freshId("author");
+    const otherCommenter = freshId("other-commenter");
+    await db.collection("users").doc(uid).set({ name: "Deleted User", level: 1, xp: 0 });
+    await db.collection("users").doc(authorId).set({ name: "Post Author", level: 1, xp: 0 });
+    const postRef = await db.collection("posts").add({
+      authorId,
+      content: "post",
+      comments: [{ id: "c1", authorId: otherCommenter, authorName: "Other", content: "hi" }],
+      commentsCount: 1,
+      commentAuthorIds: [otherCommenter],
+      reactions: { like: [otherCommenter] },
+      likes: 1,
+      reactorIds: [otherCommenter],
+    });
+
+    await deleteUserAccount.run(callableRequest(uid));
+
+    const snap = await postRef.get();
+    const data = snap.data()!;
+    expect(data.comments).toHaveLength(1);
+    expect(data.reactions.like).toEqual([otherCommenter]);
   });
 });

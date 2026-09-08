@@ -139,3 +139,73 @@ describe("exportUserData -- blockedUsers (independent audit round 7)", () => {
     expect(result.blockedUsers).toEqual([]);
   });
 });
+
+describe("RODO fix, independent audit round 8 -- comments/reactions left on OTHER users' posts", () => {
+  it("includes only the caller's own comment (not other people's) from someone else's post", async () => {
+    const uid = freshId("user");
+    const authorId = freshId("author");
+    await db.collection("users").doc(uid).set({ name: "Test User", level: 1, xp: 0 });
+    const postRef = await db.collection("posts").add({
+      authorId,
+      content: "post",
+      comments: [
+        { id: "c1", authorId, authorName: "Post Author", content: "not mine" },
+        { id: "c2", authorId: uid, authorName: "Test User", content: "my own comment" },
+      ],
+      commentAuthorIds: [authorId, uid],
+      reactions: {},
+    });
+
+    const result = await exportUserData.run(callableRequest(uid));
+
+    const comments = result.commentsOnOtherPosts as Array<{ postId: string; id: string; authorId: string }>;
+    expect(comments).toHaveLength(1);
+    expect(comments[0].postId).toBe(postRef.id);
+    expect(comments[0].id).toBe("c2");
+  });
+
+  it("includes which posts/reaction types the caller reacted to on someone else's post", async () => {
+    const uid = freshId("user");
+    const authorId = freshId("author");
+    await db.collection("users").doc(uid).set({ name: "Test User", level: 1, xp: 0 });
+    const postRef = await db.collection("posts").add({
+      authorId,
+      content: "post",
+      comments: [],
+      reactions: { like: [uid], great: ["someone-else"] },
+      reactorIds: [uid, "someone-else"],
+    });
+
+    const result = await exportUserData.run(callableRequest(uid));
+
+    const reactions = result.reactionsOnOtherPosts as Array<{ postId: string; reactionType: string }>;
+    expect(reactions).toEqual([{ postId: postRef.id, reactionType: "like" }]);
+  });
+
+  it("excludes the caller's own authored posts (already covered by `posts`) and unrelated posts", async () => {
+    const uid = freshId("user");
+    await db.collection("users").doc(uid).set({ name: "Test User", level: 1, xp: 0 });
+    // Own post the caller also "commented"/"reacted" on -- must not be
+    // duplicated into commentsOnOtherPosts/reactionsOnOtherPosts.
+    await db.collection("posts").add({
+      authorId: uid,
+      content: "my post",
+      comments: [{ id: "c1", authorId: uid, authorName: "Test User", content: "self comment" }],
+      commentAuthorIds: [uid],
+      reactions: { like: [uid] },
+      reactorIds: [uid],
+    });
+    // Unrelated post the caller never touched.
+    await db.collection("posts").add({
+      authorId: freshId("other-author"),
+      content: "unrelated",
+      comments: [],
+      reactions: {},
+    });
+
+    const result = await exportUserData.run(callableRequest(uid));
+
+    expect(result.commentsOnOtherPosts).toEqual([]);
+    expect(result.reactionsOnOtherPosts).toEqual([]);
+  });
+});

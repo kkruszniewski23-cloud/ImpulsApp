@@ -47,8 +47,23 @@ function checkIpRateLimit(ip: string): boolean {
  * validation and a per-IP rate limit (audit finding #35) are the abuse
  * guards.
  */
+// MEDIUM fix (independent audit round 8): the fallback used to take the raw,
+// unstripped x-forwarded-for header value as-is (not even split on comma) --
+// entirely client-controlled, so a script could reset its own rate-limit
+// bucket on every single call just by varying that one header, defeating the
+// limiter completely. Cloud Functions v2 sits behind exactly one trusted
+// hop (Google Front End), the same shape server.ts's own `trust proxy: 1`
+// fix (audit finding #8) already accounts for -- GFE appends the real
+// client IP as the LAST entry of the header; anything a client prepends
+// ahead of that is untrusted and must be ignored, not just concatenated in.
+function clientIpFromForwardedFor(header: unknown): string {
+  if (typeof header !== "string" || !header.trim()) return "unknown";
+  const hops = header.split(",").map((h) => h.trim()).filter(Boolean);
+  return hops.length > 0 ? hops[hops.length - 1] : "unknown";
+}
+
 export const checkNicknameAvailable = onCall(async (request) => {
-  const ip = request.rawRequest.ip || (request.rawRequest.headers["x-forwarded-for"] as string) || "unknown";
+  const ip = request.rawRequest.ip || clientIpFromForwardedFor(request.rawRequest.headers["x-forwarded-for"]);
   if (!checkIpRateLimit(ip)) {
     throw new HttpsError("resource-exhausted", "Zbyt wiele zapytań. Spróbuj ponownie za chwilę.");
   }

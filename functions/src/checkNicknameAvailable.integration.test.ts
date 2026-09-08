@@ -86,3 +86,37 @@ describe("checkNicknameAvailable -- per-IP rate limit (audit finding #35)", () =
     await expect(checkNicknameAvailable.run(callableRequest(123, ip))).rejects.toThrow(/Nickname jest wymagany/);
   });
 });
+
+// independent audit round 8: when rawRequest.ip is falsy, the fallback used
+// to key the rate limiter by the RAW x-forwarded-for header string -- a
+// script could reset its own budget on every call just by varying that
+// header. Fixed to parse it and use only the last (GFE-appended, trusted)
+// hop, same shape as server.ts's own trust-proxy fix.
+function forwardedForRequest(nickname: unknown, forwardedFor: string): CallableRequest<{ nickname: unknown }> {
+  return {
+    data: { nickname },
+    auth: undefined,
+    rawRequest: { ip: undefined, headers: { "x-forwarded-for": forwardedFor } } as any,
+    acceptsStreaming: false,
+  } as CallableRequest<{ nickname: unknown }>;
+}
+
+describe("checkNicknameAvailable -- x-forwarded-for fallback IP parsing (independent audit round 8)", () => {
+  it("still enforces the cap when a script varies a spoofed prefix on every call, since only the last hop is trusted", async () => {
+    const realClientIp = freshId("real-client");
+
+    for (let i = 0; i < 20; i++) {
+      // Each call claims a DIFFERENT forged first hop, but the same real
+      // (trusted) last hop -- the old raw-string behavior would have treated
+      // each of these as a distinct IP with its own fresh budget.
+      const result = await checkNicknameAvailable.run(
+        forwardedForRequest(freshNickname(`ff${i}`), `1.2.3.${i}, ${realClientIp}`)
+      );
+      expect(result.available).toBe(true);
+    }
+
+    await expect(
+      checkNicknameAvailable.run(forwardedForRequest(freshNickname("ff21"), `9.9.9.9, ${realClientIp}`))
+    ).rejects.toThrow(/Zbyt wiele zapytań/);
+  });
+});

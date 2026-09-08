@@ -554,6 +554,55 @@ describe("submitDuelDay -- full submit/approve/reject cycle and payout", () => {
     ).rejects.toThrow(/już rozstrzygnięty/);
   });
 
+  it("independent audit round 8 -- allows resubmitting a rejected day (the button ActiveDuelScreen.tsx actually offers)", async () => {
+    const p1 = await seedUser();
+    const p2 = await seedUser();
+    const duel = await seedDuel({
+      status: "active",
+      phase: "ONGOING",
+      currentDay: 1,
+      durationDays: 3,
+      player1Id: p1,
+      player2Id: p2,
+      xpPool: 300,
+    });
+
+    await submitDuelDay.run(callableRequest({ duelId: duel.id, action: "submit" as const, dayNumber: 1 }, p1));
+    await submitDuelDay.run(callableRequest({ duelId: duel.id, action: "reject" as const, dayNumber: 1, rejectReason: "Nieczytelne zdjęcie" }, p2));
+
+    // The resubmit itself must succeed...
+    await submitDuelDay.run(callableRequest({ duelId: duel.id, action: "submit" as const, dayNumber: 1 }, p1));
+
+    const duelAfter = await getDuel(duel.id);
+    const myLog = (duelAfter?.player1DailyLogs as any[])?.find((l) => l.dayNumber === 1);
+    // ...and land back in review, with the stale rejection reason cleared.
+    expect(myLog?.status).toBe("submitted_for_review");
+    expect(myLog?.rejectReason).toBeUndefined();
+  });
+
+  it("still blocks re-submitting a day that was rejected and then re-rejected a second time from staying stuck forever -- approve after resubmit still works", async () => {
+    const p1 = await seedUser();
+    const p2 = await seedUser();
+    const duel = await seedDuel({
+      status: "active",
+      phase: "ONGOING",
+      currentDay: 1,
+      durationDays: 3,
+      player1Id: p1,
+      player2Id: p2,
+      xpPool: 300,
+    });
+
+    await submitDuelDay.run(callableRequest({ duelId: duel.id, action: "submit" as const, dayNumber: 1 }, p1));
+    await submitDuelDay.run(callableRequest({ duelId: duel.id, action: "reject" as const, dayNumber: 1, rejectReason: "spróbuj ponownie" }, p2));
+    await submitDuelDay.run(callableRequest({ duelId: duel.id, action: "submit" as const, dayNumber: 1 }, p1));
+    await submitDuelDay.run(callableRequest({ duelId: duel.id, action: "approve" as const, dayNumber: 1 }, p2));
+
+    const duelAfter = await getDuel(duel.id);
+    const myLog = (duelAfter?.player1DailyLogs as any[])?.find((l) => l.dayNumber === 1);
+    expect(myLog?.status).toBe("approved");
+  });
+
   it("reject requires a reason", async () => {
     const p1 = await seedUser();
     const p2 = await seedUser();
@@ -620,15 +669,40 @@ describe("submitDuelDay -- proofUrl/proofText validation (audit finding #22)", (
     ).rejects.toThrow(/nieprawidłowy format/i);
   });
 
-  it("accepts a PHOTO submission with a plausible Storage download URL", async () => {
+  it("accepts a PHOTO submission with a plausible Storage download URL for the submitter's own uid", async () => {
     const { p1, duelId } = await seedPhotoDuel();
     const result = await submitDuelDay.run(
       callableRequest(
-        { duelId, action: "submit" as const, dayNumber: 1, proofUrl: "https://firebasestorage.googleapis.com/v0/b/x/o/duel-proofs%2Fu1%2Fp.jpg?alt=media" },
+        { duelId, action: "submit" as const, dayNumber: 1, proofUrl: `https://firebasestorage.googleapis.com/v0/b/x/o/duel-proofs%2F${p1}%2Fp.jpg?alt=media` },
         p1
       )
     );
     expect(result.message).toMatch(/Wysłano dowód/);
+  });
+
+  // independent audit round 8: isValidProofUrl used to accept ANY https://
+  // URL, so an arbitrary externally-hosted image (or another user's own real
+  // duel-proofs upload) passed as "proof" just as well as a genuine upload
+  // by the submitter themselves.
+  it("rejects a PHOTO submission whose proofUrl isn't hosted on Firebase Storage at all", async () => {
+    const { p1, duelId } = await seedPhotoDuel();
+    await expect(
+      submitDuelDay.run(
+        callableRequest({ duelId, action: "submit" as const, dayNumber: 1, proofUrl: "https://evil.example.com/fake-proof.jpg" }, p1)
+      )
+    ).rejects.toThrow(/nieprawidłowy format/i);
+  });
+
+  it("rejects a PHOTO submission whose proofUrl points at a DIFFERENT user's duel-proofs prefix", async () => {
+    const { p1, p2, duelId } = await seedPhotoDuel();
+    await expect(
+      submitDuelDay.run(
+        callableRequest(
+          { duelId, action: "submit" as const, dayNumber: 1, proofUrl: `https://firebasestorage.googleapis.com/v0/b/x/o/duel-proofs%2F${p2}%2Fp.jpg?alt=media` },
+          p1
+        )
+      )
+    ).rejects.toThrow(/nieprawidłowy format/i);
   });
 
   it("rejects a NOTE submission whose proofText exceeds the length cap", async () => {

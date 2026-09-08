@@ -257,6 +257,29 @@ service cloud.firestore {
         && comment.content is string && comment.content.size() <= 2000;
     }
 
+    // RODO fix (independent audit round 8): commentAuthorIds tracks every
+    // distinct uid that has ever commented on this post, so
+    // deleteUserAccount.ts/exportUserData.ts can find a deleted/exporting
+    // user's own comments left on OTHER people's posts -- previously only
+    // posts the user themselves AUTHORED were covered by either flow, so a
+    // comment (with its authorName/free-text content) left on someone
+    // else's post persisted forever after "account deletion" and never
+    // appeared in the RODO export either. Optional (a write that doesn't
+    // touch this key is unaffected), since Firestore rules can't force a
+    // client to include a field -- App.tsx's handleAddComment always sends
+    // it now, this only guards against a malformed one when it's present:
+    // it can only ever grow (old entries must survive) and must include the
+    // commenter's own uid.
+    function isValidCommentAuthorIds(newData, oldData) {
+      return !newData.diff(oldData).affectedKeys().hasAny(['commentAuthorIds'])
+        || (
+          newData.commentAuthorIds is list
+          && newData.commentAuthorIds.size() <= 2000
+          && newData.commentAuthorIds.hasAll(oldData.get('commentAuthorIds', []))
+          && newData.commentAuthorIds.hasAny([request.auth.uid])
+        );
+    }
+
     function isValidSmartGoal(data) {
       // hasOnly() added (independent review, 2026-09-07): shared between
       // create and the update rule below (both validate the full resulting
@@ -458,12 +481,35 @@ service cloud.firestore {
     // rejected outright, with no window for both to succeed.
     match /nicknames/{nicknameLower} {
       allow get: if isSignedIn();
-      allow create: if isSignedIn() && isValidId(nicknameLower)
-                    && request.resource.data.keys().hasOnly(['uid', 'createdAt'])
-                    && request.resource.data.uid == request.auth.uid
-                    && request.resource.data.uid is string
-                    && request.resource.data.createdAt is string;
-      allow update, delete: if false;
+      function isValidReservation(data) {
+        return data.keys().hasOnly(['uid', 'createdAt'])
+          && data.uid == request.auth.uid
+          && data.uid is string
+          && data.createdAt == request.time;
+      }
+      allow create: if isSignedIn() && isValidId(nicknameLower) && isValidReservation(request.resource.data);
+      // Orphan takeover (independent audit round 8): this `create` rule lets
+      // any signed-in account reserve a nickname with no requirement that a
+      // matching users/{uid} doc ever gets created -- App.tsx's
+      // reserveNickname() is called as the very first step of registration,
+      // before the users/{uid} doc that would normally follow it in the
+      // same handler call. With `update`/`delete` previously denied to
+      // every client outright, an account that reserved a nickname and then
+      // abandoned registration (or was scripted purely to squat a name, at
+      // zero cost -- Firebase Auth account creation is free and instant)
+      // held that nickname forever; deleteUserAccount.ts can only release a
+      // reservation belonging to a real, completed account. Since
+      // legitimate registration always creates both docs back-to-back
+      // within one call, a reservation still standing with no matching
+      // users/{uid} doc after a generous grace period was never going to
+      // become a real account -- safe to let a new claimant take it over.
+      // `createdAt == request.time` (a real Timestamp, not the client ISO
+      // string this used to be) is what makes the expiry check below
+      // possible to express at all.
+      allow update: if isSignedIn() && isValidId(nicknameLower) && isValidReservation(request.resource.data)
+                    && !exists(/databases/$(database)/documents/users/$(resource.data.uid))
+                    && request.time > resource.data.createdAt + duration.value(1, 'h');
+      allow delete: if false;
     }
 
     // A. Users collection
@@ -713,11 +759,12 @@ service cloud.firestore {
         // rewriting an existing comment's content (its exact old value
         // would no longer be present in the new list) and dropping one
         // (hasAll would fail) while adding others to mask it.
-        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['commentsCount', 'comments'])
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['commentsCount', 'comments', 'commentAuthorIds'])
          && request.resource.data.commentsCount == resource.data.get('commentsCount', 0) + 1
          && request.resource.data.comments.size() == resource.data.get('comments', []).size() + 1
          && request.resource.data.comments.hasAll(resource.data.get('comments', []))
          && isValidAppendedComment(request.resource.data.comments[request.resource.data.comments.size() - 1])
+         && isValidCommentAuthorIds(request.resource.data, resource.data)
          // App Store release readiness review (independent audit round 7):
          // blocked_users was introduced to cover "posts, comments, friend
          // requests and duels" per its own header comment, but comments
@@ -726,7 +773,32 @@ service cloud.firestore {
          // everyone else who can see that post, defeating the feature for
          // its most obvious contact vector.
          && !isBlocked(request.auth.uid, resource.data.authorId)
-         && !isBlocked(resource.data.authorId, request.auth.uid))
+         && !isBlocked(resource.data.authorId, request.auth.uid)
+         // Visibility/audience check added (independent audit round 8):
+         // this branch validated the comment's own shape but never checked
+         // whether the caller could actually SEE this post at all -- only
+         // the `get`/`list` rules above did. A user removed as a friend (or
+         // a post later toggled to private) has their audience-array access
+         // correctly revoked for reads, but a cached postId from before
+         // that (a browser history entry, a shared link, a stale client
+         // still holding the doc) could still be used to append a comment
+         // to a post the caller can no longer legitimately view, visible to
+         // everyone else who still can. Mirrors the exact same condition
+         // the `get` rule above uses.
+         && (resource.data.visibility == 'public'
+             || resource.data.authorId == request.auth.uid
+             || resource.data.get('audience', []).hasAny([request.auth.uid]))
+         // Rate limit added (independent audit round 8, mirrors App.tsx's
+         // rate_limits/{uid}.lastCommentAt batch write): every other create/
+         // append path in this file (posts-create 10s, notifications 3s,
+         // reports 5s, friend_requests 5s) has a passesRateLimit() call --
+         // this one never did. Commenting on someone ELSE's post indirectly
+         // got throttled by createNotification's own 3s lastNotificationAt
+         // cooldown, but commenting on one's OWN post never reaches
+         // createNotification at all (no recipient to notify), leaving that
+         // one specific path with zero throttling for unlimited
+         // comments-array appends to a single document.
+         && passesRateLimit('lastCommentAt', duration.value(3, 's')))
       );
 
       // Was `if isSignedIn() && isValidId(postId)` -- no authorId check at
@@ -1165,29 +1237,58 @@ service cloud.firestore {
       // the fact.
       // 'lastDuelCreatedAt' added (independent review, 6th audit round):
       // duelActions.ts's createDuel now stamps a creation-cooldown on this
-      // same doc (it was the last write path in the codebase with no rate
-      // limit at all). It's an Admin-SDK `new Date().toISOString()` string,
-      // not a client serverTimestamp() sentinel, so it gets an `is string`
-      // check like the pomodoro/challenge day fields, not the
-      // `== request.time` check used for the client-written lastXxxAt
-      // fields above.
-      allow create, update: if isOwner(uid)
-                    && request.resource.data.keys().hasOnly([
-                      'lastNotificationAt', 'lastPostAt', 'lastDeletionFeedbackAt', 'lastReportAt', 'lastFriendRequestAt',
-                      'pomodoroSessionsAwardedDay', 'pomodoroSessionsAwardedCount',
-                      'challengeCompletionsAwardedDay', 'challengeCompletionsAwardedCount',
-                      'lastDuelCreatedAt'
-                    ])
-                    && (!request.resource.data.keys().hasAny(['lastNotificationAt']) || request.resource.data.lastNotificationAt == request.time)
-                    && (!request.resource.data.keys().hasAny(['lastPostAt']) || request.resource.data.lastPostAt == request.time)
-                    && (!request.resource.data.keys().hasAny(['lastDeletionFeedbackAt']) || request.resource.data.lastDeletionFeedbackAt == request.time)
-                    && (!request.resource.data.keys().hasAny(['lastReportAt']) || request.resource.data.lastReportAt == request.time)
-                    && (!request.resource.data.keys().hasAny(['lastFriendRequestAt']) || request.resource.data.lastFriendRequestAt == request.time)
-                    && (!request.resource.data.keys().hasAny(['pomodoroSessionsAwardedDay']) || request.resource.data.pomodoroSessionsAwardedDay is string)
-                    && (!request.resource.data.keys().hasAny(['pomodoroSessionsAwardedCount']) || request.resource.data.pomodoroSessionsAwardedCount is int)
-                    && (!request.resource.data.keys().hasAny(['challengeCompletionsAwardedDay']) || request.resource.data.challengeCompletionsAwardedDay is string)
-                    && (!request.resource.data.keys().hasAny(['challengeCompletionsAwardedCount']) || request.resource.data.challengeCompletionsAwardedCount is int)
-                    && (!request.resource.data.keys().hasAny(['lastDuelCreatedAt']) || request.resource.data.lastDuelCreatedAt is string);
+      // same doc.
+      //
+      // CRITICAL fix (independent review, 8th audit round): the five
+      // economy-relevant fields below (pomodoroSessionsAwardedDay/Count,
+      // challengeCompletionsAwardedDay/Count, lastDuelCreatedAt) used to be
+      // in the CLIENT-writable key set above, only type-checked ('is
+      // string'/'is int'), never value-constrained. Firestore rules
+      // evaluate against the full RESULTING document, so once an
+      // Admin-SDK write (awardRewardXp.ts/completeChallenge.ts/
+      // duelActions.ts, which bypass rules entirely) had ever set these,
+      // they'd already have to be in the allowlist just for the client's
+      // own unrelated writes (a post, a notification) to keep merging
+      // successfully -- but that also meant a client could directly
+      // `setDoc(doc(db,'rate_limits',uid), {challengeCompletionsAwardedCount:
+      // 0, challengeCompletionsAwardedDay: today}, {merge:true})` and reset
+      // its own daily challenge-completion/pomodoro caps, or backdate
+      // lastDuelCreatedAt to defeat the duel-creation cooldown -- unlimited
+      // XP farming and a duel-spam harassment vector, with no test
+      // covering it.
+      //
+      // Fix: switched from a single combined `allow create, update` with a
+      // full-document hasOnly() to separate `create`/`update` rules using
+      // request.resource.data.diff(resource.data).affectedKeys().hasOnly()
+      // for update (the same pattern users/{userId} already uses, and the
+      // exact fix a 6th-round comment on this same block said would have
+      // made it "immune to this class of bug entirely") -- the diff only
+      // contains fields this specific write is actually CHANGING, so the
+      // five economy fields can be dropped from the client-allowed set
+      // while still being safely present-but-unchanged in the merged
+      // result of every other client write. `create` is split out
+      // separately because resource.data isn't safe to dereference before
+      // the document exists; on a genuine first-ever create no Admin-SDK
+      // economy field could be present yet, so a plain hasOnly() on
+      // request.resource.data.keys() is already correctly restrictive
+      // there without needing diff() at all.
+      function isValidClientRateLimitFields(data) {
+        return data.hasOnly(['lastNotificationAt', 'lastPostAt', 'lastDeletionFeedbackAt', 'lastReportAt', 'lastFriendRequestAt', 'lastCommentAt'])
+          && (!data.hasAny(['lastNotificationAt']) || request.resource.data.lastNotificationAt == request.time)
+          && (!data.hasAny(['lastPostAt']) || request.resource.data.lastPostAt == request.time)
+          && (!data.hasAny(['lastDeletionFeedbackAt']) || request.resource.data.lastDeletionFeedbackAt == request.time)
+          && (!data.hasAny(['lastReportAt']) || request.resource.data.lastReportAt == request.time)
+          && (!data.hasAny(['lastFriendRequestAt']) || request.resource.data.lastFriendRequestAt == request.time)
+          // MEDIUM fix (independent audit round 8): posts' Tier 2
+          // comment-append branch had no rate limit at all -- commenting on
+          // one's OWN post never reaches createNotification (no recipient
+          // to notify), so it was the one write path in this whole schema
+          // with zero throttling, letting a script append unlimited
+          // comments to a single post it owns.
+          && (!data.hasAny(['lastCommentAt']) || request.resource.data.lastCommentAt == request.time);
+      }
+      allow create: if isOwner(uid) && isValidClientRateLimitFields(request.resource.data.keys());
+      allow update: if isOwner(uid) && isValidClientRateLimitFields(request.resource.data.diff(resource.data).affectedKeys());
     }
   }
 }

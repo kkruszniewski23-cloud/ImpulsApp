@@ -36,8 +36,25 @@ const MAX_DUEL_STAKE = 1000000; // mirrors firestore.rules isValidDuel's xpPool 
 const MAX_PROOF_URL_LENGTH = 2000;
 const MAX_PROOF_TEXT_LENGTH = 1000;
 
-function isValidProofUrl(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= MAX_PROOF_URL_LENGTH && value.startsWith("https://");
+// MEDIUM fix (independent audit round 8): the https:// prefix check alone
+// accepted ANY https URL as "proof" -- a link to an unrelated image hosted
+// anywhere on the internet passed just as well as a real upload, defeating
+// the whole point of photo verification. A genuine proof photo is always a
+// Firebase Storage download URL for THIS submitter's own
+// duel-proofs/{uid}/ prefix (see ActiveDuelScreen.tsx's upload path, and
+// storage.rules' matching owner-write scope) -- checking the host and path
+// closes off submitting an arbitrary external image as if it were proof.
+function isValidProofUrl(value: unknown, uid: string): value is string {
+  if (typeof value !== "string" || value.length === 0 || value.length > MAX_PROOF_URL_LENGTH) return false;
+  if (!value.startsWith("https://")) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return false;
+  }
+  if (parsed.hostname !== "firebasestorage.googleapis.com") return false;
+  return parsed.pathname.includes(`/o/duel-proofs%2F${uid}%2F`);
 }
 
 function isValidProofText(value: unknown): value is string {
@@ -135,7 +152,7 @@ export const createDuel = onCall(async (request) => {
     const now = new Date();
     const nowIso = now.toISOString();
     const resolvedDurationDays = Math.max(1, Math.floor(Number(data.durationDays) || 7));
-    const physicalStake = (data.physicalStake || "").trim() || "Duma i chwała";
+    const physicalStake = (data.physicalStake || "").trim().slice(0, 200) || "Duma i chwała";
 
     tx.set(limitRef, { lastDuelCreatedAt: nowIso }, { merge: true });
     tx.update(p1Ref, applyXpDelta(p1, -stakeXp, now));
@@ -479,12 +496,24 @@ export const submitDuelDay = onCall(async (request) => {
         if (phase === "COMPLETED") throw new HttpsError("failed-precondition", "Ten pojedynek już się zakończył.");
         // audit (independent review, 2026-09-07): unlike approve/reject,
         // this had no guard on the day's current status -- a player could
-        // re-submit one of their OWN already-approved (or rejected/missed)
-        // days, flipping a finalized day back to "submitted_for_review" and
-        // forcing another opponent-approval round. A day is only ever
-        // submittable while still pending.
+        // re-submit one of their OWN already-approved (or missed) days,
+        // flipping a finalized day back to "submitted_for_review" and
+        // forcing another opponent-approval round.
+        //
+        // 'rejected' explicitly allowed to resubmit (independent audit
+        // round 8): the original fix above blocked ANY non-'pending'
+        // status, including 'rejected' -- but ActiveDuelScreen.tsx's own
+        // UI offers and labels a "Zgłoś ponownie do weryfikacji" (resubmit
+        // for review) button specifically when status === 'rejected',
+        // letting the player re-upload proof and press it. That call
+        // always threw "Ten dzień został już rozstrzygnięty...", making a
+        // rejected day a silent, permanent loss with a UI that promised
+        // otherwise -- the only real recourse was report_dispute to a
+        // human admin. 'approved'/'missed'/'submitted_for_review' stay
+        // blocked: those are either genuinely final, or already awaiting
+        // the opponent's own decision.
         const currentStatus = myLogs.find((l) => l.dayNumber === dayNumber)?.status;
-        if (currentStatus && currentStatus !== "pending") {
+        if (currentStatus && currentStatus !== "pending" && currentStatus !== "rejected") {
           throw new HttpsError("failed-precondition", "Ten dzień został już rozstrzygnięty i nie można go zgłosić ponownie.");
         }
         if (duel.startedAt) {
@@ -495,7 +524,7 @@ export const submitDuelDay = onCall(async (request) => {
           }
         }
         const verificationType = (duel.verificationType || "HONOR").toUpperCase();
-        if (verificationType === "PHOTO" && !isValidProofUrl(data.proofUrl)) {
+        if (verificationType === "PHOTO" && !isValidProofUrl(data.proofUrl, uid)) {
           throw new HttpsError("invalid-argument", "Brak zdjęcia potwierdzającego lub nieprawidłowy format.");
         }
         if (verificationType === "NOTE" && !isValidProofText(data.proofText)) {

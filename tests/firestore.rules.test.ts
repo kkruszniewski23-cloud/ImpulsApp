@@ -344,6 +344,45 @@ describe("audit C8 -- Tier 2 post update (likes/comments/reactions) had no valid
     );
   });
 
+  it("independent audit round 8 -- rejects a comment on a private post the caller isn't the author of or in the audience of", async () => {
+    await seedPost("post-1", { authorId: USER_A, visibility: "private", audience: [USER_A], comments: [], commentsCount: 0 });
+    await assertFails(
+      asUser(USER_B)
+        .collection("posts")
+        .doc("post-1")
+        .update({
+          commentsCount: 1,
+          comments: [{ id: "c1", authorId: USER_B, authorName: "User B", content: "hi" }],
+        })
+    );
+  });
+
+  it("independent audit round 8 -- rejects a comment on a friends-only post after the caller was removed from its audience", async () => {
+    await seedPost("post-1", { authorId: USER_A, visibility: "friends", audience: [USER_A], comments: [], commentsCount: 0 });
+    await assertFails(
+      asUser(USER_B)
+        .collection("posts")
+        .doc("post-1")
+        .update({
+          commentsCount: 1,
+          comments: [{ id: "c1", authorId: USER_B, authorName: "User B", content: "hi" }],
+        })
+    );
+  });
+
+  it("independent audit round 8 -- still allows a comment on a friends-only post while the caller is in the audience", async () => {
+    await seedPost("post-1", { authorId: USER_A, visibility: "friends", audience: [USER_A, USER_B], comments: [], commentsCount: 0 });
+    await assertSucceeds(
+      asUser(USER_B)
+        .collection("posts")
+        .doc("post-1")
+        .update({
+          commentsCount: 1,
+          comments: [{ id: "c1", authorId: USER_B, authorName: "User B", content: "hi" }],
+        })
+    );
+  });
+
   // audit (post-merge review finding #15): App.tsx's handleAddComment used
   // to build this update by reading the post, splicing a new element onto
   // its `comments` array client-side, then writing the whole reconstructed
@@ -399,6 +438,119 @@ describe("audit C8 -- Tier 2 post update (likes/comments/reactions) had no valid
     expect(finalDoc?.commentsCount).toBe(2);
     expect(finalComments).toHaveLength(2);
     expect(finalComments?.map((c) => c.id)).toEqual(["c1", "c2"]);
+  });
+
+  // independent audit round 8: this branch had no passesRateLimit() call at
+  // all, unlike every other create/append path in this file -- see this
+  // block's own comment on the rule for why commenting on one's OWN post
+  // specifically was the one path with zero throttling (createNotification
+  // never runs for a self-comment, so its own lastNotificationAt cooldown
+  // never kicked in either).
+  it("blocks a second comment-append within the 3s lastCommentAt cooldown", async () => {
+    await seedPost("post-1", { authorId: USER_A, comments: [], commentsCount: 0 });
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("rate_limits").doc(USER_B).set({ lastCommentAt: new Date() });
+    });
+    await assertFails(
+      asUser(USER_B)
+        .collection("posts")
+        .doc("post-1")
+        .update({
+          commentsCount: 1,
+          comments: [{ id: "c1", authorId: USER_B, authorName: "User B", content: "hi" }],
+        })
+    );
+  });
+
+  it("allows a comment-append once the lastCommentAt cooldown has passed", async () => {
+    await seedPost("post-1", { authorId: USER_A, comments: [], commentsCount: 0 });
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("rate_limits").doc(USER_B).set({ lastCommentAt: new Date(Date.now() - 10000) });
+    });
+    await assertSucceeds(
+      asUser(USER_B)
+        .collection("posts")
+        .doc("post-1")
+        .update({
+          commentsCount: 1,
+          comments: [{ id: "c1", authorId: USER_B, authorName: "User B", content: "hi" }],
+        })
+    );
+  });
+
+  it("blocks commenting on one's OWN post within the cooldown too (the specific gap this round closed)", async () => {
+    await seedPost("post-1", { authorId: USER_A, comments: [], commentsCount: 0 });
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("rate_limits").doc(USER_A).set({ lastCommentAt: new Date() });
+    });
+    await assertFails(
+      asUser(USER_A)
+        .collection("posts")
+        .doc("post-1")
+        .update({
+          commentsCount: 1,
+          comments: [{ id: "c1", authorId: USER_A, authorName: "User A", content: "hi" }],
+        })
+    );
+  });
+
+  // RODO fix (independent audit round 8): commentAuthorIds indexes which
+  // posts to scrub/export a deleted/exporting user's own comments from --
+  // see firestore.rules' isValidCommentAuthorIds and this describe block's
+  // own comment on the rule.
+  it("allows appending a comment together with a commentAuthorIds arrayUnion of the caller", async () => {
+    await seedPost("post-1", { authorId: USER_A, comments: [], commentsCount: 0, commentAuthorIds: [] });
+    await assertSucceeds(
+      asUser(USER_B)
+        .collection("posts")
+        .doc("post-1")
+        .update({
+          commentsCount: increment(1),
+          comments: arrayUnion({ id: "c1", authorId: USER_B, authorName: "User B", content: "hi" }),
+          commentAuthorIds: arrayUnion(USER_B),
+        })
+    );
+  });
+
+  it("blocks writing commentAuthorIds without including the caller's own uid", async () => {
+    await seedPost("post-1", { authorId: USER_A, comments: [], commentsCount: 0, commentAuthorIds: [] });
+    await assertFails(
+      asUser(USER_B)
+        .collection("posts")
+        .doc("post-1")
+        .update({
+          commentsCount: 1,
+          comments: [{ id: "c1", authorId: USER_B, authorName: "User B", content: "hi" }],
+          commentAuthorIds: [USER_A],
+        })
+    );
+  });
+
+  it("blocks dropping an existing entry from commentAuthorIds while commenting", async () => {
+    await seedPost("post-1", { authorId: USER_A, comments: [], commentsCount: 0, commentAuthorIds: [USER_A] });
+    await assertFails(
+      asUser(USER_B)
+        .collection("posts")
+        .doc("post-1")
+        .update({
+          commentsCount: 1,
+          comments: [{ id: "c1", authorId: USER_B, authorName: "User B", content: "hi" }],
+          commentAuthorIds: [USER_B],
+        })
+    );
+  });
+
+  it("still allows commenting when the caller omits commentAuthorIds entirely (optional field)", async () => {
+    await seedPost("post-1", { authorId: USER_A, comments: [], commentsCount: 0 });
+    await assertSucceeds(
+      asUser(USER_B)
+        .collection("posts")
+        .doc("post-1")
+        .update({
+          commentsCount: 1,
+          comments: [{ id: "c1", authorId: USER_B, authorName: "User B", content: "hi" }],
+        })
+    );
   });
 });
 
@@ -589,6 +741,77 @@ describe("audit C16 -- write-rate-limiting for notifications/posts/deletions_fee
     });
     await assertFails(
       asUser(USER_A).collection("deletions_feedback").add({ reason: "too hard", createdAt: new Date().toISOString() })
+    );
+  });
+});
+
+describe("CRITICAL fix, independent audit round 8 -- rate_limits' Admin-SDK-only economy fields can no longer be set or reset by the client", () => {
+  it("rejects a client create seeding challengeCompletionsAwardedCount/Day on a fresh doc", async () => {
+    await assertFails(
+      asUser(USER_A).collection("rate_limits").doc(USER_A).set({
+        challengeCompletionsAwardedDay: "2026-01-01",
+        challengeCompletionsAwardedCount: 0,
+      })
+    );
+  });
+
+  it("rejects a client resetting challengeCompletionsAwardedCount on a doc that already has it (the actual XP-farming exploit)", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("rate_limits").doc(USER_A).set({
+        challengeCompletionsAwardedDay: "2026-01-01",
+        challengeCompletionsAwardedCount: 10,
+      });
+    });
+    await assertFails(
+      asUser(USER_A).collection("rate_limits").doc(USER_A).set(
+        { challengeCompletionsAwardedDay: "2026-01-01", challengeCompletionsAwardedCount: 0 },
+        { merge: true }
+      )
+    );
+  });
+
+  it("rejects a client resetting pomodoroSessionsAwardedCount on a doc that already has it", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("rate_limits").doc(USER_A).set({
+        pomodoroSessionsAwardedDay: "2026-01-01",
+        pomodoroSessionsAwardedCount: 20,
+      });
+    });
+    await assertFails(
+      asUser(USER_A).collection("rate_limits").doc(USER_A).set(
+        { pomodoroSessionsAwardedCount: 0 },
+        { merge: true }
+      )
+    );
+  });
+
+  it("rejects a client backdating lastDuelCreatedAt to defeat the duel-creation cooldown", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("rate_limits").doc(USER_A).set({
+        lastDuelCreatedAt: new Date().toISOString(),
+      });
+    });
+    await assertFails(
+      asUser(USER_A).collection("rate_limits").doc(USER_A).set(
+        { lastDuelCreatedAt: new Date(0).toISOString() },
+        { merge: true }
+      )
+    );
+  });
+
+  it("still allows a normal client write (lastPostAt) to merge cleanly on a doc that already carries Admin-SDK economy fields (the regression this fix must not reintroduce)", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("rate_limits").doc(USER_A).set({
+        challengeCompletionsAwardedDay: "2026-01-01",
+        challengeCompletionsAwardedCount: 3,
+        pomodoroSessionsAwardedDay: "2026-01-01",
+        pomodoroSessionsAwardedCount: 5,
+        lastDuelCreatedAt: new Date().toISOString(),
+      });
+    });
+    const { serverTimestamp } = await import("firebase/firestore");
+    await assertSucceeds(
+      asUser(USER_A).collection("rate_limits").doc(USER_A).set({ lastPostAt: serverTimestamp() }, { merge: true })
     );
   });
 });
@@ -1715,29 +1938,32 @@ describe("investigation (task_066fe1ac) -- the 1000-expression cap only ever hit
 
 describe("audit (post-merge review finding #12) -- nickname reservations are atomic, not just best-effort-checked", () => {
   it("allows a signed-in user to reserve a nickname for themselves", async () => {
+    const { serverTimestamp } = await import("firebase/firestore");
     await assertSucceeds(
-      asUser(USER_A).collection("nicknames").doc("kowalski").set({ uid: USER_A, createdAt: new Date().toISOString() })
+      asUser(USER_A).collection("nicknames").doc("kowalski").set({ uid: USER_A, createdAt: serverTimestamp() })
     );
   });
 
   it("blocks reserving a nickname on someone else's behalf", async () => {
+    const { serverTimestamp } = await import("firebase/firestore");
     await assertFails(
-      asUser(USER_A).collection("nicknames").doc("kowalski").set({ uid: USER_B, createdAt: new Date().toISOString() })
+      asUser(USER_A).collection("nicknames").doc("kowalski").set({ uid: USER_B, createdAt: serverTimestamp() })
     );
   });
 
-  it("blocks a second user from reserving an already-taken nickname -- the race #12 was about", async () => {
+  it("blocks a second user from reserving an already-taken (not yet expired) nickname -- the race #12 was about", async () => {
+    const { serverTimestamp } = await import("firebase/firestore");
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
-      await ctx.firestore().collection("nicknames").doc("kowalski").set({ uid: USER_A, createdAt: new Date().toISOString() });
+      await ctx.firestore().collection("nicknames").doc("kowalski").set({ uid: USER_A, createdAt: new Date() });
     });
     await assertFails(
-      asUser(USER_B).collection("nicknames").doc("kowalski").set({ uid: USER_B, createdAt: new Date().toISOString() })
+      asUser(USER_B).collection("nicknames").doc("kowalski").set({ uid: USER_B, createdAt: serverTimestamp() })
     );
   });
 
   it("blocks updating an existing reservation, even by its own owner", async () => {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
-      await ctx.firestore().collection("nicknames").doc("kowalski").set({ uid: USER_A, createdAt: new Date().toISOString() });
+      await ctx.firestore().collection("nicknames").doc("kowalski").set({ uid: USER_A, createdAt: new Date() });
     });
     await assertFails(
       asUser(USER_A).collection("nicknames").doc("kowalski").update({ uid: USER_A, createdAt: "tampered" })
@@ -1745,12 +1971,46 @@ describe("audit (post-merge review finding #12) -- nickname reservations are ato
   });
 
   it("blocks a reservation with extra fields beyond uid/createdAt", async () => {
+    const { serverTimestamp } = await import("firebase/firestore");
     await assertFails(
       asUser(USER_A).collection("nicknames").doc("kowalski").set({
         uid: USER_A,
-        createdAt: new Date().toISOString(),
+        createdAt: serverTimestamp(),
         note: "trying to sneak in an extra field",
       })
+    );
+  });
+});
+
+describe("independent audit round 8 -- an abandoned nickname reservation (no matching users/{uid} doc) becomes reclaimable after a grace period", () => {
+  it("blocks a takeover before the 1h grace period has elapsed, even with no matching users/{uid} doc", async () => {
+    const { serverTimestamp } = await import("firebase/firestore");
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("nicknames").doc("kowalski").set({ uid: USER_A, createdAt: new Date() });
+    });
+    await assertFails(
+      asUser(USER_B).collection("nicknames").doc("kowalski").set({ uid: USER_B, createdAt: serverTimestamp() })
+    );
+  });
+
+  it("blocks a takeover after the grace period if the original reserver DID complete registration", async () => {
+    const { serverTimestamp } = await import("firebase/firestore");
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("nicknames").doc("kowalski").set({ uid: USER_A, createdAt: new Date(Date.now() - 2 * 60 * 60 * 1000) });
+      await ctx.firestore().collection("users").doc(USER_A).set({ name: "User A", level: 1, xp: 0, streak: 0, completedCount: 0, nicknameLowercase: "kowalski" });
+    });
+    await assertFails(
+      asUser(USER_B).collection("nicknames").doc("kowalski").set({ uid: USER_B, createdAt: serverTimestamp() })
+    );
+  });
+
+  it("allows a takeover once the grace period has elapsed AND no matching users/{uid} doc was ever created (the actual squatting fix)", async () => {
+    const { serverTimestamp } = await import("firebase/firestore");
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("nicknames").doc("kowalski").set({ uid: USER_A, createdAt: new Date(Date.now() - 2 * 60 * 60 * 1000) });
+    });
+    await assertSucceeds(
+      asUser(USER_B).collection("nicknames").doc("kowalski").set({ uid: USER_B, createdAt: serverTimestamp() })
     );
   });
 });
@@ -1759,8 +2019,9 @@ describe("audit (independent review, 2026-09-07) -- users/{uid} create now cross
   const base = { name: "x", level: 1, xp: 0, streak: 0, completedCount: 0 };
 
   it("allows creating an account with a nicknameLowercase the caller actually reserved first", async () => {
+    const { serverTimestamp } = await import("firebase/firestore");
     await assertSucceeds(
-      asUser(USER_A).collection("nicknames").doc("kowalski").set({ uid: USER_A, createdAt: new Date().toISOString() })
+      asUser(USER_A).collection("nicknames").doc("kowalski").set({ uid: USER_A, createdAt: serverTimestamp() })
     );
     await assertSucceeds(
       asUser(USER_A).collection("users").doc(USER_A).set({ ...base, nickname: "Kowalski", nicknameLowercase: "kowalski" })
@@ -1774,8 +2035,9 @@ describe("audit (independent review, 2026-09-07) -- users/{uid} create now cross
   });
 
   it("blocks setting a nicknameLowercase someone else already reserved", async () => {
+    const { serverTimestamp } = await import("firebase/firestore");
     await assertSucceeds(
-      asUser(USER_B).collection("nicknames").doc("kowalski").set({ uid: USER_B, createdAt: new Date().toISOString() })
+      asUser(USER_B).collection("nicknames").doc("kowalski").set({ uid: USER_B, createdAt: serverTimestamp() })
     );
     await assertFails(
       asUser(USER_A).collection("users").doc(USER_A).set({ ...base, nickname: "Kowalski", nicknameLowercase: "kowalski" })

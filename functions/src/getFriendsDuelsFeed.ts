@@ -93,7 +93,46 @@ export const getFriendsDuelsFeed = onCall(async (request) => {
     )
   );
 
-  const byId = new Map<string, FirebaseFirestore.DocumentData>();
+  // HIGH fix (independent audit round 8): this used to spread the entire
+  // raw duel document (`{ id: doc.id, ...data }`) into the response --
+  // including player1DailyLogs/player2DailyLogs, which carry proofUrl/
+  // proofText/rejectReason. firestore.rules' own `duels/{duelId}` `get`/
+  // `list` rule comment explicitly says direct client access was locked
+  // down to participants+admin BECAUSE it exposes "stakes, physicalStakes,
+  // proof photos/text, both players' daily logs" -- this Admin-SDK feed
+  // bypasses that rule entirely and was leaking exactly those fields to
+  // any FRIEND of either participant, not just the two participants
+  // themselves. DuelsScreen.tsx's friends-feed card only ever reads the
+  // fields listed below (names/avatars, title/category, stakes, status,
+  // progress percentages, winner name) -- daily logs/proof were never
+  // actually used by this feed, only accidentally exposed by it.
+  function toFeedProjection(id: string, data: FirebaseFirestore.DocumentData) {
+    return {
+      id,
+      player1Id: data.player1Id,
+      player1Name: data.player1Name,
+      player1Nickname: data.player1Nickname,
+      player1Avatar: data.player1Avatar,
+      player2Id: data.player2Id,
+      player2Name: data.player2Name,
+      player2Nickname: data.player2Nickname,
+      player2Avatar: data.player2Avatar,
+      challengeTitle: data.challengeTitle,
+      category: data.category,
+      xpPool: data.xpPool,
+      player1XpBet: data.player1XpBet,
+      player2XpBet: data.player2XpBet,
+      physicalStakes: data.physicalStakes,
+      status: data.status,
+      player1Progress: data.player1Progress,
+      player2Progress: data.player2Progress,
+      winnerName: data.winnerName,
+      updatedAt: data.updatedAt,
+      createdAt: data.createdAt,
+    };
+  }
+
+  const byId = new Map<string, ReturnType<typeof toFeedProjection>>();
   for (const [player1Snap, player2Snap] of resultsByChunk) {
     for (const doc of [...player1Snap.docs, ...player2Snap.docs]) {
       // A duel between two of the caller's own friends would otherwise be
@@ -104,7 +143,7 @@ export const getFriendsDuelsFeed = onCall(async (request) => {
       const data = doc.data();
       if (data.player1Id === uid || data.player2Id === uid) continue;
       if (blockedUids.has(data.player1Id) || blockedUids.has(data.player2Id)) continue;
-      byId.set(doc.id, { id: doc.id, ...data });
+      byId.set(doc.id, toFeedProjection(doc.id, data));
     }
   }
 

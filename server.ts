@@ -919,6 +919,13 @@ app.post("/api/send-code", async (req, res) => {
       console.error("Resend error while sending verification code:", resendError);
       Sentry.captureException(resendError);
       verificationCodes.delete(cleanEmail);
+      // MEDIUM fix (independent audit round 8): emailLastSentAt is stamped
+      // BEFORE this send attempt (below, to reserve the slot against a burst
+      // of concurrent requests for the same email) -- on a genuine send
+      // failure it must be released too, or the 60s per-email cooldown stays
+      // consumed even though nothing was actually sent, blocking a
+      // legitimate immediate retry right after a transient provider error.
+      emailLastSentAt.delete(cleanEmail);
       return res.status(500).json({ error: "Nie udało się wysłać wiadomości e-mail. Spróbuj ponownie później." });
     }
   } else if (smtpHost && smtpHost.trim() !== "") {
@@ -950,6 +957,8 @@ app.post("/api/send-code", async (req, res) => {
       console.error("SMTP error while sending verification code:", smtpError);
       Sentry.captureException(smtpError);
       verificationCodes.delete(cleanEmail);
+      // Same release as the Resend branch's catch above.
+      emailLastSentAt.delete(cleanEmail);
       return res.status(500).json({ error: "Nie udało się wysłać wiadomości e-mail. Spróbuj ponownie później." });
     }
   }
@@ -977,6 +986,7 @@ app.post("/api/send-code", async (req, res) => {
   console.error(`[AUTH-OTP] Brak skonfigurowanego dostawcy e-mail (RESEND_API_KEY/SMTP_HOST) w środowisku produkcyjnym.`);
   Sentry.captureMessage("[AUTH-OTP] No email provider configured (RESEND_API_KEY/SMTP_HOST) in production", "error");
   verificationCodes.delete(cleanEmail);
+  emailLastSentAt.delete(cleanEmail);
   return res.status(500).json({ error: "Usługa e-mail nie jest obecnie dostępna. Spróbuj ponownie później." });
 });
 

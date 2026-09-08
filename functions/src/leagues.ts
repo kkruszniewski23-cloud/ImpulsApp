@@ -65,6 +65,30 @@ export const processWeeklyLeagues = onSchedule(
       // (independent review, 2026-09-07 -- see the race comment below).
       const endingWeekKey = getWeekKey();
 
+      // MEDIUM fix (independent audit round 8): nothing stopped two full
+      // RUNS of this function from overlapping -- e.g. a manual re-trigger
+      // (Cloud Scheduler's own "Run now", or a redeploy replaying a retry)
+      // while the real scheduled run for the same week was still mid-flight.
+      // Unlike the per-user race the comment below already guards
+      // (FieldValue.increment against a live award), two full runs each
+      // read the SAME pre-reset weeklyXp independently and each decrement by
+      // that same amount, driving it negative -- increment() only protects
+      // against a concurrent AWARD, not a concurrent RESET of the same kind.
+      // A `create()` on a doc keyed by the week being closed is atomic and
+      // fails if a run for this exact week already claimed it, so a second
+      // concurrent/duplicate invocation exits immediately instead of
+      // double-processing.
+      const lockRef = db.collection("league_runs").doc(endingWeekKey);
+      try {
+        await lockRef.create({ startedAt: new Date().toISOString(), status: "running" });
+      } catch (lockErr) {
+        logger.warn(
+          `processWeeklyLeagues: a run for week ${endingWeekKey} already claimed the lock (in progress or already completed) -- skipping this concurrent/duplicate invocation.`,
+          lockErr
+        );
+        return;
+      }
+
       const groups: Record<string, LeagueMember[]> = {};
       const defaultGroup = "bronze_group_1";
       let totalUsers = 0;
@@ -211,6 +235,7 @@ export const processWeeklyLeagues = onSchedule(
         logger.info(`Committed remaining ${writeCount} writes.`);
       }
 
+      await lockRef.set({ completedAt: new Date().toISOString(), status: "completed" }, { merge: true });
       logger.info("Weekly leagues processed and reset successfully.");
     } catch (err) {
       logger.error("Error executing scheduled leagues function:", err);

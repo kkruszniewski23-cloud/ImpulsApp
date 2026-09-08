@@ -124,6 +124,21 @@ export const awardReactionXp = onCall(async (request) => {
 
     const authorId: string | undefined = post.authorId;
 
+    // Independent audit round 8: this Admin-SDK call bypasses
+    // firestore.rules' own visibility check (the `get`/`list` rules gate
+    // reads to public/author/audience-member, but nothing here re-checked
+    // that before allowing a reaction) -- a caller with a cached postId
+    // from before being removed from a "friends"-tier post's audience (or
+    // before it was toggled private) could still react to, and thereby
+    // award XP + a notification to, a post they can no longer legitimately
+    // see. Gated on `!hasReacted` for the same reason as the block check
+    // below: withdrawing an existing reaction is never new contact.
+    const audience: string[] = Array.isArray(post.audience) ? post.audience : [];
+    const canSeePost = post.visibility === "public" || authorId === uid || audience.includes(uid);
+    if (!hasReacted && !canSeePost) {
+      throw new HttpsError("permission-denied", "Nie możesz zareagować na ten wpis.");
+    }
+
     // App Store release readiness review (independent audit round 7): this
     // Admin-SDK call bypasses firestore.rules' own isBlocked() check (only
     // wired into the client-facing comment-append/friend_requests/
@@ -147,7 +162,18 @@ export const awardReactionXp = onCall(async (request) => {
     const authorRef = shouldAwardAuthor ? db.collection("users").doc(authorId!) : null;
     const authorSnap = authorRef ? await tx.get(authorRef) : null;
 
-    tx.update(postRef, { reactions: newReactions, likes });
+    // RODO fix (independent audit round 8): reactorIds tracks every uid
+    // CURRENTLY present in any reaction-type array on this post, so
+    // deleteUserAccount.ts/exportUserData.ts can find (and scrub, or
+    // export) this user's own reactions left on someone ELSE's post --
+    // previously only posts the user themselves AUTHORED were covered by
+    // either flow. Recomputed fresh from newReactions on every call (not an
+    // ever-growing arrayUnion) so it stays an accurate reflection of who
+    // currently has an active reaction, self-correcting whenever one is
+    // withdrawn by the toggle-off branch above.
+    const reactorIds = Array.from(new Set(Object.values(newReactions).flat()));
+
+    tx.update(postRef, { reactions: newReactions, likes, reactorIds });
 
     // `!hasReacted` here means "was NOT reacted before this call, so this
     // call is adding one" (see the toggle branch above). Gated on the
