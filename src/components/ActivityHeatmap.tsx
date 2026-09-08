@@ -9,6 +9,18 @@ import {} from "motion/react";
 interface ActivityHeatmapProps {
   history?: Challenge[];
   stats?: UserStats;
+  // audit (independent review, 5th audit round): AnalyticsDashboard gates
+  // this component for non-premium viewers by passing empty history/stats
+  // props -- but this component has always independently fetched the
+  // caller's own real reflections/daily_tasks straight from Firestore via
+  // auth.currentUser, entirely regardless of those props. That fetch (and
+  // the real activity it renders into the grid, tooltips, and aria-labels)
+  // bypassed the premium gate completely -- a non-premium viewer's real
+  // heatmap was only ever hidden by AnalyticsDashboard's CSS blur on top,
+  // recoverable via devtools like every other leak this round fixed. This
+  // flag makes the component itself skip that fetch, not just rely on a
+  // parent emptying two unrelated props.
+  locked?: boolean;
 }
 
 interface CompletedDayInfo {
@@ -22,7 +34,7 @@ interface CompletedDayInfo {
   category?: string;
 }
 
-export default function ActivityHeatmap({ history = [], stats: _stats }: ActivityHeatmapProps) {
+export default function ActivityHeatmap({ history = [], stats: _stats, locked = false }: ActivityHeatmapProps) {
   const [daysCount, setDaysCount] = useState<30 | 60>(60);
   const [activityData, setActivityData] = useState<Map<string, CompletedDayInfo>>(new Map());
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -69,8 +81,10 @@ export default function ActivityHeatmap({ history = [], stats: _stats }: Activit
         });
       });
 
-      // 1. Merge local history first (immediate fallback)
-      if (history && history.length > 0) {
+      // 1. Merge local history first (immediate fallback) -- skipped
+      // entirely when locked, regardless of what the caller passed in
+      // `history` (defense in depth, see the `locked` prop's comment above).
+      if (!locked && history && history.length > 0) {
         history.forEach(ch => {
           if (ch.completed && ch.completedAt) {
             try {
@@ -100,8 +114,11 @@ export default function ActivityHeatmap({ history = [], stats: _stats }: Activit
         });
       }
 
-      // 2. Fetch from Firestore if user is authenticated
-      if (auth.currentUser) {
+      // 2. Fetch from Firestore if user is authenticated -- the actual gate
+      // for the AnalyticsDashboard premium paywall (see the `locked` prop's
+      // comment above): never even requested when locked, not just hidden
+      // after the fact.
+      if (!locked && auth.currentUser) {
         const uid = auth.currentUser.uid;
 
         try {
@@ -176,7 +193,7 @@ export default function ActivityHeatmap({ history = [], stats: _stats }: Activit
     }
 
     fetchHistoricalData();
-  }, [daysCount, history]);
+  }, [daysCount, history, locked]);
 
   // Calculations for stats
   const totalDays = daysCount;

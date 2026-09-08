@@ -549,6 +549,30 @@ app.post("/api/analytics/ai-insight", requireAuth, async (req: AuthedRequest, re
     console.warn(`[GEMINI] analytics/ai-insight rate limit exceeded for uid ${req.uid}.`);
     return res.status(429).json({ error: "Zbyt wiele wygenerowanych analiz. Spróbuj ponownie za kilka minut." });
   }
+
+  // audit (independent review, 5th audit round): this endpoint had ZERO
+  // server-side plan check -- AnalyticsDashboard.tsx only disables the
+  // "refresh AI" button visually (pointer-events-none) for non-premium
+  // viewers, so any authenticated free-tier user could call this route
+  // directly (devtools/curl with their own idToken) and get the real,
+  // personalized, billable Gemini insight -- a feature explicitly sold as
+  // Premium-only -- for free, limited only by the rate limiter above, not
+  // by plan.
+  const firestore = getFirestoreInstance();
+  if (!firestore) {
+    return res.status(503).json({ error: "Usługa jest chwilowo niedostępna." });
+  }
+  try {
+    const userSnap = await firestore.collection("users").doc(req.uid!).get();
+    const isPremium = userSnap.exists && userSnap.data()?.premiumPlan === "premium";
+    if (!isPremium) {
+      return res.status(403).json({ error: "Analiza AI jest dostępna wyłącznie w planie Premium." });
+    }
+  } catch (err) {
+    console.error("[ai-insight] Failed to verify premium status:", err);
+    return res.status(503).json({ error: "Usługa jest chwilowo niedostępna." });
+  }
+
   const { name, difficulty, streak, completedCount, interests, goals, habits, categoryBreakdown } = req.body;
 
   const safeName = typeof name === "string" ? name.slice(0, 60) : "";
@@ -1050,13 +1074,24 @@ function getFirebaseAdmin() {
   return adminApp;
 }
 
+// audit (independent review, 5th audit round): this used to re-read and
+// re-JSON.parse firebase-applet-config.json synchronously on every single
+// call -- unlike getFirebaseAdmin() just above, which correctly memoizes
+// into `adminApp`. fs.readFileSync blocks Node's single event loop, and
+// per this file's own documented deployment constraint (single Cloud Run
+// instance, see the OTP state comment below), that stalls every other
+// concurrent request for its duration. The config never changes at
+// runtime, so it's cached the same way adminApp already is.
+let cachedFirestoreInstance: FirebaseFirestore.Firestore | null | undefined;
 function getFirestoreInstance() {
+  if (cachedFirestoreInstance !== undefined) return cachedFirestoreInstance;
   const appInstance = getFirebaseAdmin();
   if (!appInstance) return null;
   try {
     const config = JSON.parse(fs.readFileSync(path.join(process.cwd(), "firebase-applet-config.json"), "utf8"));
     const dbId = config.firestoreDatabaseId || "(default)";
-    return getFirestore(appInstance, dbId);
+    cachedFirestoreInstance = getFirestore(appInstance, dbId);
+    return cachedFirestoreInstance;
   } catch (err) {
     console.error("Error accessing Firestore via Admin SDK:", err);
     return null;
@@ -1255,7 +1290,14 @@ app.post("/api/password-reset", async (req, res) => {
 
     // 1. Query the users collection where nicknameLowercase equals the cleanNickname
     const usersRef = firestore.collection("users");
-    const snapshot = await usersRef.where("nicknameLowercase", "==", cleanNickname).get();
+    // audit (independent review, 5th audit round): every other identical
+    // nicknameLowercase-equality query in the codebase (checkNicknameAvailable.ts,
+    // friendsService.ts, App.tsx, CreateDuelModal.tsx) already has .limit(1)
+    // -- nicknames/{nicknameLower} reservations make this collide with more
+    // than one doc essentially impossible today, but there was never a
+    // reason for this one query alone to ask Firestore to plan for an
+    // unbounded result set.
+    const snapshot = await usersRef.where("nicknameLowercase", "==", cleanNickname).limit(1).get();
 
     // audit (independent review, 2026-09-07): always follow up with a
     // second Firestore read, even for an unknown nickname (a throwaway

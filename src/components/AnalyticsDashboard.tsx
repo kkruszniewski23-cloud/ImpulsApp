@@ -467,7 +467,7 @@ export default function AnalyticsDashboard({
       </div>
 
       {/* SECTION B: KALENDARZ KONSEKWENCJI (REAL HEATMAP) */}
-      <ActivityHeatmap history={isPremium ? history : []} stats={isPremium ? stats : undefined} />
+      <ActivityHeatmap history={isPremium ? history : []} stats={isPremium ? stats : undefined} locked={!isPremium} />
 
       {/* TWO-COLUMN LOWER DASHBOARD GRID */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

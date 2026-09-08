@@ -215,31 +215,48 @@ function LeagueScreen({ user, stats: _stats, onUpdateUserStats: _onUpdateUserSta
       (error) => {
         console.error("Firestore leagues onSnapshot error:", error);
         
-        // Falling back to a non-composite query in case index is not ready yet
+        // Falling back to a non-composite query in case index is not ready yet.
+        // audit (independent review, 5th audit round): this had no limit()
+        // clause at all -- firestore.rules' users `list` rule caps
+        // request.query.limit <= 50 (added a round after this fallback was
+        // written), so a query with no limit at all fails that check
+        // outright. Combined with this onSnapshot call having no error
+        // handler, the fallback -- which exists specifically to degrade
+        // gracefully when the primary composite-index query fails -- itself
+        // failed permission-denied every time, silently, leaving `loading`
+        // true forever with no visible error.
         const fallbackQuery = query(
           usersRef,
-          where("leagueGroupId", "==", myGroupId)
+          where("leagueGroupId", "==", myGroupId),
+          limit(50)
         );
-        unsubscribeFallback = onSnapshot(fallbackQuery, (fallbackSnap) => {
-          const fallbackUsers: LeagueUser[] = [];
-          fallbackSnap.forEach((docSnap) => {
-            const data = docSnap.data();
-            fallbackUsers.push({
-              id: docSnap.id,
-              name: data.name || data.displayName || "Gracz",
-              nickname: data.nickname || data.username || "gracz",
-              avatarUrl: data.avatarUrl || "",
-              photoURL: data.photoURL || "",
-              photoUrl: data.photoUrl || "",
-              weeklyXp: data.weeklyXp || 0,
-              leagueTier: data.leagueTier || myTier,
-              leagueGroupId: data.leagueGroupId || myGroupId,
+        unsubscribeFallback = onSnapshot(
+          fallbackQuery,
+          (fallbackSnap) => {
+            const fallbackUsers: LeagueUser[] = [];
+            fallbackSnap.forEach((docSnap) => {
+              const data = docSnap.data();
+              fallbackUsers.push({
+                id: docSnap.id,
+                name: data.name || data.displayName || "Gracz",
+                nickname: data.nickname || data.username || "gracz",
+                avatarUrl: data.avatarUrl || "",
+                photoURL: data.photoURL || "",
+                photoUrl: data.photoUrl || "",
+                weeklyXp: data.weeklyXp || 0,
+                leagueTier: data.leagueTier || myTier,
+                leagueGroupId: data.leagueGroupId || myGroupId,
+              });
             });
-          });
-          const sortedFallback = fallbackUsers.sort((a, b) => b.weeklyXp - a.weeklyXp).slice(0, 30);
-          setLeagueUsers(sortedFallback);
-          setLoading(false);
-        });
+            const sortedFallback = fallbackUsers.sort((a, b) => b.weeklyXp - a.weeklyXp).slice(0, 30);
+            setLeagueUsers(sortedFallback);
+            setLoading(false);
+          },
+          (fallbackError) => {
+            console.error("Firestore leagues fallback onSnapshot error:", fallbackError);
+            setLoading(false);
+          }
+        );
       }
     );
 

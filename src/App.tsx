@@ -904,7 +904,15 @@ export default function App() {
     // solved elsewhere, just not wired up here yet).
     const usersQuery = query(collection(db, "users"), limit(50));
     const unsubscribeUsers = onSnapshot(usersQuery, (snapshot) => {
-      const loadedUsers: { id: string; name: string; nickname: string; level: number; xp: number; streak: number; category: string; friends?: string[]; avatarUrl?: string; isBanned?: boolean; monthlyXp?: number; lastXpUpdateMonth?: string; premiumPlan?: string; isPremium?: boolean }[] = [];
+      // audit (independent review, 5th audit round): interests/goals/
+      // completedCount/badges were never copied into this array, even
+      // though UserProfileModal.tsx's getUserProfileData reads exactly
+      // these fields off `dbUser` for any profile that isn't the viewer's
+      // own -- becoming friends with someone correctly UNLOCKED the view
+      // (this round's canViewPrivateData fix), but the "unlocked" data was
+      // always empty/zero regardless of friendship, since it was never
+      // actually fetched here in the first place.
+      const loadedUsers: { id: string; name: string; nickname: string; level: number; xp: number; streak: number; category: string; friends?: string[]; avatarUrl?: string; isBanned?: boolean; monthlyXp?: number; lastXpUpdateMonth?: string; premiumPlan?: string; isPremium?: boolean; interests?: string[]; goals?: string[]; completedCount?: number; badges?: unknown[] }[] = [];
       snapshot.forEach((userDoc) => {
         const d = userDoc.data();
         if (d.name) {
@@ -922,7 +930,11 @@ export default function App() {
             monthlyXp: d.monthlyXp || 0,
             lastXpUpdateMonth: d.lastXpUpdateMonth || "",
             premiumPlan: d.premiumPlan || "free",
-            isPremium: d.premiumPlan === "premium"
+            isPremium: d.premiumPlan === "premium",
+            interests: d.interests || [],
+            goals: d.goals || [],
+            completedCount: d.completedCount || 0,
+            badges: d.badges || []
           });
         }
       });
@@ -1530,9 +1542,6 @@ export default function App() {
     stats.streak,
     stats.xp,
     stats.level,
-    friendsList.length,
-    goals.length,
-    reflections.length,
     history,
     feedPosts
   ]);
@@ -1800,7 +1809,10 @@ export default function App() {
       // below. Pull-to-refresh has never actually refreshed the registered-
       // users list or the current user's own stats via this path.
       const usersSnap = await getDocs(query(collection(db, "users"), limit(50)));
-      const loadedUsers: { id: string; name: string; nickname: string; level: number; xp: number; streak: number; category: string; friends?: string[]; avatarUrl?: string; isBanned?: boolean; monthlyXp?: number; lastXpUpdateMonth?: string; premiumPlan?: string; isPremium?: boolean }[] = [];
+      // audit (independent review, 5th audit round): same gap as the
+      // onSnapshot listener above -- interests/goals/completedCount/badges
+      // were never copied into this array either.
+      const loadedUsers: { id: string; name: string; nickname: string; level: number; xp: number; streak: number; category: string; friends?: string[]; avatarUrl?: string; isBanned?: boolean; monthlyXp?: number; lastXpUpdateMonth?: string; premiumPlan?: string; isPremium?: boolean; interests?: string[]; goals?: string[]; completedCount?: number; badges?: unknown[] }[] = [];
       usersSnap.forEach((docSnap) => {
         const d = docSnap.data();
         if (docSnap.id === auth.currentUser?.uid) {
@@ -1829,7 +1841,11 @@ export default function App() {
             monthlyXp: d.monthlyXp || 0,
             lastXpUpdateMonth: d.lastXpUpdateMonth || "",
             premiumPlan: d.premiumPlan || "free",
-            isPremium: d.premiumPlan === "premium"
+            isPremium: d.premiumPlan === "premium",
+            interests: d.interests || [],
+            goals: d.goals || [],
+            completedCount: d.completedCount || 0,
+            badges: d.badges || []
           });
         }
       });
