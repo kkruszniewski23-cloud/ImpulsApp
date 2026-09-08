@@ -1574,3 +1574,48 @@ describe("audit (independent review, 2026-09-07) -- users/{uid} create now cross
     await assertSucceeds(asUser(USER_A).collection("users").doc(USER_A).set(base));
   });
 });
+
+describe("independent review, 2026-09-07 (4th audit round) -- hasOnly() regressions from the 3rd round's fix", () => {
+  it("still allows a client update on a dailyReviews doc after awardRewardXp (Admin SDK) has set xpAwarded on it", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("dailyReviews").doc("review-1").set({
+        userId: USER_A,
+        energyLevel: 7,
+        submittedAt: new Date().toISOString(),
+        date: "2026-09-07",
+        xpAwarded: true,
+      });
+    });
+    // A same-day resubmission (Dashboard.tsx's setDoc(..., {merge:true}))
+    // must not be rejected just because the doc already carries the
+    // Admin-SDK-only xpAwarded flag isValidDailyReview validates against.
+    await assertSucceeds(
+      asUser(USER_A)
+        .collection("dailyReviews")
+        .doc("review-1")
+        .set({ userId: USER_A, energyLevel: 8, submittedAt: new Date().toISOString(), date: "2026-09-07" }, { merge: true })
+    );
+  });
+
+  it("still allows a client update on a notification_logs doc after a Cloud Function has set fcm_message_id on it", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("notification_logs").doc("log-1").set({
+        id: "log-1",
+        user_id: USER_A,
+        notification_type: "streak_reminder",
+        title: "Nie zapomnij o passie!",
+        body: "Twoja seria czeka.",
+        sent_at: new Date().toISOString(),
+        opened: false,
+        fcm_message_id: "projects/x/messages/abc123",
+      });
+    });
+    await assertSucceeds(
+      asUser(USER_A).collection("notification_logs").doc("log-1").update({ opened: true })
+    );
+  });
+
+  it("returns exists()===false instead of throwing when get()-ing a post id that doesn't exist", async () => {
+    await assertSucceeds(asUser(USER_A).collection("posts").doc("does-not-exist").get());
+  });
+});

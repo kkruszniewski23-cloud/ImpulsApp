@@ -338,14 +338,22 @@ service cloud.firestore {
     }
 
     function isValidNotificationLog(data) {
+      // audit (independent review, 2026-09-07, 4th-round regression fix):
+      // the hasOnly() added in the previous round omitted `fcm_message_id`
+      // -- duelNotifications.ts and streakReminders.ts (Admin SDK) both set
+      // it on every doc they create, and this function validates the FULL
+      // document (shared with `update` below), so any future client update
+      // (e.g. marking a push "opened") would have failed outright the
+      // moment it touched a doc created by either of those functions.
       return data.keys().hasAll(['id', 'user_id', 'notification_type', 'title', 'body', 'sent_at', 'opened'])
-        && data.keys().hasOnly(['id', 'user_id', 'notification_type', 'title', 'body', 'sent_at', 'opened'])
+        && data.keys().hasOnly(['id', 'user_id', 'notification_type', 'title', 'body', 'sent_at', 'opened', 'fcm_message_id'])
         && data.id is string && data.id.size() <= 128
         && data.user_id is string && data.user_id.size() <= 128
         && data.notification_type is string && data.notification_type.size() <= 100
         && data.title is string && data.title.size() <= 300
         && data.body is string && data.body.size() <= 2000
-        && data.opened is bool;
+        && data.opened is bool
+        && (!data.keys().hasAny(['fcm_message_id']) || data.fcm_message_id is string);
     }
 
     // audit C11: the habits collection had no rules match block at all, so
@@ -378,14 +386,21 @@ service cloud.firestore {
     }
 
     function isValidDailyReview(data) {
-      // hasOnly() added (independent review, 2026-09-07) -- shared with
-      // `update` below, whose own hasOnly() already restricts to a subset
-      // of these same required fields, so no extra optional fields needed.
+      // hasOnly() added (independent review, 2026-09-07); corrected in the
+      // very next audit round after it shipped -- `xpAwarded` was missing.
+      // awardRewardXp.ts (Admin SDK) sets `xpAwarded: true` on this exact
+      // doc after granting its reward, and Dashboard.tsx's own comment
+      // documents relying on `setDoc(..., {merge:true})` so a same-day
+      // resubmission can never clobber that flag -- but the very next
+      // client write after xpAwarded existed would have hit this function
+      // validating the FULL document (shared with `update` below) and
+      // failed outright, since the flag wasn't in the allowed key set.
       return data.keys().hasAll(['userId', 'energyLevel', 'submittedAt', 'date'])
-        && data.keys().hasOnly(['userId', 'energyLevel', 'submittedAt', 'date'])
+        && data.keys().hasOnly(['userId', 'energyLevel', 'submittedAt', 'date', 'xpAwarded'])
         && data.userId is string && data.userId.size() <= 128
         && (data.energyLevel is int || data.energyLevel is float)
         && data.submittedAt is string && data.submittedAt.size() <= 100
+        && (!data.keys().hasAny(['xpAwarded']) || data.xpAwarded is bool)
         && data.date is string && data.date.size() <= 100;
     }
 
@@ -605,8 +620,19 @@ service cloud.firestore {
       // created before this fix have no audience field at all, and this
       // must not throw for those -- they just fail closed (visible only to
       // their author) until re-saved, rather than erroring.
+      // !exists() short-circuit added (independent review, 2026-09-07, 4th
+      // audit round) -- same "Null value error" class already fixed for
+      // friend_requests' `get` rule: a post can legitimately be deleted
+      // (by its author, or admin moderation) between a viewer loading the
+      // feed and a later action on it. App.tsx's handleAddComment and
+      // handleReportPost both getDoc() a postId that may no longer exist;
+      // without this, Firestore evaluates resource.data against a null
+      // resource and throws instead of returning .exists() === false, so
+      // handleReportPost's own "ten wpis mógł zostać już usunięty" branch
+      // never actually ran.
       allow get: if isAdmin() || (isSignedIn() && (
-        resource.data.visibility == 'public'
+        !exists(/databases/$(database)/documents/posts/$(postId))
+        || resource.data.visibility == 'public'
         || resource.data.authorId == request.auth.uid
         || resource.data.get('audience', []).hasAny([request.auth.uid])
       ));

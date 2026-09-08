@@ -4,7 +4,13 @@ import { FieldValue } from "firebase-admin/firestore";
 import { db, isAdminUser } from "./admin";
 
 const PUBLIC_PII_FIELDS = ["email", "emailLowercase", "phone", "notification_token", "fcmToken", "aiInsight"] as const;
-const PRIVATE_PII_FIELDS = ["email", "phone", "notification_token", "fcmToken", "aiInsight"] as const;
+// audit (independent review, 2026-09-07, 4th audit round): PRIVATE_PII_FIELDS
+// omitted "emailLowercase" -- this function's own doc comment promises to
+// "copy those fields ... and strip them from the public doc", but any
+// account that still had a public emailLowercase at migration time had it
+// silently destroyed instead of relocated, since only fields present in
+// BOTH lists get copied before the public-doc field is deleted below.
+const PRIVATE_PII_FIELDS = ["email", "emailLowercase", "phone", "notification_token", "fcmToken", "aiInsight"] as const;
 
 /**
  * audit C1 one-time cleanup: firestore.rules now rejects new writes of
