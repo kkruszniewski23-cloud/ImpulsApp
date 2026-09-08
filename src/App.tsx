@@ -35,6 +35,7 @@ import { Flame, Users, Shield, Award, Bell, X, Laptop, Target, Trophy, Zap, Refr
 import { getApiUrl, isNativeApp } from "./utils/api";
 import { revenueCatService } from "./utils/revenueCatService";
 import { isAdminUser } from "./utils/adminAccess";
+import { blockUser, unblockUser, isUserBlocked, subscribeToBlockedUserIds } from "./utils/blockService";
 import { RevenueCatUI, PAYWALL_RESULT } from "@revenuecat/purchases-capacitor-ui";
 import { feedback } from "./utils/feedbackUtils";
 
@@ -372,6 +373,13 @@ export default function App() {
     const cached = localStorage.getItem("dc_received_requests");
     return cached ? JSON.parse(cached) : [];
   });
+  // Users this account has blocked (App Store release readiness review) --
+  // deliberately not localStorage-cached like the friend lists above: a
+  // stale block list surviving in cache after an unblock elsewhere would
+  // keep hiding someone's content for no reason, and unlike friend
+  // requests there's no offline-first UX reason to show a stale list
+  // before the live listener catches up.
+  const [blockedUserIds, setBlockedUserIds] = useState<string[]>([]);
   
   // Premium subscription state
   const [premiumPlan, setPremiumPlan] = useState<"free" | "premium">("free");
@@ -1033,6 +1041,20 @@ export default function App() {
     // stay current on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isRegistered, user?.nickname]);
+
+  // Live sync of the current user's own outgoing blocks (App Store release
+  // readiness review) -- feeds blockedUserIds, used to filter the
+  // community feed/comments and to stop a blocked account's incoming
+  // friend requests/duel invites from reaching this one. Deliberately a
+  // separate, minimal listener rather than folded into the friend-requests
+  // effect above: it has nothing to do with friendship state, and
+  // firestore.rules scopes blocked_users' `list` rule to
+  // blockerId == auth.uid only, matching this single query shape.
+  useEffect(() => {
+    if (!auth.currentUser) return;
+    const unsubscribe = subscribeToBlockedUserIds(auth.currentUser.uid, setBlockedUserIds);
+    return () => unsubscribe();
+  }, [isRegistered]);
 
   // Listen to user goals & reflections
   useEffect(() => {
@@ -3008,6 +3030,21 @@ export default function App() {
     }
 
     if (foundUser && auth.currentUser) {
+      // App Store release readiness review: firestore.rules' isBlocked()
+      // check is the real enforcement (below the create would just be
+      // rejected with permission-denied), this is only for a clean,
+      // specific error message instead of a raw Firestore error. Checked
+      // both directions -- deliberately doesn't reveal WHICH direction, to
+      // avoid confirming "you've been blocked" to the blocked party.
+      const [iBlockedThem, theyBlockedMe] = await Promise.all([
+        isUserBlocked(auth.currentUser.uid, foundUser.id),
+        isUserBlocked(foundUser.id, auth.currentUser.uid)
+      ]);
+      if (iBlockedThem || theyBlockedMe) {
+        triggerAlert(`❌ Nie można wysłać zaproszenia do @${foundUser.nickname}.`);
+        return;
+      }
+
       const reqId = `req_${auth.currentUser.uid}_to_${foundUser.id}`;
       try {
         // Batches with a rate_limits/{uid}.lastFriendRequestAt write (audit
@@ -3272,6 +3309,51 @@ export default function App() {
 
     setFriendsList(prev => prev.filter(f => f.toLowerCase() !== cleanNick && f !== cleanName));
     triggerAlert(`Usunięto @${cleanNick} ze znajomych.`);
+  }, [triggerAlert]);
+
+  // App Store release readiness review: Apple's guideline 1.2 (User
+  // Generated Content) requires a way to block another user. userId here
+  // is the target's real Firestore uid (UserProfileModal only offers the
+  // button once it has resolved one via allRegisteredUsers) -- nickname is
+  // only needed for the local friend-list cleanup below and the toast.
+  const handleBlockUser = useCallback(async (userId: string, nickname: string) => {
+    if (!auth.currentUser) return;
+    const myUid = auth.currentUser.uid;
+    try {
+      await blockUser(myUid, userId);
+
+      // Blocking implies unfriending -- best-effort cleanup of any
+      // existing friend_requests doc between the two accounts in either
+      // direction, so the blocked user disappears from the friends list
+      // immediately instead of lingering until something else happens to
+      // touch that doc (nothing else ever will, once it's "accepted").
+      // Each delete is wrapped separately -- one direction's doc routinely
+      // doesn't exist (audit pattern already established for friend_requests
+      // elsewhere in this file), and firestore.rules' delete rule requires
+      // resource.data to exist, so deleting a nonexistent doc throws.
+      await Promise.all([
+        deleteDoc(doc(db, "friend_requests", `req_${myUid}_to_${userId}`)).catch(() => {}),
+        deleteDoc(doc(db, "friend_requests", `req_${userId}_to_${myUid}`)).catch(() => {})
+      ]);
+
+      const cleanNick = nickname.trim().toLowerCase();
+      setFriendsList(prev => prev.filter(f => f.toLowerCase() !== cleanNick));
+      setSentRequests(prev => prev.filter(r => r.toLowerCase() !== cleanNick));
+      setReceivedRequests(prev => prev.filter(r => r.toLowerCase() !== cleanNick));
+      triggerAlert(`🚫 Zablokowano @${nickname}. Nie zobaczysz już jego treści, a on nie może się z Tobą kontaktować.`);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, "blocked_users");
+    }
+  }, [triggerAlert]);
+
+  const handleUnblockUser = useCallback(async (userId: string, nickname: string) => {
+    if (!auth.currentUser) return;
+    try {
+      await unblockUser(auth.currentUser.uid, userId);
+      triggerAlert(`Odblokowano @${nickname}.`);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, "blocked_users");
+    }
   }, [triggerAlert]);
 
   const handleToggleSaveQuote = useCallback(async (text: string, author: string) => {
@@ -4795,6 +4877,8 @@ export default function App() {
                       onAddFriend={handleSendFriendRequest}
                       onRemoveFriend={handleRemoveFriend}
                       onReportPost={handleReportPost}
+                      blockedUserIds={blockedUserIds}
+                      onBlockUser={handleBlockUser}
                       initialSubTab={communitySubTab}
                       onChangeSubTab={setCommunitySubTab}
                       isRefreshing={isRefreshingCommunity}
@@ -4909,6 +4993,8 @@ export default function App() {
                       onUpdateNotificationTime={handleUpdateNotificationTime}
                       onStartTutorial={handleStartTutorial}
                       initialSubTab={profileInitialSubTab}
+                      blockedUserIds={blockedUserIds}
+                      onUnblockUser={handleUnblockUser}
                     />
                   )}
                   {activeTab === "admin" && isAdminUser(auth.currentUser?.email, auth.currentUser?.uid) && (
@@ -5255,6 +5341,9 @@ export default function App() {
           onAcceptFriendRequest={handleAcceptFriendRequest}
           onRemoveFriend={handleRemoveFriend}
           allRegisteredUsers={registeredUsers}
+          blockedUserIds={blockedUserIds}
+          onBlockUser={handleBlockUser}
+          onUnblockUser={handleUnblockUser}
         />
 
 

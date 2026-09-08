@@ -1,9 +1,9 @@
 import React, { useState, useEffect, memo } from "react";
 import { UserPreferences, UserStats, Badge, Challenge, Habit } from "../types";
 import { auth, storage, db } from "../firebase";
-import { doc, updateDoc, setDoc, collection, query, where, limit, getDocs } from "firebase/firestore";
+import { doc, updateDoc, setDoc, collection, query, where, limit, getDocs, getDoc } from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
-import { Shield, Award, Calendar, Zap, Sparkles, CheckCircle2, HelpCircle, Star, Gem, LogOut, Check, Moon, FileText, ChevronDown, ChevronUp, Info, Heart, Trash2, Bell, Camera, Flame, Lock, MessageSquare, Users, Clock, Brain } from "lucide-react";
+import { Shield, Award, Calendar, Zap, Sparkles, CheckCircle2, HelpCircle, Star, Gem, LogOut, Check, Moon, FileText, ChevronDown, ChevronUp, Info, Heart, Trash2, Bell, Camera, Flame, Lock, MessageSquare, Users, Clock, Brain, UserX } from "lucide-react";
 import { CachedImage } from "./CachedImage";
 import AnalyticsDashboard, { AnalyticsData } from "./AnalyticsDashboard";
 import { Purchases } from "@revenuecat/purchases-capacitor";
@@ -41,6 +41,13 @@ interface ProfileViewProps {
   onUpdateNotificationTime?: (time: string) => void;
   onStartTutorial?: () => void;
   initialSubTab?: "profile" | "analytics";
+  // App Store release readiness review: real uids this user has blocked,
+  // plus the action to undo one. Display names aren't included -- they're
+  // resolved lazily (getDoc per id, only once this section is expanded)
+  // since App.tsx's registeredUsers sample is capped/arbitrary and can't
+  // be relied on to contain every blocked account.
+  blockedUserIds?: string[];
+  onUnblockUser?: (userId: string, nickname: string) => void;
 }
 
 function ProfileView({
@@ -77,7 +84,9 @@ function ProfileView({
   notificationTime = "16:00",
   onUpdateNotificationTime,
   onStartTutorial,
-  initialSubTab
+  initialSubTab,
+  blockedUserIds = [],
+  onUnblockUser
 }: ProfileViewProps) {
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const [selectedTier, setSelectedTier] = useState<string>("Bronze");
@@ -89,6 +98,31 @@ function ProfileView({
   const [cancelReason, setCancelReason] = useState<string>("");
   const [isUploading, setIsUploading] = useState<boolean>(false);
   const [profileSubTab, setProfileSubTab] = useState<"profile" | "analytics">(initialSubTab || "profile");
+  const [showBlockedUsers, setShowBlockedUsers] = useState<boolean>(false);
+  const [blockedUsersDetails, setBlockedUsersDetails] = useState<{ id: string; name: string; nickname: string }[]>([]);
+
+  // Lazily resolves display names for the blocked-users list (App Store
+  // release readiness review) -- only once the section is actually
+  // expanded, since it's a getDoc per blocked id and this list is rarely
+  // opened. blocked_users' `get` rule allows the blocker to read the
+  // corresponding /users/{blockedId} public doc same as any signed-in
+  // user already could.
+  useEffect(() => {
+    if (!showBlockedUsers || blockedUserIds.length === 0) return;
+    let cancelled = false;
+    Promise.all(blockedUserIds.map(async (id) => {
+      try {
+        const snap = await getDoc(doc(db, "users", id));
+        const d = snap.data();
+        return { id, name: d?.name || id, nickname: d?.nickname || "" };
+      } catch {
+        return { id, name: id, nickname: "" };
+      }
+    })).then(results => {
+      if (!cancelled) setBlockedUsersDetails(results);
+    });
+    return () => { cancelled = true; };
+  }, [showBlockedUsers, blockedUserIds]);
 
   useEffect(() => {
     if (initialSubTab) {
@@ -1397,6 +1431,49 @@ function ProfileView({
                 onChange={(e) => onUpdateNotificationTime?.(e.target.value)}
                 className="bg-slate-950 border border-slate-800 text-slate-200 px-2.5 py-1 rounded-lg text-xs font-bold font-sans cursor-pointer focus:outline-none focus:border-indigo-500 transition-colors"
               />
+            </div>
+          )}
+        </div>
+
+        {/* Zablokowani użytkownicy (App Store release readiness review):
+            once someone is blocked, they disappear from the feed/profile
+            search, so this is the only way left to see who and undo it. */}
+        <div className="border-b border-slate-850/60 pb-3">
+          <button
+            id="blocked-users-toggle-btn"
+            type="button"
+            onClick={() => setShowBlockedUsers(v => !v)}
+            className="w-full flex items-center justify-between py-2 cursor-pointer"
+          >
+            <div className="flex items-center gap-2">
+              <UserX className="w-4.5 h-4.5 text-indigo-400" />
+              <span className="text-xs font-semibold text-slate-200">Zablokowani użytkownicy</span>
+            </div>
+            <span className="text-xs text-slate-400 font-mono flex items-center gap-1.5">
+              {blockedUserIds.length}
+              {showBlockedUsers ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </span>
+          </button>
+          {showBlockedUsers && (
+            <div className="mt-2 space-y-2 animate-fadeIn">
+              {blockedUserIds.length === 0 ? (
+                <p className="text-[11px] text-slate-500 italic px-1">Nie zablokowałeś nikogo.</p>
+              ) : (
+                blockedUsersDetails.map(u => (
+                  <div key={u.id} className="flex items-center justify-between p-2.5 rounded-xl bg-slate-950/40 border border-slate-850/50">
+                    <span className="text-xs text-slate-300 font-medium truncate">
+                      {u.nickname ? `@${u.nickname}` : u.name}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onUnblockUser?.(u.id, u.nickname || u.name)}
+                      className="text-[10px] font-bold text-indigo-400 hover:text-indigo-300 cursor-pointer shrink-0 ml-2"
+                    >
+                      Odblokuj
+                    </button>
+                  </div>
+                ))
+              )}
             </div>
           )}
         </div>

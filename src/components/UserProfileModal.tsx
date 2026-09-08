@@ -17,9 +17,20 @@ interface UserProfileModalProps {
   onAcceptFriendRequest: (nickname: string) => void;
   onRemoveFriend: (nickname: string) => void;
   allRegisteredUsers?: any[];
+  // App Store release readiness review: Apple's guideline 1.2 (User
+  // Generated Content) requires a way to block another user. blockedUserIds
+  // holds the CURRENT user's own outgoing blocks (real Firestore uids);
+  // onBlockUser/onUnblockUser need the target's uid too, which is only
+  // resolvable once the profile is matched against allRegisteredUsers
+  // below (see VisitedProfileData.id) -- unlike friend actions, this can't
+  // work off nickname/name alone.
+  blockedUserIds?: string[];
+  onBlockUser?: (userId: string, nickname: string) => void;
+  onUnblockUser?: (userId: string, nickname: string) => void;
 }
 
 export interface VisitedProfileData {
+  id?: string;
   name: string;
   nickname: string;
   email: string;
@@ -96,6 +107,7 @@ export function getUserProfileData(
     else if (level >= 3) rank = "Srebrny Mistrz";
 
     return {
+      id: dbUser.id,
       name: dbUser.name,
       nickname: dbUser.nickname || normalized,
       // dbUser comes from the public users list (audit C1: email is no longer
@@ -153,7 +165,10 @@ export default function UserProfileModal({
   onSendFriendRequest,
   onAcceptFriendRequest,
   onRemoveFriend,
-  allRegisteredUsers = []
+  allRegisteredUsers = [],
+  blockedUserIds = [],
+  onBlockUser,
+  onUnblockUser
 }: UserProfileModalProps) {
   const [selectedBadge, setSelectedBadge] = useState<Badge | null>(null);
 
@@ -261,6 +276,8 @@ export default function UserProfileModal({
   // it always looked like.
   const canViewPrivateData = isOwnProfile || isFriend;
 
+  const isBlocked = !!profile.id && blockedUserIds.includes(profile.id);
+
   const isReceivedRequest = receivedRequests.some(r => {
     const rLower = r.toLowerCase().trim();
     const rNoSpaces = rLower.replace(/\s+/g, "");
@@ -341,7 +358,26 @@ export default function UserProfileModal({
           {/* PRIVACY / FRIENDSHIP ACTIONS PANEL */}
           {!isOwnProfile && (
             <div className="p-4 rounded-2xl bg-slate-950/60 border border-slate-800 text-center space-y-3 shrink-0">
-              {isFriend ? (
+              {isBlocked ? (
+                // App Store release readiness review: a blocked profile
+                // shows only the unblock action, not the friend-request
+                // panel below -- you can't befriend someone the create
+                // rule (isBlocked() in firestore.rules) would reject.
+                <div className="flex flex-col items-center gap-2">
+                  <span className="text-xs text-red-400 font-bold flex items-center gap-1.5">
+                    🚫 Zablokowałeś tego użytkownika
+                  </span>
+                  <p className="text-[10px] text-slate-400">Nie widzisz jego treści, a on nie może się z Tobą kontaktować.</p>
+                  {onUnblockUser && profile.id && (
+                    <button
+                      onClick={() => onUnblockUser(profile.id!, profile.nickname)}
+                      className="mt-1 px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 rounded-xl text-[10px] font-bold cursor-pointer transition-all"
+                    >
+                      Odblokuj
+                    </button>
+                  )}
+                </div>
+              ) : isFriend ? (
                 <div className="flex flex-col items-center gap-2">
                   <span className="text-xs text-emerald-400 font-bold flex items-center gap-1.5">
                     <Check className="w-4 h-4 text-emerald-400" /> Jesteście znajomymi!
@@ -383,6 +419,14 @@ export default function UserProfileModal({
                     <UserPlus className="w-4 h-4" /> Dodaj do znajomych
                   </button>
                 </div>
+              )}
+              {!isBlocked && onBlockUser && profile.id && (
+                <button
+                  onClick={() => onBlockUser(profile.id!, profile.nickname)}
+                  className="text-[10px] text-slate-500 hover:text-red-400 font-bold cursor-pointer underline decoration-dotted decoration-slate-700 hover:decoration-red-400/60"
+                >
+                  Zablokuj użytkownika
+                </button>
               )}
             </div>
           )}

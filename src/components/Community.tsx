@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, memo } from "react";
 import { FeedPost, UserPreferences, UserStats } from "../types";
-import { MessageSquare, Heart, Share2, X, Send, Award, MessageCircle, AlertCircle, Lock, Users, Search, UserPlus, Flag, Sparkles, UserCheck, RefreshCw, Crown } from "lucide-react";
+import { MessageSquare, Heart, Share2, X, Send, Award, MessageCircle, AlertCircle, Lock, Users, Search, UserPlus, UserX, Flag, Sparkles, UserCheck, RefreshCw, Crown } from "lucide-react";
 import { CachedImage } from "./CachedImage";
 import { feedback } from "../utils/feedbackUtils";
 import Modal from "./Modal";
@@ -86,6 +86,13 @@ interface CommunityProps {
   // decide whether it's safe to hide the post and confirm success, instead
   // of assuming both unconditionally.
   onReportPost?: (postId: string, reason: string, explanation: string) => Promise<boolean>;
+  // App Store release readiness review: real uids of authors this user has
+  // blocked -- filters posts (and their comments) out of the feed. Doesn't
+  // need to be optional the way onBlockUser does (App.tsx always passes a
+  // real array, possibly empty), but defaults to [] anyway for safety with
+  // any other caller.
+  blockedUserIds?: string[];
+  onBlockUser?: (userId: string, nickname: string) => void;
   initialSubTab?: "publications" | "friends" | "private";
   onChangeSubTab?: (tab: "publications" | "friends" | "private") => void;
   isRefreshing?: boolean;
@@ -106,6 +113,7 @@ interface CommentSectionProps {
   onOpenNotifications: (text: string) => void;
   onViewUserProfile?: (name: string) => void;
   allRegisteredUsers?: { id?: string; name: string; nickname: string; level: number; category: string; friends?: string[]; avatarUrl?: string; premiumPlan?: string; isPremium?: boolean }[];
+  blockedUserIds?: string[];
 }
 
 const CommentSection = ({
@@ -117,10 +125,16 @@ const CommentSection = ({
   onAddComment,
   onOpenNotifications,
   onViewUserProfile,
-  allRegisteredUsers = []
+  allRegisteredUsers = [],
+  blockedUserIds = []
 }: CommentSectionProps) => {
   const isCommentsExpanded = activePostCommentsId === post.id;
   const currentCommentValue = newCommentTexts[post.id] || "";
+  // App Store release readiness review: comments carry their own authorId,
+  // independent of the post's author -- a blocked user's own post could
+  // still be visible (authored by someone else) while their comment on it
+  // shouldn't be.
+  const visibleComments = post.comments.filter(c => !c.authorId || !blockedUserIds.includes(c.authorId));
 
   const handleSubmitComment = (e: React.FormEvent) => {
     e.preventDefault();
@@ -145,7 +159,7 @@ const CommentSection = ({
           className="text-xs text-indigo-400 font-semibold flex items-center gap-1 hover:underline cursor-pointer"
         >
           <MessageCircle className="w-3.5 h-3.5" />
-          Pokaż komentarze ({post.comments.length})
+          Pokaż komentarze ({visibleComments.length})
         </button>
       ) : (
         <div>
@@ -157,11 +171,11 @@ const CommentSection = ({
             >
               Ukryj komentarze
             </button>
-            <span className="text-[10px] text-slate-500 font-mono">Dyskusja ({post.comments.length})</span>
+            <span className="text-[10px] text-slate-500 font-mono">Dyskusja ({visibleComments.length})</span>
           </div>
 
           <div className="space-y-3 mb-4">
-            {post.comments.map(c => {
+            {visibleComments.map(c => {
               const matchedCommenter = allRegisteredUsers.find(u => 
                 u.name.toLowerCase().trim() === c.authorName.toLowerCase().trim() || 
                 u.nickname.toLowerCase().trim() === c.authorName.toLowerCase().trim()
@@ -196,7 +210,7 @@ const CommentSection = ({
                 </div>
               );
             })}
-            {post.comments.length === 0 && (
+            {visibleComments.length === 0 && (
               <p className="text-[11px] text-center text-slate-500 italic py-2">Brak komentarzy. Bądź pierwszy!</p>
             )}
           </div>
@@ -245,6 +259,8 @@ function Community({
   onAddFriend,
   onRemoveFriend,
   onReportPost,
+  blockedUserIds = [],
+  onBlockUser,
   initialSubTab,
   onChangeSubTab,
   isRefreshing = false,
@@ -447,6 +463,14 @@ function Community({
   const filteredPosts = posts.filter(post => {
     // Hide reported posts immediately for clean moderation experience
     if (reportedPostIds.includes(post.id)) {
+      return false;
+    }
+
+    // App Store release readiness review: hide content from anyone this
+    // user has blocked, same as a reported post above. post.authorId is
+    // always the real uid (unlike the name/nickname heuristics below,
+    // which exist because older posts predate authorId being stamped).
+    if (post.authorId && blockedUserIds.includes(post.authorId)) {
       return false;
     }
 
@@ -1305,24 +1329,41 @@ function Community({
                 </button>
   
                 {!(post.authorName === user.name || (user.nickname && post.authorNickname === user.nickname)) && (
-                  <button
-                    id={`report-post-btn-${post.id}`}
-                    onClick={() => {
-                      if (onReportPost) {
-                        setTargetReportPostId(post.id);
-                        setReportReason("Spam");
-                        setReportExplanation("");
-                        setShowReportPostModal(true);
-                      } else {
-                        onOpenNotifications("Zgłaszanie postów jest obecnie niedostępne.");
-                      }
-                    }}
-                    className="flex items-center gap-1.5 font-bold text-slate-400 hover:text-red-400 cursor-pointer px-2.5 py-1.5 rounded-xl hover:bg-red-500/10 active:scale-95 transition-all"
-                    title="Zgłoś niepoprawną treść"
-                  >
-                    <Flag className="w-3.5 h-3.5" />
-                    <span className="text-[11px] font-sans font-bold">Zgłoś</span>
-                  </button>
+                  <>
+                    <button
+                      id={`report-post-btn-${post.id}`}
+                      onClick={() => {
+                        if (onReportPost) {
+                          setTargetReportPostId(post.id);
+                          setReportReason("Spam");
+                          setReportExplanation("");
+                          setShowReportPostModal(true);
+                        } else {
+                          onOpenNotifications("Zgłaszanie postów jest obecnie niedostępne.");
+                        }
+                      }}
+                      className="flex items-center gap-1.5 font-bold text-slate-400 hover:text-red-400 cursor-pointer px-2.5 py-1.5 rounded-xl hover:bg-red-500/10 active:scale-95 transition-all"
+                      title="Zgłoś niepoprawną treść"
+                    >
+                      <Flag className="w-3.5 h-3.5" />
+                      <span className="text-[11px] font-sans font-bold">Zgłoś</span>
+                    </button>
+                    {/* App Store release readiness review: a block entry
+                        point right on the post, not just on the profile --
+                        this is the actual point of contact with an
+                        unwanted author. */}
+                    {onBlockUser && post.authorId && (
+                      <button
+                        id={`block-author-btn-${post.id}`}
+                        onClick={() => onBlockUser(post.authorId!, post.authorNickname || post.authorName)}
+                        className="flex items-center gap-1.5 font-bold text-slate-400 hover:text-red-400 cursor-pointer px-2.5 py-1.5 rounded-xl hover:bg-red-500/10 active:scale-95 transition-all"
+                        title="Zablokuj autora"
+                      >
+                        <UserX className="w-3.5 h-3.5" />
+                        <span className="text-[11px] font-sans font-bold sr-only">Zablokuj</span>
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
   
@@ -1337,6 +1378,7 @@ function Community({
                 onOpenNotifications={onOpenNotifications}
                 onViewUserProfile={onViewUserProfile}
                 allRegisteredUsers={allRegisteredUsers}
+                blockedUserIds={blockedUserIds}
               />
             </div>
           ))}

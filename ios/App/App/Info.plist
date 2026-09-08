@@ -45,5 +45,15 @@
 	<true/>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<!-- Required for Dashboard.tsx's <input accept="image/*,video/*"> proof
+	     upload (challenges/duels): on iOS, WKWebView attributes camera/photo
+	     library access to the host app itself (unlike a native camera
+	     intent on Android), so without these keys the file input's
+	     "Take Photo"/"Choose from library" actions either fail silently or
+	     crash the app -- audit finding, App Store release readiness review. -->
+	<key>NSCameraUsageDescription</key>
+	<string>Impuls potrzebuje dostępu do aparatu, aby zrobić zdjęcie lub nagrać wideo jako dowód ukończenia wyzwania lub pojedynku.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Impuls potrzebuje dostępu do galerii, aby wybrać zdjęcie lub wideo jako dowód ukończenia wyzwania lub pojedynku, oraz aby ustawić zdjęcie profilowe.</string>
 </dict>
 </plist>
