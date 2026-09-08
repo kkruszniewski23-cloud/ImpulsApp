@@ -79,9 +79,25 @@ export const completeChallenge = onCall(async (request) => {
 
   const userRef = db.collection("users").doc(uid);
   const postRef = db.collection("posts").doc();
+  // audit (independent review, 6th audit round): the previous round's
+  // MAX_CHALLENGE_BASE_XP cap only bounds how much a single call can be
+  // worth -- it never limited how often this callable itself can be
+  // invoked. currentChallenge is still fully client-writable content (no
+  // server-side catalog to validate it against), so nothing stopped a
+  // scripted client from looping updateDoc(currentChallenge: {...}) ->
+  // completeChallenge -> repeat, with zero real activity, for effectively
+  // unlimited XP in fixed 150-XP increments. App.tsx's own "3 draws/day"
+  // limit (drawnChallengesThisDay) is UI-only and never checked here. This
+  // mirrors awardRewardXp.ts's pomodoro_session daily-cap pattern (same
+  // rate_limits/{uid} doc, same reasoning: a generous cap bounds the worst
+  // case to a fixed amount per day instead of leaving call frequency
+  // unlimited) rather than building a full server-side challenge catalog,
+  // which is a larger, separate change.
+  const MAX_CHALLENGE_COMPLETIONS_PER_DAY = 10;
+  const limitRef = db.collection("rate_limits").doc(uid);
 
   const result = await db.runTransaction(async (tx) => {
-    const userSnap = await tx.get(userRef);
+    const [userSnap, limitSnap] = await Promise.all([tx.get(userRef), tx.get(limitRef)]);
     if (!userSnap.exists) {
       throw new HttpsError("not-found", "Nie znaleziono profilu użytkownika.");
     }
@@ -96,6 +112,17 @@ export const completeChallenge = onCall(async (request) => {
     }
     if (currentChallenge.completed) {
       throw new HttpsError("already-exists", "To wyzwanie zostało już ukończone.");
+    }
+
+    const limitData = limitSnap.data() || {};
+    const todayKey = getWarsawDayKey(new Date());
+    const sameDay = limitData.challengeCompletionsAwardedDay === todayKey;
+    const completionsToday = sameDay ? limitData.challengeCompletionsAwardedCount || 0 : 0;
+    if (completionsToday >= MAX_CHALLENGE_COMPLETIONS_PER_DAY) {
+      throw new HttpsError(
+        "resource-exhausted",
+        "Osiągnięto dzienny limit ukończonych wyzwań. Wróć jutro po kolejne."
+      );
     }
 
     // Focus-time-gated challenges (audit B13): focusMinutesSpent is only ever
@@ -236,6 +263,11 @@ export const completeChallenge = onCall(async (request) => {
       totalWorkXp: totals["Praca"],
     };
     tx.update(userRef, userUpdate);
+    tx.set(
+      limitRef,
+      { challengeCompletionsAwardedDay: todayKey, challengeCompletionsAwardedCount: completionsToday + 1 },
+      { merge: true }
+    );
 
     const nickname = u.nickname || u.name?.toLowerCase() || "uzytkownik";
     const post = {

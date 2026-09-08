@@ -784,4 +784,42 @@ describe("adminResolveDuel", () => {
       )
     ).rejects.toThrow(/już aktywny/);
   });
+
+  it("independent review, 6th audit round -- restore_to_active resets phase off COMPLETED, so a naturally-finished duel isn't a permanent zombie", async () => {
+    const p1 = await seedUser({ level: 1, xp: 0 });
+    const p2 = await seedUser({ level: 1, xp: 0 });
+    const duel = await seedDuel({
+      status: "active",
+      phase: "ONGOING",
+      currentDay: 1,
+      durationDays: 1,
+      player1Id: p1,
+      player1Name: "P1",
+      player2Id: p2,
+      player2Name: "P2",
+      xpPool: 300,
+    });
+
+    // Drive it to a genuine natural completion (status:"completed" AND
+    // phase:"COMPLETED"), same as the submitDuelDay describe block above.
+    await submitDuelDay.run(callableRequest({ duelId: duel.id, action: "submit" as const, dayNumber: 1 }, p1));
+    await submitDuelDay.run(callableRequest({ duelId: duel.id, action: "submit" as const, dayNumber: 1 }, p2));
+    await submitDuelDay.run(callableRequest({ duelId: duel.id, action: "approve" as const, dayNumber: 1 }, p2));
+    await submitDuelDay.run(
+      callableRequest({ duelId: duel.id, action: "reject" as const, dayNumber: 1, rejectReason: "brak dowodu" }, p1)
+    );
+    const naturallyCompleted = await getDuel(duel.id);
+    expect(naturallyCompleted?.status).toBe("completed");
+    expect(naturallyCompleted?.phase).toBe("COMPLETED");
+
+    await adminResolveDuel.run(
+      callableRequest({ duelId: duel.id, action: "restore_to_active" as const }, "admin-uid", ADMIN_EMAIL)
+    );
+    const restored = await getDuel(duel.id);
+    expect(restored?.status).toBe("active");
+    // Before the fix: phase stayed "COMPLETED" forever, so every future
+    // submitDuelDay call on this duel would immediately throw "Ten
+    // pojedynek już się zakończył." -- a permanently unplayable duel.
+    expect(restored?.phase).not.toBe("COMPLETED");
+  });
 });

@@ -59,6 +59,8 @@ export const exportUserData = onCall(async (request) => {
     focusSessionsSnap,
     historySnap,
     badgeProgressSnap,
+    reactedPostsSnap,
+    rateLimitsSnap,
   ] = await Promise.all([
     db.collection("users").doc(uid).get(),
     db.collection("users").doc(uid).collection("private").doc("pii").get(),
@@ -91,6 +93,14 @@ export const exportUserData = onCall(async (request) => {
     // counters) were never added here.
     db.collection("users").doc(uid).collection("history").get(),
     db.collection("users").doc(uid).collection("private").doc("badgeProgress").get(),
+    // audit (independent review, 6th audit round): reactedPosts (the
+    // per-post marker docs awardReactionXp.ts writes to prevent farming --
+    // see its own comment) and rate_limits/{uid} (this user's own rate-limit
+    // timestamps/counters) are both deleted by deleteUserAccount.ts but were
+    // still missing from this export, same gap as history/badgeProgress
+    // before them.
+    db.collection("users").doc(uid).collection("private").doc("badgeProgress").collection("reactedPosts").get(),
+    db.collection("rate_limits").doc(uid).get(),
   ]);
 
   // A duel the user's on either side of should appear once, not duplicated
@@ -118,5 +128,7 @@ export const exportUserData = onCall(async (request) => {
     focusSessions: mapDocs(focusSessionsSnap),
     history: mapDocs(historySnap),
     badgeProgress: mapDoc(badgeProgressSnap),
+    reactedPosts: mapDocs(reactedPostsSnap),
+    rateLimits: mapDoc(rateLimitsSnap),
   };
 });

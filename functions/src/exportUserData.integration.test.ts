@@ -78,3 +78,35 @@ describe("exportUserData -- duels and focusSessions (audit finding #24)", () => 
     expect(result.focusSessions).toEqual([]);
   });
 });
+
+describe("exportUserData -- reactedPosts and rate_limits (independent review, 6th audit round)", () => {
+  it("includes the reactedPosts marker docs and the rate_limits doc", async () => {
+    const uid = freshId("user");
+    await db.collection("users").doc(uid).set({ name: "Test User", level: 1, xp: 0 });
+    await db
+      .collection("users")
+      .doc(uid)
+      .collection("private")
+      .doc("badgeProgress")
+      .collection("reactedPosts")
+      .doc("post-1")
+      .set({ reactedAt: new Date().toISOString() });
+    await db.collection("rate_limits").doc(uid).set({ lastPostAt: new Date().toISOString() });
+
+    const result = await exportUserData.run(callableRequest(uid));
+
+    expect(result.reactedPosts).toHaveLength(1);
+    expect((result.reactedPosts as Array<{ id: string }>)[0].id).toBe("post-1");
+    expect(result.rateLimits).not.toBeNull();
+  });
+
+  it("returns an empty array and null when the user has neither", async () => {
+    const uid = freshId("user");
+    await db.collection("users").doc(uid).set({ name: "Test User", level: 1, xp: 0 });
+
+    const result = await exportUserData.run(callableRequest(uid));
+
+    expect(result.reactedPosts).toEqual([]);
+    expect(result.rateLimits).toBeNull();
+  });
+});

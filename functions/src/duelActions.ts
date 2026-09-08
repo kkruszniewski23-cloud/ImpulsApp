@@ -88,10 +88,28 @@ export const createDuel = onCall(async (request) => {
   }
 
   const duelRef = db.collection("duels").doc();
+  // audit (independent review, 6th audit round): createDuel had NO rate
+  // limiter of any kind -- a stale comment in checkNicknameAvailable.ts even
+  // claimed this file already had one, but it never did. Every other
+  // create-something-that-reaches-another-person action in this app
+  // (reports, friend_requests, notifications, posts) has a cooldown backed
+  // by rate_limits/{uid}; a scripted account could otherwise flood one
+  // target with unlimited pending duel invites (each individually cheap at
+  // stakeXp=1) with nothing to stop it.
+  const MIN_DUEL_CREATION_INTERVAL_MS = 10_000;
+  const limitRef = db.collection("rate_limits").doc(uid);
 
   const result = await db.runTransaction(async (tx) => {
-    const { ref: p1Ref, data: p1 } = await getUserOrThrow(tx, uid);
-    const { data: p2 } = await getUserOrThrow(tx, opponentId);
+    const [{ ref: p1Ref, data: p1 }, { data: p2 }, limitSnap] = await Promise.all([
+      getUserOrThrow(tx, uid),
+      getUserOrThrow(tx, opponentId),
+      tx.get(limitRef),
+    ]);
+
+    const lastDuelCreatedAt = limitSnap.data()?.lastDuelCreatedAt;
+    if (typeof lastDuelCreatedAt === "string" && Date.now() - new Date(lastDuelCreatedAt).getTime() < MIN_DUEL_CREATION_INTERVAL_MS) {
+      throw new HttpsError("resource-exhausted", "Zbyt wiele wyzwań w krótkim czasie. Odczekaj chwilę i spróbuj ponownie.");
+    }
 
     if (toTotalXp(p1.level, p1.xp) < stakeXp) {
       throw new HttpsError("failed-precondition", "Masz za mało XP, by założyć się o tyle punktów!");
@@ -105,6 +123,7 @@ export const createDuel = onCall(async (request) => {
     const resolvedDurationDays = Math.max(1, Math.floor(Number(data.durationDays) || 7));
     const physicalStake = (data.physicalStake || "").trim() || "Duma i chwała";
 
+    tx.set(limitRef, { lastDuelCreatedAt: nowIso }, { merge: true });
     tx.update(p1Ref, applyXpDelta(p1, -stakeXp, now));
     tx.set(duelRef, {
       player1Id: uid,
@@ -718,7 +737,22 @@ export const adminResolveDuel = onCall(async (request) => {
         }
         // Matches the original client behavior: does not claw back XP that a
         // prior resolution already paid out, only flips status back.
-        tx.update(duelRef, { status: "active", updatedAt: nowIso });
+        //
+        // audit (independent review, 6th audit round): a duel that finished
+        // NATURALLY (via submitDuelDay's evaluateDuel) has both
+        // status:"completed" AND phase:"COMPLETED" -- this only ever reset
+        // `status`, leaving `phase` stuck at "COMPLETED" forever. Every
+        // future submitDuelDay({action:"submit"}) call immediately throws
+        // "Ten pojedynek już się zakończył." (phase === "COMPLETED" check),
+        // so a duel "restored" from that state could never actually be
+        // played again -- a permanently stuck zombie duel. Only reset when
+        // genuinely needed (a disputed/cancelled duel's phase was never
+        // "COMPLETED" to begin with, so this is a no-op for that path).
+        tx.update(duelRef, {
+          status: "active",
+          updatedAt: nowIso,
+          ...(duel.phase === "COMPLETED" ? { phase: "ONGOING" } : {}),
+        });
         return { message: "Pojedynek został przywrócony do statusu aktywnego." };
       }
 

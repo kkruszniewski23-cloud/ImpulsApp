@@ -265,7 +265,19 @@ service cloud.firestore {
         // least keeps the field the shape that check (and the client's own
         // progress bar) actually assumes; a non-numeric value like "done"
         // used to sail straight through with no check at all.
-        && (!data.keys().hasAny(['progress']) || ((data.progress is int || data.progress is float) && data.progress >= 0 && data.progress <= 100));
+        && (!data.keys().hasAny(['progress']) || ((data.progress is int || data.progress is float) && data.progress >= 0 && data.progress <= 100))
+        // steps had NO check at all (independent review, 6th audit round) --
+        // not even a type check, let alone the size cap createSmartGoal.ts
+        // itself enforces (MAX_STEPS=50) at creation time. A direct client
+        // write (devtools, or simply skipping the UI) could set `steps` to
+        // an arbitrarily large array -- inflating the document on every
+        // subsequent step toggle, which rewrites the whole array -- or even
+        // a non-array value, which would crash GoalsView.tsx's
+        // goal.steps.map()/.filter() calls for that user on every render.
+        // Firestore rules can't validate individual array-of-map elements'
+        // fields (no per-item loop construct), so this bounds shape and
+        // count -- the same ceiling as the size limit already enforced.
+        && (!data.keys().hasAny(['steps']) || (data.steps is list && data.steps.size() <= 50));
     }
 
     function isValidDailyReflection(data) {
@@ -734,12 +746,27 @@ service cloud.firestore {
       // premium status server-side and counts active goals itself before
       // ever creating one.
       allow create: if false;
+      // audit (independent review, 6th audit round): createSmartGoal.ts's
+      // free-tier "1 active goal" limit was create-time-only -- nothing
+      // stopped a free-tier client from directly updating an already-
+      // completed goal's progress from 100 back down, "reopening" it while
+      // a second goal (created after the first hit 100%) sits active too,
+      // ending up with 2+ simultaneously active goals with no race needed
+      // at all. Rules can't count a collection to re-derive "how many
+      // active goals does this user have" (the same reason createSmartGoal
+      // itself has to be a Cloud Function), so the simplest complete fix is
+      // to make hitting 100% terminal for non-premium accounts: once a free
+      // user's goal reaches progress 100, only a premium account may ever
+      // move it below 100 again.
       allow update: if isSignedIn() && isValidId(goalId)
-                    && resource.data.userId == request.auth.uid 
+                    && resource.data.userId == request.auth.uid
                     && isValidSmartGoal(request.resource.data)
                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                       'title', 'measurable', 'achievable', 'relevance', 'category', 'targetDate', 'steps', 'progress'
-                    ]);
+                    ])
+                    && (resource.data.progress != 100
+                        || request.resource.data.progress == 100
+                        || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('premiumPlan', 'free') == 'premium');
       allow delete: if isSignedIn() && isValidId(goalId) && resource.data.userId == request.auth.uid;
     }
 
@@ -803,7 +830,13 @@ service cloud.firestore {
       allow create: if isSignedIn() && isValidId(reportId) && isValidReport(request.resource.data)
                     && request.resource.data.reportedBy == request.auth.uid
                     && passesRateLimit('lastReportAt', duration.value(5, 's'));
-      allow read, delete: if isAdmin();
+      allow get: if isAdmin();
+      // limit cap added (independent review, 6th audit round), matching
+      // AdminPanel.tsx's PostsManager listener now being bounded too --
+      // `request.query` only exists on `list` requests, so this is split
+      // from `get` above (which has no query/limit context at all).
+      allow list: if isAdmin() && request.query.limit <= 200;
+      allow delete: if isAdmin();
     }
 
     // H. Friend Requests collection
@@ -1029,15 +1062,53 @@ service cloud.firestore {
     // (see notifications/posts/deletions_feedback below).
     match /rate_limits/{uid} {
       allow get: if isOwner(uid);
+      // 'pomodoroSessionsAwardedDay'/'pomodoroSessionsAwardedCount' added
+      // (independent review, 6th audit round): this hasOnly() validates the
+      // FULL resulting document, same as every other shared create/update
+      // validator in this file -- awardRewardXp.ts's Admin-SDK pomodoro
+      // reward path (bypasses rules at write time) has been merging these
+      // two fields onto this exact doc since it shipped, and their absence
+      // here meant the very next CLIENT write to rate_limits/{uid} for that
+      // account -- which happens on every post/notification/friend-request/
+      // report/deletion-feedback create, all batched atomically with the
+      // rate-limit stamp -- failed outright with permission-denied. The
+      // exact same regression class as isValidDailyReview's xpAwarded and
+      // isValidNotificationLog's fcm_message_id before it; this is the one
+      // place in the file that still used a full-hasOnly() instead of
+      // users/{userId}'s diff().affectedKeys().hasOnly() pattern, which
+      // would have been immune to this class of bug entirely.
+      // 'challengeCompletionsAwardedDay'/'challengeCompletionsAwardedCount'
+      // added alongside the pomodoro fields (independent review, 6th audit
+      // round): completeChallenge.ts now stamps a daily completion-count
+      // limiter on this same doc (closing an unlimited-call-frequency gap
+      // the previous round's per-call XP cap didn't address) -- same
+      // reasoning, same fix, added proactively this time instead of after
+      // the fact.
+      // 'lastDuelCreatedAt' added (independent review, 6th audit round):
+      // duelActions.ts's createDuel now stamps a creation-cooldown on this
+      // same doc (it was the last write path in the codebase with no rate
+      // limit at all). It's an Admin-SDK `new Date().toISOString()` string,
+      // not a client serverTimestamp() sentinel, so it gets an `is string`
+      // check like the pomodoro/challenge day fields, not the
+      // `== request.time` check used for the client-written lastXxxAt
+      // fields above.
       allow create, update: if isOwner(uid)
                     && request.resource.data.keys().hasOnly([
-                      'lastNotificationAt', 'lastPostAt', 'lastDeletionFeedbackAt', 'lastReportAt', 'lastFriendRequestAt'
+                      'lastNotificationAt', 'lastPostAt', 'lastDeletionFeedbackAt', 'lastReportAt', 'lastFriendRequestAt',
+                      'pomodoroSessionsAwardedDay', 'pomodoroSessionsAwardedCount',
+                      'challengeCompletionsAwardedDay', 'challengeCompletionsAwardedCount',
+                      'lastDuelCreatedAt'
                     ])
                     && (!request.resource.data.keys().hasAny(['lastNotificationAt']) || request.resource.data.lastNotificationAt == request.time)
                     && (!request.resource.data.keys().hasAny(['lastPostAt']) || request.resource.data.lastPostAt == request.time)
                     && (!request.resource.data.keys().hasAny(['lastDeletionFeedbackAt']) || request.resource.data.lastDeletionFeedbackAt == request.time)
                     && (!request.resource.data.keys().hasAny(['lastReportAt']) || request.resource.data.lastReportAt == request.time)
-                    && (!request.resource.data.keys().hasAny(['lastFriendRequestAt']) || request.resource.data.lastFriendRequestAt == request.time);
+                    && (!request.resource.data.keys().hasAny(['lastFriendRequestAt']) || request.resource.data.lastFriendRequestAt == request.time)
+                    && (!request.resource.data.keys().hasAny(['pomodoroSessionsAwardedDay']) || request.resource.data.pomodoroSessionsAwardedDay is string)
+                    && (!request.resource.data.keys().hasAny(['pomodoroSessionsAwardedCount']) || request.resource.data.pomodoroSessionsAwardedCount is int)
+                    && (!request.resource.data.keys().hasAny(['challengeCompletionsAwardedDay']) || request.resource.data.challengeCompletionsAwardedDay is string)
+                    && (!request.resource.data.keys().hasAny(['challengeCompletionsAwardedCount']) || request.resource.data.challengeCompletionsAwardedCount is int)
+                    && (!request.resource.data.keys().hasAny(['lastDuelCreatedAt']) || request.resource.data.lastDuelCreatedAt is string);
     }
   }
 }
