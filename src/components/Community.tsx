@@ -81,7 +81,11 @@ interface CommunityProps {
   onRejectFriendRequest?: (nickname: string) => void;
   onAddFriend?: (friendName: string) => void;
   onRemoveFriend?: (friendName: string) => void;
-  onReportPost?: (postId: string, reason: string, explanation: string) => void;
+  // Returns whether the report actually succeeded (audit: independent
+  // review, 6th audit round) -- the submit handler below needs this to
+  // decide whether it's safe to hide the post and confirm success, instead
+  // of assuming both unconditionally.
+  onReportPost?: (postId: string, reason: string, explanation: string) => Promise<boolean>;
   initialSubTab?: "publications" | "friends" | "private";
   onChangeSubTab?: (tab: "publications" | "friends" | "private") => void;
   isRefreshing?: boolean;
@@ -432,6 +436,7 @@ function Community({
   // Report post states
   const [reportedPostIds, setReportedPostIds] = useState<string[]>([]);
   const [showReportPostModal, setShowReportPostModal] = useState(false);
+  const [isSubmittingReport, setIsSubmittingReport] = useState(false);
   const [targetReportPostId, setTargetReportPostId] = useState<string | null>(null);
   const [reportReason, setReportReason] = useState("Niezgodne z tematyką rozwoju");
   const [reportExplanation, setReportExplanation] = useState("");
@@ -1512,13 +1517,29 @@ function Community({
             </div>
 
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
-                if (onReportPost && targetReportPostId) {
-                  onReportPost(targetReportPostId, reportReason, reportExplanation);
-                  setReportedPostIds([...reportedPostIds, targetReportPostId]);
-                  setShowReportPostModal(false);
-                  onOpenNotifications("Dziękujemy, zgłoszenie zostało przesłane do weryfikacji.");
+                if (!onReportPost || !targetReportPostId || isSubmittingReport) return;
+                // audit (independent review, 6th audit round): used to fire
+                // onReportPost without awaiting it, then unconditionally
+                // show its own "sent for review" toast and hide the post --
+                // handleReportPost (App.tsx) already shows its own success/
+                // failure toast, so every successful report showed the
+                // identical message TWICE, and on failure the user had
+                // already been told it worked and the post was already
+                // hidden with nothing actually recorded. Now waits for the
+                // real outcome and only hides the post (no toast of its
+                // own -- handleReportPost's is the single source of truth)
+                // when it actually succeeded.
+                setIsSubmittingReport(true);
+                try {
+                  const succeeded = await onReportPost(targetReportPostId, reportReason, reportExplanation);
+                  if (succeeded) {
+                    setReportedPostIds([...reportedPostIds, targetReportPostId]);
+                    setShowReportPostModal(false);
+                  }
+                } finally {
+                  setIsSubmittingReport(false);
                 }
               }}
               className="space-y-4"
@@ -1568,16 +1589,18 @@ function Community({
               <div className="pt-2 flex gap-3">
                 <button
                   type="button"
+                  disabled={isSubmittingReport}
                   onClick={() => setShowReportPostModal(false)}
-                  className="flex-1 py-3 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-center text-xs tracking-wider uppercase transition-all cursor-pointer"
+                  className={`flex-1 py-3 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-center text-xs tracking-wider uppercase transition-all ${isSubmittingReport ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}
                 >
                   Anuluj
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-3 rounded-full bg-red-600 hover:bg-red-500 text-white font-bold text-center text-xs tracking-wider uppercase shadow-lg shadow-red-500/10 transition-all cursor-pointer"
+                  disabled={isSubmittingReport}
+                  className={`flex-1 py-3 rounded-full bg-red-600 hover:bg-red-500 text-white font-bold text-center text-xs tracking-wider uppercase shadow-lg shadow-red-500/10 transition-all ${isSubmittingReport ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}
                 >
-                  Wyślij zgłoszenie
+                  {isSubmittingReport ? "Wysyłanie..." : "Wyślij zgłoszenie"}
                 </button>
               </div>
             </form>

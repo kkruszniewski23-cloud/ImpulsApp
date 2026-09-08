@@ -221,12 +221,24 @@ export default function CreateDuelModal({
     setIsSubmitting(true);
     try {
       const usersRef = collection(db, "users");
-      const q = query(usersRef, where("nickname", "==", newDuelOpponent.trim().toLowerCase()), limit(1));
+      const trimmedLower = newDuelOpponent.trim().toLowerCase();
+      // audit (independent review, 6th audit round): `nickname` is stored in
+      // its ORIGINAL case (only `nicknameLowercase` is normalized), while
+      // this input is always lowercased before querying -- so the old
+      // query order (`nickname` first) could only ever match an opponent
+      // whose nickname happened to already be all-lowercase, meaning
+      // "Wyślij wyzwanie" paid for two sequential Firestore round-trips on
+      // essentially every click before falling through to the query that
+      // actually works. Trying `nicknameLowercase` first fixes the common
+      // case; `nickname` stays as a fallback for the (unlikely, but
+      // possible for a legacy/edge-case doc) chance it's set without a
+      // matching `nicknameLowercase`.
+      const q = query(usersRef, where("nicknameLowercase", "==", trimmedLower), limit(1));
       const querySnapshot = await getDocs(q);
 
       let opponentDoc: QueryDocumentSnapshot<DocumentData> | null = null;
       if (querySnapshot.empty) {
-        const q2 = query(usersRef, where("nicknameLowercase", "==", newDuelOpponent.trim().toLowerCase()), limit(1));
+        const q2 = query(usersRef, where("nickname", "==", trimmedLower), limit(1));
         const q2Snap = await getDocs(q2);
         if (q2Snap.empty) {
           onOpenNotifications("❌ Nie znaleziono użytkownika o takim pseudonimie!");

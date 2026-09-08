@@ -266,7 +266,23 @@ function LeagueScreen({ user, stats: _stats, onUpdateUserStats: _onUpdateUserSta
         unsubscribeFallback();
       }
     };
-  }, [user, currentUserUid]);
+    // audit (independent review, 6th audit round): depended on the whole
+    // `user` object -- any unrelated change elsewhere in the app (avatar
+    // upload, an accepted friend request touching `friends`, a
+    // savedQuotes toggle, interests...) gives `user` a new reference and
+    // re-ran this whole effect: tears down the existing onSnapshot, flips
+    // `loading` back to true, and re-subscribes the SAME query. A user on
+    // the League tab saw the leaderboard flash back to the loading spinner
+    // for reasons that have nothing to do with their league standing.
+    // Narrowed to the 3 fields that actually determine which query runs
+    // (leagueTier/leagueGroupId pick the cohort, weeklyXp seeds the "me"
+    // fallback's displayed value) -- the other `user` fields this effect's
+    // body reads (name/nickname/avatarUrl/photoURL/photoUrl, only used to
+    // build the "me" fallback row if absent from the top 30) may lag by one
+    // subscription cycle after an unrelated profile edit, a purely cosmetic
+    // and self-correcting tradeoff.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUserUid, user?.leagueTier, user?.leagueGroupId, user?.weeklyXp]);
 
   const currentTier = user?.leagueTier || "BRONZE";
   const meta = TIER_META[currentTier] || TIER_META.BRONZE;

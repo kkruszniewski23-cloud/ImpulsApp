@@ -4,6 +4,7 @@ import {
   query,
   where,
   limit,
+  orderBy,
   onSnapshot,
   doc,
   deleteDoc,
@@ -184,7 +185,19 @@ function PostsManager({ onOpenNotifications }: { onOpenNotifications: (msg: stri
   const [actionInProgress, setActionInProgress] = useState<string | null>(null);
 
   useEffect(() => {
-    const q = collection(db, "reports");
+    // audit (independent review, 6th audit round): was an unbounded
+    // onSnapshot over the WHOLE collection -- unlike DuelsManager's own
+    // listener a few hundred lines below (`where("status","==","disputed"),
+    // limit(100)`, added for exactly this reason, audit I3), this one had
+    // no limit at all. Every admin session live-synced every report ever
+    // filed on every change to any of them. A `where` filter isn't needed
+    // here the way it was for duels -- every resolution path below
+    // (handleIgnore/handleDeleteOnly/handleBanAndDelete) deletes the report
+    // doc rather than marking it resolved, so this collection only ever
+    // holds reports genuinely awaiting moderation -- but it still had no
+    // upper bound on how many of those could pile up before an admin
+    // clears the queue.
+    const q = query(collection(db, "reports"), orderBy("createdAt", "desc"), limit(200));
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const loadedReports: Report[] = [];
       snapshot.forEach((doc) => {

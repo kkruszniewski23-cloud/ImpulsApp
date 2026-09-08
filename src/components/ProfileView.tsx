@@ -537,7 +537,19 @@ function ProfileView({
     return () => {
       active = false;
     };
-  }, [profileSubTab, stats, history, user]);
+    // audit (independent review, 6th audit round): depended on the whole
+    // `stats`/`user` objects -- App.tsx calls setStats/setUser from dozens
+    // of call sites (habit completion, XP awards, friend actions, streak
+    // updates...), each giving them a new object reference, which re-ran
+    // this entire ~500-line pipeline (up to 500 daily_tasks + 500
+    // reflections + 200 duels fetched from Firestore) every time, even
+    // while the user was sitting on a completely unrelated tab. Only
+    // stats.streak, user.aiInsight, user.goals.length, and
+    // user.current_streak are actually read in the body above; narrowed to
+    // just those (plus `history`, which is genuinely used for the heatmap/
+    // category breakdown itself).
+     
+  }, [profileSubTab, stats?.streak, history, user?.aiInsight, user?.goals?.length, user?.current_streak]);
 
   const handleRefreshAI = async (): Promise<string> => {
     const uid = auth.currentUser?.uid;
@@ -1436,8 +1448,17 @@ function ProfileView({
                 a: "Impuls to spersonalizowane narzędzie do kreowania i automatyzacji codziennych nawyków rozwoju. Nasz unikalny system ułatwia generowanie dedykowanych wyzwań, które dopasowują się do Twoich celów SMART."
               },
               {
+                // audit (independent review, 6th audit round): this used to
+                // claim "100% free, no hidden fees, all advanced features
+                // available to everyone" -- rendered in the same screen as
+                // the "Zarządzanie subskrypcją"/"Odblokuj Impuls PRO" card
+                // a few hundred lines above, and directly contradicted by
+                // real premium gates elsewhere in the app (GoalsView's
+                // 1-active-goal free-tier cap, enforced both here and
+                // server-side via createSmartGoal; the AI-insight refresh
+                // premium check in server.ts; AnalyticsDashboard's paywall).
                 q: "Czy korzystanie z aplikacji jest darmowe?",
-                a: "Tak! Aplikacja Impuls jest w 100% darmowa. Wszystkie zaawansowane funkcje – w tym personalizowany generator wyzwań, cele SMART oraz forum społecznościowe – są w pełni dostępne dla każdego bez żadnych ukrytych opłat."
+                a: "Tak! Podstawowe funkcje Impulsu -- codzienne wyzwania, śledzenie serii, cele SMART i forum społecznościowe -- są w pełni darmowe, bez ukrytych opłat. Impuls PRO to opcjonalna subskrypcja, która dodatkowo odblokowuje m.in. nieograniczoną liczbę aktywnych celów SMART, pełną analitykę rozwoju oraz spersonalizowane wskazówki AI."
               },
               {
                 q: "Jak mogę zdobywać punkty doświadczenia (XP)?",

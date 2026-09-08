@@ -71,7 +71,9 @@ import {
   serverTimestamp,
   arrayUnion,
   increment,
-  runTransaction
+  runTransaction,
+  QueryDocumentSnapshot,
+  DocumentData
 } from "firebase/firestore";
 
 // Matches the "Aktualizacja: 8 lipca 2026 r." date shown on both
@@ -2397,12 +2399,25 @@ export default function App() {
         lastXpUpdateWeek: result.lastXpUpdateWeek
       }));
       setUser(prev => prev ? { ...prev, weeklyXp: result.weeklyXp, lastXpUpdateWeek: result.lastXpUpdateWeek } : null);
-    } catch (error) {
+    } catch (error: any) {
       console.error("Failed to award XP via Cloud Function:", error);
       // audit H9-style rollback: don't leave the optimistic (unpersisted)
       // XP/level showing as if it succeeded.
       setStats(previousStats);
-      triggerAlert("Nie udało się zapisać nagrody XP. Spróbuj ponownie.");
+      // audit (independent review, 6th audit round): this always showed the
+      // same generic "spróbuj ponownie" (try again) regardless of WHY the
+      // award failed -- including awardRewardXp.ts's own daily Pomodoro-
+      // session cap ("resource-exhausted"), where "try again" is actively
+      // wrong advice: no amount of retrying succeeds again until the next
+      // Warsaw calendar day. Combined with PomodoroTimer.tsx's optimistic
+      // "+10 XP!" toast firing before this call even resolves, a capped-out
+      // user saw a contradictory "+10 XP!" then "please try again" pair for
+      // the same action.
+      if (String(error?.code || "").includes("resource-exhausted")) {
+        triggerAlert(error?.message || "Osiągnięto dzienny limit tej nagrody XP. Wróć jutro.");
+      } else {
+        triggerAlert("Nie udało się zapisać nagrody XP. Spróbuj ponownie.");
+      }
     }
   }, [user, stats, triggerAlert]);
 
@@ -3206,16 +3221,46 @@ export default function App() {
       // result instead.
       if (exFriendUid) {
         try {
-          const myPostsSnap = await getDocs(query(collection(db, "posts"), where("authorId", "==", auth.currentUser.uid), limit(500)));
+          // audit (independent review, 6th audit round): was limit(500) --
+          // firestore.rules' posts `list` rule caps request.query.limit at
+          // 100 (not 500 like goals/reflections/habits/friend_requests,
+          // evidently copy-pasted from those), so this query was rejected
+          // outright on every single invocation, silently swallowed by the
+          // catch below. Unfriending someone never actually revoked their
+          // access to this user's past "friends"-tier posts -- the entire
+          // point of this block -- until now. Paginated (not just lowered
+          // to 100) since a prolific poster can genuinely have more than
+          // 100 posts.
+          let cursor: QueryDocumentSnapshot<DocumentData> | undefined;
           const postsBatch = writeBatch(db);
           let hasPostMatches = false;
-          myPostsSnap.forEach(postDoc => {
-            const audience: string[] = postDoc.data().audience || [];
-            if (audience.includes(exFriendUid!)) {
-              postsBatch.update(postDoc.ref, { audience: audience.filter(id => id !== exFriendUid) });
-              hasPostMatches = true;
+          for (;;) {
+            // orderBy("createdAt","desc") matches the already-declared
+            // authorId+createdAt composite index in firestore.indexes.json
+            // (used by the main feed query below) instead of needing a new
+            // one for the ascending direction -- pagination order doesn't
+            // matter here since every page gets processed the same way.
+            let pageQuery = query(
+              collection(db, "posts"),
+              where("authorId", "==", auth.currentUser.uid),
+              orderBy("createdAt", "desc"),
+              limit(100)
+            );
+            if (cursor) {
+              pageQuery = query(pageQuery, startAfter(cursor));
             }
-          });
+            const page = await getDocs(pageQuery);
+            if (page.empty) break;
+            page.forEach(postDoc => {
+              const audience: string[] = postDoc.data().audience || [];
+              if (audience.includes(exFriendUid!)) {
+                postsBatch.update(postDoc.ref, { audience: audience.filter(id => id !== exFriendUid) });
+                hasPostMatches = true;
+              }
+            });
+            cursor = page.docs[page.docs.length - 1];
+            if (page.docs.length < 100) break;
+          }
           if (hasPostMatches) {
             await postsBatch.commit();
           }
@@ -3581,7 +3626,21 @@ export default function App() {
     }
   }, [resolveFriendUserIds, triggerAlert]);
 
-  const handleReportPost = useCallback(async (postId: string, reason: string, explanation: string) => {
+  // audit (independent review, 6th audit round): this already avoided the
+  // H9 "fake success" anti-pattern internally, but its caller
+  // (Community.tsx's report-modal submit handler) didn't know that --  it
+  // fired this off without awaiting it, showed its OWN "thank you, sent
+  // for review" toast unconditionally, and hid the reported post from the
+  // reporter's own view immediately, all before this function's real
+  // outcome was known. Every successful report showed the identical toast
+  // TWICE (this function's own success toast, byte-for-byte the same
+  // string, on top of the caller's), and on failure the caller had
+  // ALREADY told the user it worked and ALREADY hidden the post -- with
+  // nothing ever actually recorded, and no way to report it again since
+  // it stayed hidden for the rest of the session. Now returns whether the
+  // report actually succeeded so the caller can react correctly instead
+  // of assuming.
+  const handleReportPost = useCallback(async (postId: string, reason: string, explanation: string): Promise<boolean> => {
     // audit (independent review, 2026-09-07): this used to show the
     // "thank you, submitted" success message for local/not-yet-synced posts
     // and signed-out sessions, then return WITHOUT ever writing a `reports`
@@ -3590,14 +3649,14 @@ export default function App() {
     // of this file's mutation handlers already avoid).
     if (postId.startsWith("local_post_") || !auth.currentUser) {
       triggerAlert("❌ Ten wpis jeszcze się nie zsynchronizował z serwerem. Odczekaj chwilę i spróbuj zgłosić ponownie.");
-      return;
+      return false;
     }
     try {
       const postRef = doc(db, "posts", postId);
       const postSnap = await getDoc(postRef);
       if (!postSnap.exists()) {
         triggerAlert("❌ Nie udało się znaleźć tego wpisu -- mógł zostać już usunięty.");
-        return;
+        return false;
       }
       const postData = postSnap.data();
       // Batches with a rate_limits/{uid}.lastReportAt write (audit #18):
@@ -3622,9 +3681,11 @@ export default function App() {
       batch.set(doc(db, "rate_limits", auth.currentUser.uid), { lastReportAt: serverTimestamp() }, { merge: true });
       await batch.commit();
       triggerAlert("Dziękujemy, zgłoszenie zostało przesłane do weryfikacji.");
+      return true;
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, "reports");
       triggerAlert("❌ Nie udało się przesłać zgłoszenia. Spróbuj ponownie.");
+      return false;
     }
   }, [user, triggerAlert]);
 
@@ -4535,7 +4596,24 @@ export default function App() {
         // for exactly this reason.
         setLoginError("Podany adres e-mail lub hasło jest nieprawidłowe.");
       } else {
-        setLoginError(`Błąd logowania Firebase: ${error?.message || error}`);
+        // audit (independent review, 6th audit round -- caught live via a
+        // runtime smoke test, not just static reading): every OTHER Firebase
+        // Auth error code fell through to the raw, untranslated English SDK
+        // string (e.g. "Firebase: Error (auth/network-request-failed).") in
+        // an app that's otherwise fully localized to Polish end-to-end. A
+        // real user hitting a flaky connection, a disabled account, or a
+        // too-many-requests lockout during login saw English SDK internals
+        // instead of a translated message.
+        const code = String(error?.code || "");
+        if (code === "auth/network-request-failed") {
+          setLoginError("Brak połączenia z serwerem. Sprawdź internet i spróbuj ponownie.");
+        } else if (code === "auth/too-many-requests") {
+          setLoginError("Zbyt wiele prób logowania. Odczekaj chwilę i spróbuj ponownie.");
+        } else if (code === "auth/user-disabled") {
+          setLoginError("To konto zostało zablokowane. Skontaktuj się z pomocą techniczną.");
+        } else {
+          setLoginError("Wystąpił błąd podczas logowania. Spróbuj ponownie za chwilę.");
+        }
       }
     }
   };
@@ -4560,7 +4638,7 @@ export default function App() {
           <span className="text-xs font-bold text-yellow-500 uppercase tracking-wider">Aplikacja Impuls</span>
         </div>
         <h1 className="text-4xl font-extrabold tracking-tight text-white leading-tight">
-          Rozvijaj się z wyzwaniami <span className="bg-clip-text text-transparent bg-gradient-to-r from-indigo-400 via-purple-400 to-cyan-400 font-black uppercase tracking-wide">Impuls</span>
+          Rozwijaj się z wyzwaniami <span className="bg-clip-text text-transparent bg-gradient-to-r from-indigo-400 via-purple-400 to-cyan-400 font-black uppercase tracking-wide">Impuls</span>
         </h1>
         <p className="text-sm text-slate-400 leading-relaxed font-sans">
           Zbuduj potężne, trwałe nawyki każdego dnia w oparciu o spersonalizowany plan rozwoju. Rywalizuj, udostępniaj wpisy odpowiedzialności i pnij się w rankingach społeczności rówieśniczej.
