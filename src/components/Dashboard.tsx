@@ -234,7 +234,21 @@ interface DashboardProps {
   onUpdateStats?: (updated: Partial<UserStats>) => void;
   onNavigateToTab?: (tab: "home" | "community" | "leaderboard" | "goals" | "profile" | "admin" | "duels", subtab?: "profile" | "analytics") => void;
   onFocusMinutesUpdated?: (newFocusMinutesSpent: number) => void;
+  isPro?: boolean;
 }
+
+// Preview of the XP a challenge completion will award, mirroring
+// completeChallenge.ts's own baseXP formula (golden-day multiplier, then the
+// premium 1.1x bonus) -- display-only, the real balance always comes from
+// that server-side calculation, but several spots below previously omitted
+// the premium bonus and (worse) applied the golden x3 multiplier even to
+// non-golden challenges via `xpMultiplier || 3`'s fallback (independent
+// audit round 8).
+const previewChallengeXp = (challenge: Challenge, isPro: boolean): number => {
+  const goldenMultiplier = challenge.isGolden ? (challenge.xpMultiplier || 3) : 1;
+  const base = (challenge.xp || 50) * goldenMultiplier;
+  return isPro ? Math.ceil(base * 1.1) : base;
+};
 
 // audit (independent review, 4th audit round): mediaUrl ends up as a base64
 // data URL embedded directly in the post document (completeChallenge.ts caps
@@ -365,7 +379,8 @@ function Dashboard({
   onAddXp,
   onUpdateStats,
   onNavigateToTab,
-  onFocusMinutesUpdated
+  onFocusMinutesUpdated,
+  isPro = false
 }: DashboardProps) {
   const [selectedCat, setSelectedCat] = useState<string>("Dowolna");
   const [isReviewOpen, setIsReviewOpen] = useState(false);
@@ -837,13 +852,9 @@ function Dashboard({
         <div className="flex justify-between items-center gap-1.5 bg-slate-950/40 p-3 rounded-2xl border border-slate-850/50">
           {Array.from({ length: 7 }).map((_, index) => {
             const dayNum = index + 1;
-            // Calculate active indicator
-            const isLit = stats.streak > 0 && (
-              stats.streak % 7 === 0 
-                ? true 
-                : (stats.streak % 7 >= dayNum || stats.streak >= dayNum)
-            );
-            
+            const daysInCycle = stats.streak % 7 === 0 && stats.streak > 0 ? 7 : stats.streak % 7;
+            const isLit = dayNum <= daysInCycle;
+
             return (
               <div key={index} className="flex flex-col items-center gap-1.5 flex-1">
                 <div className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all duration-300 border ${
@@ -1057,7 +1068,7 @@ function Dashboard({
               </span>
               {currentChallenge.isGolden && (
                 <div className="flex items-center gap-1 px-2.5 py-1 bg-yellow-400 text-slate-950 rounded-full text-[9px] font-black uppercase tracking-wider animate-pulse border border-yellow-300 shadow">
-                  🔥 {currentChallenge.xp * (currentChallenge.xpMultiplier || 3)} XP (Złoty Dzień x3!)
+                  🔥 {previewChallengeXp(currentChallenge, isPro)} XP (Złoty Dzień x3!)
                 </div>
               )}
               <div className="flex items-center gap-2 text-slate-400 font-medium">
@@ -1066,8 +1077,7 @@ function Dashboard({
                 </span>
                 {(() => {
                   const category = currentChallenge.category || "";
-                  const xpMultiplier = currentChallenge.isGolden ? (currentChallenge.xpMultiplier || 3) : 1;
-                  const xp = currentChallenge.xpReward || (currentChallenge.xp * xpMultiplier);
+                  const xp = currentChallenge.xpReward || previewChallengeXp(currentChallenge, isPro);
                   const attribute = currentChallenge.attributeCategory || (
                     category.toLowerCase().includes("fitness") || category.toLowerCase().includes("sport") || category.toLowerCase().includes("zdrowie") || category.toLowerCase().includes("ciało") ? "Ciało" :
                     category.toLowerCase().includes("finanse") || category.toLowerCase().includes("biznes") || category.toLowerCase().includes("sprzedaż") || category.toLowerCase().includes("praca") || category.toLowerCase().includes("przedsiębiorczość") || category.toLowerCase().includes("technologia") || category.toLowerCase().includes("produktywność") || category.toLowerCase().includes("przywództwo") ? "Praca" : "Umysł"
@@ -1246,7 +1256,7 @@ function Dashboard({
                     <CheckCircle2 className={`w-5 h-5 ${
                       currentChallenge.isGolden ? "fill-amber-500 text-white" : "fill-emerald-500 text-white"
                     }`} /> 
-                    <span>Wyzwanie ukończone! (+{currentChallenge.xp * (currentChallenge.xpMultiplier || 3)} XP)</span>
+                    <span>Wyzwanie ukończone! (+{previewChallengeXp(currentChallenge, isPro)} XP)</span>
                   </div>
                 </motion.div>
               ) : (
@@ -1794,7 +1804,7 @@ function Dashboard({
                   <div className="flex items-center justify-between text-[11px]">
                     <span className="text-slate-400">Nagroda podstawowa:</span>
                     <span className={`font-bold font-mono ${currentChallenge.isGolden ? "text-yellow-400" : "text-indigo-300"}`}>
-                      +{currentChallenge.xp * (currentChallenge.xpMultiplier || 3)} XP {currentChallenge.isGolden && " (x3! 🌟)"}
+                      +{previewChallengeXp(currentChallenge, isPro)} XP {currentChallenge.isGolden && " (x3! 🌟)"}
                     </span>
                   </div>
                   {stats.streak > 0 && (
@@ -1809,7 +1819,7 @@ function Dashboard({
                   <div className="pt-1.5 border-t border-slate-800/40 flex items-center justify-between text-xs font-bold">
                     <span className="text-slate-200">ŁĄCZNA NAGRODA:</span>
                     <span className={`font-extrabold font-mono text-sm ${currentChallenge.isGolden ? "text-yellow-400" : "text-indigo-400"}`}>
-                      +{(currentChallenge.xp * (currentChallenge.xpMultiplier || 3)) + stats.streak} XP
+                      +{previewChallengeXp(currentChallenge, isPro) + stats.streak} XP
                     </span>
                   </div>
                 </div>
@@ -1832,13 +1842,9 @@ function Dashboard({
               <div className="flex justify-between items-center gap-1 bg-slate-900/60 p-2 rounded-xl border border-slate-800/40">
                 {Array.from({ length: 7 }).map((_, index) => {
                   const dayNum = index + 1;
-                  // Calculate active indicator
-                  const isLit = stats.streak > 0 && (
-                    stats.streak % 7 === 0 
-                      ? true 
-                      : (stats.streak % 7 >= dayNum || stats.streak >= dayNum)
-                  );
-                  
+                  const daysInCycle = stats.streak % 7 === 0 && stats.streak > 0 ? 7 : stats.streak % 7;
+                  const isLit = dayNum <= daysInCycle;
+
                   return (
                     <div key={index} className="flex flex-col items-center gap-1 flex-1">
                       <div className={`w-7 h-7 rounded-lg flex items-center justify-center transition-all duration-300 border ${

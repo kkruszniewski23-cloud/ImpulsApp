@@ -105,7 +105,11 @@ function LeagueScreen({ user, stats: _stats, onUpdateUserStats: _onUpdateUserSta
 
     const computeDeadlineMs = (now: Date): number => {
       const { weekday, hour, minute, second } = getWarsawParts(now);
-      const secondsUntilMidnightRollover = (23 - hour) * 3600 + (59 - minute) * 60 + (59 - second);
+      // Target 23:59:00, not 23:59:59 -- processWeeklyLeagues' own cron
+      // schedule fires at the top of that minute, so counting down to :59
+      // left the countdown reading a full minute after the round had
+      // already actually settled (independent audit round 8).
+      const secondsUntilMidnightRollover = (23 - hour) * 3600 + (59 - minute) * 60 - second;
       const daysUntilSunday = weekday === 0 && secondsUntilMidnightRollover >= 0 ? 0 : (7 - weekday) % 7;
       return now.getTime() + daysUntilSunday * 24 * 60 * 60 * 1000 + secondsUntilMidnightRollover * 1000;
     };
@@ -159,11 +163,22 @@ function LeagueScreen({ user, stats: _stats, onUpdateUserStats: _onUpdateUserSta
 
     // Set up Firestore query & real-time snapshot
     const usersRef = collection(db, "users");
+    // MEDIUM fix (independent audit round 8): distributeGroupSizes
+    // (functions/src/domain/leagues.ts) can produce a single group of up to
+    // 44 members (TARGET_GROUP_SIZE=30 only steers the average) -- capping
+    // this query at 30 silently dropped ranks 31-44 from the list entirely,
+    // and the zoneSize/demotion-zone math a few lines below derives its
+    // "bottom 5" purely from leagueUsers.length, so it was flagging ranks
+    // 26-30 as the demotion zone instead of the real bottom 5 (ranks 40-44),
+    // while genuinely safe mid-pack members never appeared in the list at
+    // all. 50 matches firestore.rules' own hard ceiling on `list` queries
+    // against `users` (see the fallback query's own comment below), which
+    // comfortably covers the true max.
     const q = query(
       usersRef,
       where("leagueGroupId", "==", myGroupId),
       orderBy("weeklyXp", "desc"),
-      limit(30)
+      limit(50)
     );
 
     setLoading(true);
@@ -188,7 +203,7 @@ function LeagueScreen({ user, stats: _stats, onUpdateUserStats: _onUpdateUserSta
           });
         });
 
-        // Ensure current user is in the list with newest active state even if they're not in the top 30
+        // Ensure current user is in the list with newest active state even if they're not in the top 50
         const meIndex = fetchedUsers.findIndex((u) => u.id === currentUserUid);
         if (meIndex >= 0) {
           fetchedUsers[meIndex].weeklyXp = Math.max(fetchedUsers[meIndex].weeklyXp, myWeeklyXp);
@@ -248,7 +263,11 @@ function LeagueScreen({ user, stats: _stats, onUpdateUserStats: _onUpdateUserSta
                 leagueGroupId: data.leagueGroupId || myGroupId,
               });
             });
-            const sortedFallback = fallbackUsers.sort((a, b) => b.weeklyXp - a.weeklyXp).slice(0, 30);
+            // No .slice(0, 30) here either (independent audit round 8) --
+            // the query above is already capped at 50 by firestore.rules'
+            // own limit, and truncating further threw away the same real
+            // group members the primary query's fix above restores.
+            const sortedFallback = fallbackUsers.sort((a, b) => b.weeklyXp - a.weeklyXp);
             setLeagueUsers(sortedFallback);
             setLoading(false);
           },

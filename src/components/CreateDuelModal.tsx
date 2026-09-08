@@ -627,6 +627,7 @@ export default function CreateDuelModal({
               placeholder="Np. Przegrany stawia dobrą kawę rano"
               value={newDuelPhysicalStake}
               onChange={(e) => setNewDuelPhysicalStake(e.target.value)}
+              maxLength={200}
               className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
             />
             

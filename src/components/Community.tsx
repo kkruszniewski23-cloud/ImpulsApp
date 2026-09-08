@@ -276,13 +276,14 @@ function Community({
     const currNick = (user?.nickname || "").trim().toLowerCase();
     const currName = (user?.name || "").trim().toLowerCase();
 
-    // Exclude current user from the searchable list
+    // Exclude current user and blocked users from the searchable list
     return allRegisteredUsers.filter(u => {
       const uNick = (u.nickname || "").toLowerCase();
       const uName = (u.name || "").toLowerCase();
+      if (u.id && blockedUserIds.includes(u.id)) return false;
       return uNick !== currNick && uName !== currName;
     });
-  }, [allRegisteredUsers, user]);
+  }, [allRegisteredUsers, user, blockedUserIds]);
 
   // Synchronous recommendation logic based on mutual connections counting (and other registered users)
   const friendSuggestions = useMemo(() => {

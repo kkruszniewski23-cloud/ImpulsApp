@@ -103,7 +103,13 @@ const DEFAULT_BADGES: Badge[] = [
   // SILVER (Średnie - Przełamywanie barier)
   { id: "s_przed_switem", title: "Przed Świtem", description: "Ukończ wyzwanie przed 6:00 rano.", tier: "Silver", icon: "Zap", xpBonus: 150 },
   { id: "s_stabilny_krok", title: "Stabilny Krok", description: "Osiągnij serię 14 dni bez przerwy.", tier: "Silver", icon: "Shield", xpBonus: 150 },
-  { id: "s_wielki_powrot", title: "Wielki Powrót", description: "Wykonaj wyzwanie i rozpocznij nową serię natychmiast następnego dnia po utracie streaku trwającego min. 7 dni.", tier: "Silver", icon: "Flame", xpBonus: 150 },
+  // MEDIUM fix (independent audit round 8): description used to promise "restart
+  // a streak the day after losing one of 7+ days" -- the actual unlock condition
+  // (badges.ts) only ever checked an active streak plus 8 total completions,
+  // with no streak-loss/restart history check at all. Rewritten to describe
+  // what the badge actually rewards, rather than leaving a promise the code
+  // never verified.
+  { id: "s_wielki_powrot", title: "Wielki Powrót", description: "Ukończ swoje 8. wyzwanie w aplikacji, utrzymując aktywną serię dni z rzędu.", tier: "Silver", icon: "Flame", xpBonus: 150 },
   { id: "s_fotoreporter", title: "Fotoreporter", description: "Dodaj zdjęcie do swojego zrealizowanego wyzwania na tablicy.", tier: "Silver", icon: "Camera", xpBonus: 150 },
   { id: "s_lodolamacz", title: "Lodołamacz", description: "Zareaguj na posty 5 różnych osób, z którymi wcześniej nie wchodziłeś w interakcję.", tier: "Silver", icon: "Heart", xpBonus: 150 },
 
@@ -119,7 +125,12 @@ const DEFAULT_BADGES: Badge[] = [
   { id: "p_weteran_xp", title: "Weteran XP", description: "Zdobądź łącznie 50 000 punktów doświadczenia.", tier: "Platinum", icon: "Sparkles", xpBonus: 600 },
   { id: "p_maratonczyk", title: "Maratończyk", description: "Wykonaj łącznie 200 wyzwań.", tier: "Platinum", icon: "Award", xpBonus: 600 },
   { id: "p_ulubieniec_tlumow", title: "Ulubieniec Tłumów", description: "Jeden z Twoich postów stał się viralem społeczności i zdobył 100 reakcji.", tier: "Platinum", icon: "Users", xpBonus: 600 },
-  { id: "p_zawsze_na_czas", title: "Zawsze na Czas", description: "Wykonaj codzienne wyzwanie dokładnie w tym samym, dwugodzinnym oknie czasowym przez 30 dni z rzędu.", tier: "Platinum", icon: "Zap", xpBonus: 600 },
+  // MEDIUM fix (independent audit round 8): description promised completing
+  // the challenge in the exact same 2-hour window for 30 days straight -- the
+  // actual unlock condition (badges.ts) only ever checked a 30-day streak,
+  // with no time-of-day consistency check at all. Rewritten to match, same
+  // reasoning as s_wielki_powrot above.
+  { id: "p_zawsze_na_czas", title: "Zawsze na Czas", description: "Osiągnij serię 30 dni bez przerwy.", tier: "Platinum", icon: "Zap", xpBonus: 600 },
 
   // DIAMOND (Legendarne - Ikona Aplikacji)
   { id: "d_wladca_czasu", title: "Władca Czasu", description: "Osiągnij monumentalną serię 500 dni.", tier: "Diamond", icon: "Award", xpBonus: 2000 },
@@ -2249,22 +2260,6 @@ export default function App() {
       return false;
     }
 
-    // Optimistic local UI: mark the challenge complete right away so the
-    // button/state updates without waiting on the round-trip below. The
-    // authoritative XP/level/streak numbers -- the whole point of routing
-    // this through completeChallenge instead of writing Firestore directly
-    // -- come back from the Cloud Function and are what actually get stored.
-    const previousChallenge = currentChallenge;
-    const previousDrawn = drawnChallengesThisDay;
-    const optimisticChallenge = { ...currentChallenge, completed: true, completedAt: new Date().toISOString() };
-    setCurrentChallenge(optimisticChallenge);
-    const optimisticDrawn = drawnChallengesThisDay.map(ch =>
-      ch.id === currentChallenge.id ? optimisticChallenge : ch
-    );
-    setDrawnChallengesThisDay(optimisticDrawn);
-    localStorage.setItem("dc_drawn_challenges", JSON.stringify(optimisticDrawn));
-    setHistory(prev => [optimisticChallenge, ...prev]);
-
     try {
       const callCompleteChallenge = httpsCallable(functions, "completeChallenge");
       const response = await callCompleteChallenge({
@@ -2306,6 +2301,29 @@ export default function App() {
 
       setFeedPosts(prev => [{ id: result.postId, ...result.post } as unknown as FeedPost, ...prev]);
 
+      // Mark the challenge complete only now, after the server has actually
+      // confirmed it (independent audit round 8): this used to happen
+      // optimistically before the network call, which made Dashboard.tsx's
+      // `currentChallenge` effect (false -> true transition) fire the full
+      // celebration screen (confetti + "Gratulacje!" modal) immediately,
+      // before the server had any say. On a real rejection (daily
+      // completion cap, a stale/already-completed challenge, a network
+      // error) the celebration was already on screen, on top of the still-
+      // open proof modal, telling the user they'd earned XP/streak they
+      // had not -- with nothing to correct it once the catch block below
+      // silently reverted `currentChallenge` underneath it. The proof
+      // modal's own `isPublishing` state already covers the in-flight UI
+      // (a spinner + "Zapisywanie..."), so nothing needs to change
+      // optimistically before this point.
+      const completedChallenge = { ...currentChallenge, completed: true, completedAt: new Date().toISOString() };
+      setCurrentChallenge(completedChallenge);
+      const updatedDrawn = drawnChallengesThisDay.map(ch =>
+        ch.id === currentChallenge.id ? completedChallenge : ch
+      );
+      setDrawnChallengesThisDay(updatedDrawn);
+      localStorage.setItem("dc_drawn_challenges", JSON.stringify(updatedDrawn));
+      setHistory(prev => [completedChallenge, ...prev]);
+
       if (result.leveledUp) {
         feedback.heavy();
         feedback.playLevelUp();
@@ -2340,11 +2358,10 @@ export default function App() {
       return true;
     } catch (error: any) {
       console.error("completeChallenge failed:", error);
-      // Roll back the optimistic completion -- the server didn't accept it.
-      setCurrentChallenge(previousChallenge);
-      setDrawnChallengesThisDay(previousDrawn);
-      localStorage.setItem("dc_drawn_challenges", JSON.stringify(previousDrawn));
-      setHistory(prev => prev.filter(h => h !== optimisticChallenge));
+      // No optimistic local state to roll back (independent audit round 8)
+      // -- currentChallenge/drawnChallengesThisDay/history are now only
+      // ever updated after a confirmed server success above, so a failure
+      // here never touched them in the first place.
 
       const code = String(error?.code || "");
       if (code.includes("already-exists")) {
@@ -2589,9 +2606,14 @@ export default function App() {
     const nicknameLower = nickname.trim().toLowerCase();
     if (!auth.currentUser || !nicknameLower) return false;
     try {
+      // createdAt as serverTimestamp() (independent audit round 8, was a
+      // client ISO string) -- firestore.rules' orphan-takeover rule needs a
+      // real Timestamp to compare against request.time for the expiry
+      // check; see its comment for why an abandoned reservation can safely
+      // become reclaimable after a grace period.
       await setDoc(doc(db, "nicknames", nicknameLower), {
         uid: auth.currentUser.uid,
-        createdAt: new Date().toISOString()
+        createdAt: serverTimestamp()
       });
       return true;
     } catch (err) {
@@ -3531,8 +3553,8 @@ export default function App() {
       return;
     }
 
+    const postRef = doc(db, "posts", postId);
     try {
-      const postRef = doc(db, "posts", postId);
       // audit (post-merge review finding #15): this used to getDoc() the
       // post, manually splice a new element onto its `comments` array in
       // memory, and updateDoc() the whole reconstructed array back --a
@@ -3547,7 +3569,14 @@ export default function App() {
       // value actually is at commit time, not a client-side snapshot, so
       // two concurrent comments now both succeed and both end up in the
       // array, with no race window at all.
-      await updateDoc(postRef, {
+      // Batched with the rate_limits/{uid}.lastCommentAt stamp (independent
+      // audit round 8): firestore.rules' Tier 2 comment-append branch now
+      // requires passesRateLimit('lastCommentAt', ...), the same pattern
+      // createPost/createNotification already use -- the client proves it
+      // isn't spamming by writing that timestamp in the SAME atomic write as
+      // the comment itself.
+      const commentBatch = writeBatch(db);
+      commentBatch.update(postRef, {
         commentsCount: increment(1),
         // authorId is required by firestore.rules (audit C8) so a comment
         // can't be appended under someone else's name -- the rule checks
@@ -3559,9 +3588,41 @@ export default function App() {
           content: newCommentLocal.content,
           timeString: "przed chwilą",
           createdAt: timestampStr
-        })
+        }),
+        // RODO fix (independent audit round 8): tracks every distinct uid
+        // that has ever commented on this post, so deleteUserAccount.ts/
+        // exportUserData.ts can find (and scrub, or export) this user's own
+        // comments left on someone ELSE's post -- see firestore.rules'
+        // isValidCommentAuthorIds for why it can only ever grow.
+        commentAuthorIds: arrayUnion(auth.currentUser.uid)
       });
+      commentBatch.set(doc(db, "rate_limits", auth.currentUser.uid), { lastCommentAt: serverTimestamp() }, { merge: true });
+      await commentBatch.commit();
+    } catch (err) {
+      // audit H9-style rollback (post-merge review finding #15): this used
+      // to only log the error, leaving the optimistic comment showing in
+      // the UI as if it had posted even though nothing was saved.
+      console.error("Failed persisting comment to Firestore:", err);
+      handleFirestoreError(err, OperationType.CREATE, `posts/${postId}/comments`);
+      if (previousPost) {
+        setFeedPosts(prev => prev.map(post => (post.id === postId ? previousPost : post)));
+      }
+      triggerAlert("❌ Nie udało się zapisać komentarza. Spróbuj ponownie.");
+      return;
+    }
 
+    // MEDIUM fix (independent audit round 8): this used to run inside the
+    // SAME try block as the comment write above -- if createNotification's
+    // own rate_limits/{uid}.lastNotificationAt cooldown collided (e.g.
+    // commenting on two different posts within 3s of each other), its
+    // thrown error was caught by the comment's own catch block, which
+    // rolled the ALREADY-PERSISTED comment back out of local state with a
+    // false "nie udało się zapisać komentarza" toast -- and retrying then
+    // created a genuine duplicate comment, since the original write had, in
+    // fact, succeeded. A separate try/catch here means a notification
+    // failure only drops the notification (logged, silently), never
+    // touches the comment that's already safely saved.
+    try {
       // Trigger in-app notification. This read doesn't need to be the same
       // one used to build the write above (there isn't one anymore) --
       // authorId/content practically never change after a post is created,
@@ -3587,16 +3648,8 @@ export default function App() {
           });
         }
       }
-    } catch (err) {
-      // audit H9-style rollback (post-merge review finding #15): this used
-      // to only log the error, leaving the optimistic comment showing in
-      // the UI as if it had posted even though nothing was saved.
-      console.error("Failed persisting comment to Firestore:", err);
-      handleFirestoreError(err, OperationType.CREATE, `posts/${postId}/comments`);
-      if (previousPost) {
-        setFeedPosts(prev => prev.map(post => (post.id === postId ? previousPost : post)));
-      }
-      triggerAlert("❌ Nie udało się zapisać komentarza. Spróbuj ponownie.");
+    } catch (notifErr) {
+      console.error("Failed to send comment notification (comment itself was already saved):", notifErr);
     }
   }, [user, feedPosts, createNotification, triggerAlert]);
 
@@ -4876,6 +4929,7 @@ export default function App() {
                       onUpdateStats={handleUpdateUserStats}
                       onNavigateToTab={handleNavigateToTab}
                       onFocusMinutesUpdated={handleFocusMinutesUpdated}
+                      isPro={isPro}
                     />
                   )}
                   {activeTab === "community" && (

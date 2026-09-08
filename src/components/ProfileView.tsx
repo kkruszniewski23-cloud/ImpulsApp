@@ -9,7 +9,7 @@ import AnalyticsDashboard, { AnalyticsData } from "./AnalyticsDashboard";
 import { Purchases } from "@revenuecat/purchases-capacitor";
 import { RevenueCatUI } from "@revenuecat/purchases-capacitor-ui";
 import { isNativeApp, getApiUrl } from "../utils/api";
-import { getWarsawDayKey, toWarsawDateKey, warsawDayKeyToLocalDate } from "../utils/dateUtils";
+import { getWarsawDayKey, getWarsawDayOfWeek, toWarsawDateKey, warsawDayKeyToLocalDate } from "../utils/dateUtils";
 import Modal from "./Modal";
 
 interface ProfileViewProps {
@@ -307,7 +307,9 @@ function ProfileView({
 
       let totalMinutes = 0;
       const processItem = (dateObj: Date, mins: number) => {
-        let dayIndex = dateObj.getDay() - 1; // 0: Sun, 1: Mon, etc -> 0: Mon, 6: Sun
+        // Warsaw calendar day, not the device's -- same bug class already
+        // fixed for the 90-day heatmap above (independent audit round 8).
+        let dayIndex = getWarsawDayOfWeek(dateObj) - 1; // 0: Sun, 1: Mon, etc -> 0: Mon, 6: Sun
         if (dayIndex < 0) dayIndex = 6; // Sunday
         if (dayIndex >= 0 && dayIndex < 7) {
           dailyFocusMinutes[dayIndex] += mins;
@@ -1131,13 +1133,9 @@ function ProfileView({
         <div className="flex justify-between items-center gap-1.5 bg-slate-950/40 p-3 rounded-2xl border border-slate-850/50">
           {Array.from({ length: 7 }).map((_, index) => {
             const dayNum = index + 1;
-            // Calculate active indicator
-            const isLit = stats.streak > 0 && (
-              stats.streak % 7 === 0 
-                ? true 
-                : (stats.streak % 7 >= dayNum || stats.streak >= dayNum)
-            );
-            
+            const daysInCycle = stats.streak % 7 === 0 && stats.streak > 0 ? 7 : stats.streak % 7;
+            const isLit = dayNum <= daysInCycle;
+
             return (
               <div key={index} className="flex flex-col items-center gap-1.5 flex-1">
                 <div className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all duration-300 border ${
