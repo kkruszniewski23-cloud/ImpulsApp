@@ -1,7 +1,18 @@
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { logger } from "firebase-functions";
+import { FieldPath, QueryDocumentSnapshot } from "firebase-admin/firestore";
 import { db, messaging } from "./admin";
 import { getWarsawDayKey } from "./domain/xp";
+
+// audit (independent review, 5th audit round): this was a single
+// unpaginated `.get()` across the whole `users` collection -- the exact
+// same scaling risk leagues.ts's processWeeklyLeagues and migratePii.ts's
+// migratePublicUserPii were already fixed for (both explicitly paginate,
+// citing this same risk), and migratePii.ts's own comment even claims
+// streakReminders.ts "already" gets the same treatment "for exactly that
+// reason" -- it didn't. Mirrors leagues.ts's pattern: cursor by document id,
+// project only the fields this function actually reads.
+const USERS_PAGE_SIZE = 1000;
 
 /**
  * Server-side replacement for src/utils/notificationsService.ts's
@@ -31,38 +42,57 @@ export const sendStreakReminders = onSchedule(
     let sent = 0;
     let skippedInvalidTime = 0;
 
-    const usersSnap = await db.collection("users").where("notifications_enabled", "==", true).get();
-
     // First pass: apply the cheap, synchronous filters (notification_time
     // match, streak, already-opened-today) with no I/O, collecting only the
-    // users who actually need their (PII) push token looked up.
+    // users who actually need their (PII) push token looked up. Paginated by
+    // document id instead of one unbounded .get() -- see USERS_PAGE_SIZE's
+    // comment above -- and .select() projects only the 4 fields this loop
+    // actually reads, not every field on every matching user document.
     const candidates: Array<{ userId: string; currentStreak: number }> = [];
-    for (const userDoc of usersSnap.docs) {
-      const u = userDoc.data();
-
-      // audit G8: a malformed notification_time (bad input, legacy data) used
-      // to parseInt() to NaN, and NaN !== currentHour is always true -- the
-      // user silently never got a reminder, with nothing in the logs to
-      // explain why. Reject anything that isn't HH:MM instead of comparing
-      // against a NaN.
-      const prefTime: string = typeof u.notification_time === "string" ? u.notification_time : "16:00";
-      const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(prefTime);
-      if (!match) {
-        skippedInvalidTime++;
-        continue;
+    let lastDoc: QueryDocumentSnapshot | undefined;
+    for (;;) {
+      let pageQuery = db
+        .collection("users")
+        .where("notifications_enabled", "==", true)
+        .select("notification_time", "current_streak", "streak", "last_app_open_date")
+        .orderBy(FieldPath.documentId())
+        .limit(USERS_PAGE_SIZE);
+      if (lastDoc) {
+        pageQuery = pageQuery.startAfter(lastDoc);
       }
-      const prefHour = parseInt(match[1], 10);
-      if (prefHour !== currentHour) continue;
+      const page = await pageQuery.get();
+      if (page.empty) break;
 
-      processed++;
+      for (const userDoc of page.docs) {
+        const u = userDoc.data();
 
-      const currentStreak = u.current_streak ?? u.streak ?? 0;
-      if (currentStreak <= 0) continue;
+        // audit G8: a malformed notification_time (bad input, legacy data) used
+        // to parseInt() to NaN, and NaN !== currentHour is always true -- the
+        // user silently never got a reminder, with nothing in the logs to
+        // explain why. Reject anything that isn't HH:MM instead of comparing
+        // against a NaN.
+        const prefTime: string = typeof u.notification_time === "string" ? u.notification_time : "16:00";
+        const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(prefTime);
+        if (!match) {
+          skippedInvalidTime++;
+          continue;
+        }
+        const prefHour = parseInt(match[1], 10);
+        if (prefHour !== currentHour) continue;
 
-      // Already opened the app today -- nothing to remind them about.
-      if (u.last_app_open_date === todayDate) continue;
+        processed++;
 
-      candidates.push({ userId: userDoc.id, currentStreak });
+        const currentStreak = u.current_streak ?? u.streak ?? 0;
+        if (currentStreak <= 0) continue;
+
+        // Already opened the app today -- nothing to remind them about.
+        if (u.last_app_open_date === todayDate) continue;
+
+        candidates.push({ userId: userDoc.id, currentStreak });
+      }
+
+      lastDoc = page.docs[page.docs.length - 1];
+      if (page.docs.length < USERS_PAGE_SIZE) break;
     }
 
     // audit finding #27: this used to be one sequentially-awaited

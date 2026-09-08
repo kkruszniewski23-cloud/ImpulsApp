@@ -57,6 +57,8 @@ export const exportUserData = onCall(async (request) => {
     duelsAsPlayer1Snap,
     duelsAsPlayer2Snap,
     focusSessionsSnap,
+    historySnap,
+    badgeProgressSnap,
   ] = await Promise.all([
     db.collection("users").doc(uid).get(),
     db.collection("users").doc(uid).collection("private").doc("pii").get(),
@@ -81,6 +83,14 @@ export const exportUserData = onCall(async (request) => {
     db.collection("duels").where("player1Id", "==", uid).get(),
     db.collection("duels").where("player2Id", "==", uid).get(),
     db.collection("users").doc(uid).collection("focusSessions").get(),
+    // audit (independent review, 5th audit round): same "this function's own
+    // doc comment promises every piece of data, but doesn't include it" gap
+    // as findings #15/#24 above, for the two subcollections the last two
+    // rounds introduced -- history (completeChallenge.ts's per-completion
+    // timestamps) and private/badgeProgress (awardReactionXp.ts's reaction
+    // counters) were never added here.
+    db.collection("users").doc(uid).collection("history").get(),
+    db.collection("users").doc(uid).collection("private").doc("badgeProgress").get(),
   ]);
 
   // A duel the user's on either side of should appear once, not duplicated
@@ -106,5 +116,7 @@ export const exportUserData = onCall(async (request) => {
     friendRequestsReceived: mapDocs(receivedFriendRequestsSnap),
     duels: Array.from(duelsById.values()),
     focusSessions: mapDocs(focusSessionsSnap),
+    history: mapDocs(historySnap),
+    badgeProgress: mapDoc(badgeProgressSnap),
   };
 });

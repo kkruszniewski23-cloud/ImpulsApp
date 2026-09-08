@@ -89,6 +89,28 @@ describe("createSmartGoal -- free-tier active-goal limit (independent review, 4t
     await expect(createSmartGoal.run(callableRequest(baseGoalInput, uid))).rejects.toThrow(/Plan darmowy/);
   });
 
+  it("independent review, 5th audit round -- rejects the second of two concurrent calls for a free-tier user with no existing goals", async () => {
+    const uid = await seedUser({ premiumPlan: "free" });
+
+    // Both calls start with zero active goals; the fix wraps the
+    // count-check and the write in one transaction so Firestore serializes
+    // them (the second one retries and re-sees the first's commit) instead
+    // of letting both pass the same "0 active goals" read.
+    const results = await Promise.allSettled([
+      createSmartGoal.run(callableRequest(baseGoalInput, uid)),
+      createSmartGoal.run(callableRequest(baseGoalInput, uid)),
+    ]);
+
+    const fulfilled = results.filter((r) => r.status === "fulfilled");
+    const rejected = results.filter((r) => r.status === "rejected");
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect(String((rejected[0] as PromiseRejectedResult).reason)).toMatch(/Plan darmowy/);
+
+    const finalGoalsSnap = await db.collection("goals").where("userId", "==", uid).get();
+    expect(finalGoalsSnap.docs.filter((d) => (d.data().progress ?? 0) < 100)).toHaveLength(1);
+  });
+
   it("allows a new active goal for a free-tier user whose only existing goal is completed", async () => {
     const uid = await seedUser({ premiumPlan: "free" });
     await seedGoal(uid, 100); // completed, doesn't count as active

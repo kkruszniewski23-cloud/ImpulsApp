@@ -135,7 +135,25 @@ export const completeChallenge = onCall(async (request) => {
     const isPremium = u.premiumPlan === "premium";
     const isGoldenToday = isGoldenDayForUser(uid, getWarsawDayKey(now));
     const challengeMultiplier = isGoldenToday ? 3 : 1;
-    let baseXP = (currentChallenge.xp || 50) * challengeMultiplier;
+    // audit (independent review, 5th audit round): currentChallenge.xp was
+    // trusted as-is here -- but currentChallenge itself IS client-writable
+    // (firestore.rules' users/{userId} update rule keeps it in the owner
+    // list for legitimate reasons like drawing a new challenge, and only
+    // type-checks it as `is map` with a key-count cap, never a per-field
+    // bound). This function's own header comment claims "the client no
+    // longer gets to assert 'I earned N XP'" -- that was false: any
+    // signed-in user could updateDoc their own currentChallenge.xp to an
+    // arbitrary value directly (bypassing /api/challenge/generate entirely)
+    // and then call this function for unlimited free XP. server.ts's own
+    // calculateXpForDifficulty never returns more than 150 (expert
+    // difficulty) for any legitimately-generated challenge -- clamping to
+    // that same ceiling here bounds the exploit to, at most, the value a
+    // genuine challenge could ever have carried, regardless of what the
+    // client's own document actually contains.
+    const MAX_CHALLENGE_BASE_XP = 150;
+    const rawChallengeXp = typeof currentChallenge.xp === "number" ? currentChallenge.xp : 50;
+    const cappedChallengeXp = Math.max(0, Math.min(MAX_CHALLENGE_BASE_XP, rawChallengeXp));
+    let baseXP = cappedChallengeXp * challengeMultiplier;
     if (isPremium) {
       baseXP = Math.ceil(baseXP * 1.1);
     }

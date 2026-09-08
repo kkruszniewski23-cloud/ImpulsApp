@@ -46,18 +46,35 @@ export const awardReactionXp = onCall(async (request) => {
   // any firestore.rules match block (denied to clients by the top-level
   // deny-by-default), is where that real signal now lives.
   const badgeProgressRef = db.collection("users").doc(uid).collection("private").doc("badgeProgress");
+  // audit (independent review, 5th audit round): "has this reactor ever
+  // reacted to this post before" used to be a single ever-growing array
+  // field (everReactedPostIds) on badgeProgressRef itself -- for a highly
+  // engaged multi-year user that could realistically approach Firestore's
+  // 1MiB document-size ceiling, and since it shares a transaction with the
+  // reaction write itself, hitting that ceiling would start failing
+  // awardReactionXp outright (breaking the ability to react to posts at
+  // all, not just badge tracking). A tiny marker doc per distinct post,
+  // in its own subcollection, carries no such ceiling -- existence alone is
+  // all this check needs.
+  const reactedPostMarkerRef = badgeProgressRef.collection("reactedPosts").doc(postId);
+  // reactedAuthorIds only ever needs to prove ">= 5 distinct authors" for
+  // s_lodolamacz -- capped well above that so it can never approach any
+  // meaningful size, without needing its own subcollection.
+  const MAX_TRACKED_REACTED_AUTHORS = 200;
 
   const result = await db.runTransaction(async (tx) => {
-    const [postSnap, reactorSnap, badgeProgressSnap] = await Promise.all([
+    const [postSnap, reactorSnap, badgeProgressSnap, reactedPostMarkerSnap] = await Promise.all([
       tx.get(postRef),
       tx.get(reactorRef),
       tx.get(badgeProgressRef),
+      tx.get(reactedPostMarkerRef),
     ]);
     if (!postSnap.exists) throw new HttpsError("not-found", "Nie znaleziono wpisu.");
     const post = postSnap.data()!;
     const reactor = reactorSnap.data() || {};
     const badgeProgress = badgeProgressSnap.data() || {};
-    const everReactedPostIds: string[] = Array.isArray(badgeProgress.everReactedPostIds) ? badgeProgress.everReactedPostIds : [];
+    const alreadyReactedToThisPostBefore = reactedPostMarkerSnap.exists;
+    const reactedAuthorIds: string[] = Array.isArray(badgeProgress.reactedAuthorIds) ? badgeProgress.reactedAuthorIds : [];
 
     // audit (independent review, 2026-09-07): "already reacted" used to be
     // keyed on `reactor.nickname`/`name` -- a mutable, non-unique field a
@@ -113,20 +130,22 @@ export const awardReactionXp = onCall(async (request) => {
     tx.update(postRef, { reactions: newReactions, likes });
 
     // `!hasReacted` here means "was NOT reacted before this call, so this
-    // call is adding one" (see the toggle branch above). Gated on
-    // everReactedPostIds so re-reacting to a post after having un-reacted
-    // from it -- or switching reaction type on a post already reacted to --
-    // never counts again: without that gate, toggling one reaction on/off
-    // repeatedly against a single post would let a client farm
-    // reactionsGivenCount/reactedAuthorIds arbitrarily, defeating the whole
-    // point of using them as a badge-unlock signal.
-    if (!hasReacted && authorId && authorId !== uid && !everReactedPostIds.includes(postId)) {
+    // call is adding one" (see the toggle branch above). Gated on the
+    // reactedPosts marker doc so re-reacting to a post after having
+    // un-reacted from it -- or switching reaction type on a post already
+    // reacted to -- never counts again: without that gate, toggling one
+    // reaction on/off repeatedly against a single post would let a client
+    // farm reactionsGivenCount/reactedAuthorIds arbitrarily, defeating the
+    // whole point of using them as a badge-unlock signal.
+    if (!hasReacted && authorId && authorId !== uid && !alreadyReactedToThisPostBefore) {
+      tx.set(reactedPostMarkerRef, { reactedAt: new Date().toISOString() });
       tx.set(
         badgeProgressRef,
         {
           reactionsGivenCount: FieldValue.increment(1),
-          reactedAuthorIds: FieldValue.arrayUnion(authorId),
-          everReactedPostIds: FieldValue.arrayUnion(postId),
+          ...(reactedAuthorIds.length < MAX_TRACKED_REACTED_AUTHORS
+            ? { reactedAuthorIds: FieldValue.arrayUnion(authorId) }
+            : {}),
         },
         { merge: true }
       );

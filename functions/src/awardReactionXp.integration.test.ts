@@ -43,6 +43,18 @@ async function getBadgeProgress(uid: string) {
   return snap.data() || {};
 }
 
+async function hasReactedPostMarker(uid: string, postId: string): Promise<boolean> {
+  const snap = await db
+    .collection("users")
+    .doc(uid)
+    .collection("private")
+    .doc("badgeProgress")
+    .collection("reactedPosts")
+    .doc(postId)
+    .get();
+  return snap.exists;
+}
+
 function callableRequest<T>(data: T, uid: string): CallableRequest<T> {
   return {
     data,
@@ -73,7 +85,7 @@ describe("awardReactionXp -- badgeProgress tracking (independent review, 4th aud
     const progress = await getBadgeProgress(reactor);
     expect(progress.reactionsGivenCount).toBe(1);
     expect(progress.reactedAuthorIds).toEqual([author]);
-    expect(progress.everReactedPostIds).toEqual([postId]);
+    expect(await hasReactedPostMarker(reactor, postId)).toBe(true);
   });
 
   it("does not double-count toggling the same reaction off and back on against the same post", async () => {

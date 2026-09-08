@@ -177,8 +177,25 @@ export const deleteUserAccount = onCall(async (request) => {
       // deleting the parent users/{uid} doc below does NOT cascade-delete it
       // in Firestore, so it must be cleared explicitly or it's orphaned forever.
       deleteQuery(db.collection("users").doc(uid).collection("focusSessions")),
+      // audit (independent review, 5th audit round): users/{uid}/history
+      // (completeChallenge.ts's per-completion timestamp record, added two
+      // rounds ago) is the exact same kind of subcollection as focusSessions
+      // above and got the exact same oversight -- never added here, so a
+      // deleted account's full completion history was left orphaned forever
+      // instead of being swept like every other subcollection.
+      deleteQuery(db.collection("users").doc(uid).collection("history")),
+      // reactedPosts is itself a subcollection of the badgeProgress doc
+      // deleted just below -- deleting that parent doc doesn't cascade to
+      // this either, same reasoning as focusSessions/history above.
+      deleteQuery(db.collection("users").doc(uid).collection("private").doc("badgeProgress").collection("reactedPosts")),
     ]);
 
+    // audit (independent review, 5th audit round): users/{uid}/private/badgeProgress
+    // (awardReactionXp.ts's reaction-activity counters, added last round) is
+    // a sibling of private/pii below and needs the exact same explicit
+    // delete -- it was never added when that doc was introduced, so it was
+    // left behind by every account deletion since.
+    await db.collection("users").doc(uid).collection("private").doc("badgeProgress").delete();
     await db.collection("users").doc(uid).collection("private").doc("pii").delete();
     await db.collection("rate_limits").doc(uid).delete();
     await db.collection("users").doc(uid).delete();

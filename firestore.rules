@@ -177,11 +177,20 @@ service cloud.firestore {
       // leave on the document -- the create-only fields (policyAcceptedAt/
       // policyVersion, immutable after creation per the comment on
       // `update` below) as well as the ones later updates touch.
+      //
+      // 'emailLowercase' added (independent review, 5th audit round): this
+      // list was never updated when migratePii.ts's PRIVATE_PII_FIELDS
+      // gained 'emailLowercase' in the previous round -- migratePublicUserPii
+      // (Admin SDK) has been writing it here ever since, and this validator
+      // rejects the FULL document, so every legitimate client write to this
+      // doc (push-token registration, opt-out, AI-insight refresh) started
+      // failing outright with permission-denied for every migrated account.
       return data.keys().hasOnly([
-        'email', 'isEmailConfirmed', 'phone', 'notification_token', 'fcmToken', 'aiInsight',
+        'email', 'emailLowercase', 'isEmailConfirmed', 'phone', 'notification_token', 'fcmToken', 'aiInsight',
         'policyAcceptedAt', 'policyVersion', 'updatedAt'
       ])
         && (!data.keys().hasAny(['email']) || (data.email is string && data.email.size() <= 200))
+        && (!data.keys().hasAny(['emailLowercase']) || (data.emailLowercase is string && data.emailLowercase.size() <= 200))
         && (!data.keys().hasAny(['isEmailConfirmed']) || data.isEmailConfirmed is bool)
         && (!data.keys().hasAny(['phone']) || (data.phone is string && data.phone.size() <= 30))
         && (!data.keys().hasAny(['notification_token']) || (data.notification_token is string && data.notification_token.size() <= 4096))
@@ -249,7 +258,14 @@ service cloud.firestore {
           'userId', 'title', 'createdAt', 'measurable', 'achievable', 'relevance', 'category', 'targetDate', 'steps', 'progress'
         ])
         && data.userId is string && data.userId.size() <= 128
-        && data.title is string && data.title.size() <= 300;
+        && data.title is string && data.title.size() <= 300
+        // progress was entirely untyped/unbounded here (independent review,
+        // 5th audit round) -- createSmartGoal.ts's free-tier active-goal
+        // gate treats any goal with progress < 100 as active, so this at
+        // least keeps the field the shape that check (and the client's own
+        // progress bar) actually assumes; a non-numeric value like "done"
+        // used to sail straight through with no check at all.
+        && (!data.keys().hasAny(['progress']) || ((data.progress is int || data.progress is float) && data.progress >= 0 && data.progress <= 100));
     }
 
     function isValidDailyReflection(data) {

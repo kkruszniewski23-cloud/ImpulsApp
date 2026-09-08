@@ -1620,6 +1620,78 @@ describe("independent review, 2026-09-07 (4th audit round) -- hasOnly() regressi
   });
 });
 
+describe("independent review, 5th audit round -- isValidUserPrivate regression from migratePii's emailLowercase field", () => {
+  it("still allows a client update on private/pii after migratePublicUserPii (Admin SDK) has set emailLowercase on it", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx
+        .firestore()
+        .collection("users")
+        .doc(USER_A)
+        .collection("private")
+        .doc("pii")
+        .set({
+          email: "user@example.com",
+          emailLowercase: "user@example.com",
+          isEmailConfirmed: true,
+          policyAcceptedAt: new Date().toISOString(),
+          policyVersion: "1",
+        });
+    });
+    // A legitimate, unrelated later update (e.g. push-token registration)
+    // must not be rejected just because emailLowercase already sits on the
+    // full document this validator checks.
+    await assertSucceeds(
+      asUser(USER_A)
+        .collection("users")
+        .doc(USER_A)
+        .collection("private")
+        .doc("pii")
+        .update({ notification_token: "fcm-token-abc", updatedAt: new Date().toISOString() })
+    );
+  });
+});
+
+describe("independent review, 5th audit round -- goals.progress is now type/range-checked", () => {
+  it("rejects an update that sets progress to a non-numeric value", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("goals").doc("goal-progress-1").set({
+        userId: USER_A,
+        title: "Test goal",
+        createdAt: new Date().toISOString(),
+        progress: 0,
+      });
+    });
+    await assertFails(
+      asUser(USER_A).collection("goals").doc("goal-progress-1").update({ progress: "done" })
+    );
+  });
+
+  it("rejects an update that sets progress above 100 or below 0", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("goals").doc("goal-progress-2").set({
+        userId: USER_A,
+        title: "Test goal",
+        createdAt: new Date().toISOString(),
+        progress: 0,
+      });
+    });
+    await assertFails(asUser(USER_A).collection("goals").doc("goal-progress-2").update({ progress: 150 }));
+    await assertFails(asUser(USER_A).collection("goals").doc("goal-progress-2").update({ progress: -10 }));
+  });
+
+  it("still allows a legitimate progress update within range", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("goals").doc("goal-progress-3").set({
+        userId: USER_A,
+        title: "Test goal",
+        createdAt: new Date().toISOString(),
+        progress: 0,
+      });
+    });
+    await assertSucceeds(asUser(USER_A).collection("goals").doc("goal-progress-3").update({ progress: 50 }));
+  });
+});
+
 describe("independent review, 4th audit round -- goals create is server-only now (createSmartGoal Cloud Function)", () => {
   it("denies a direct client create even with an otherwise perfectly valid payload", async () => {
     await assertFails(

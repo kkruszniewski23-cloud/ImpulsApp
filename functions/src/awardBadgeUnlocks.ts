@@ -1,7 +1,7 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
 import { db } from "./admin";
-import { applyXpDelta, toTotalXp, getWarsawDayKey, getWarsawDayOfWeek, getWarsawHour } from "./domain/xp";
+import { applyXpDelta, toTotalXp, getWarsawDayKey, getWarsawDayOfWeek, getWarsawHour, XpFieldUpdate } from "./domain/xp";
 import { BADGE_XP_BONUS } from "./domain/badgeCatalog";
 
 interface ClientBadge {
@@ -18,15 +18,12 @@ const MAX_PROPOSED_BADGES = 100; // generous headroom over the real ~25-badge ca
 const MAX_HISTORY_ENTRIES = 3650; // ~10 years of one-completion-per-day, generous headroom
 const MAX_OWN_POSTS = 5000; // generous headroom over any realistic per-user post count
 
-interface OwnPostShape {
-  mediaUrl?: string;
-  mediaType?: string;
+interface OwnPostStatsShape {
   reactions?: Record<string, unknown>;
   commentsCount?: number;
-  comments?: unknown[];
 }
 
-function sumReactions(post: OwnPostShape): number {
+function sumReactions(post: OwnPostStatsShape): number {
   return Object.values(post.reactions || {}).reduce(
     (sum: number, arr) => sum + (Array.isArray(arr) ? arr.length : 0),
     0
@@ -56,11 +53,12 @@ function sumReactions(post: OwnPostShape): number {
 function computeServerVerifiedUnlocks(params: {
   userData: FirebaseFirestore.DocumentData;
   historyCompletedAts: string[];
-  ownPosts: OwnPostShape[];
+  hasImagePost: boolean;
+  ownPostStats: OwnPostStatsShape[];
   reactionsGivenCount: number;
   reactedAuthorsCount: number;
 }): Set<string> {
-  const { userData, historyCompletedAts, ownPosts, reactionsGivenCount, reactedAuthorsCount } = params;
+  const { userData, historyCompletedAts, hasImagePost, ownPostStats, reactionsGivenCount, reactedAuthorsCount } = params;
   const streak = userData.streak || 0;
   const completedCount = userData.completedCount || 0;
   const cumulativeXp = toTotalXp(userData.level || 1, userData.xp || 0);
@@ -103,14 +101,15 @@ function computeServerVerifiedUnlocks(params: {
   }).length;
   if (lateNightCount >= 10) verified.add("g_nocny_cien");
 
-  // Own-post-based: the posts collection is already server-queryable (it's
-  // just filtered to this uid's own authored posts, so no wider scan).
-  if (ownPosts.some((p) => !!p.mediaUrl && p.mediaType === "image")) verified.add("s_fotoreporter");
-  if (ownPosts.some((p) => sumReactions(p) + (p.commentsCount || p.comments?.length || 0) > 20)) {
-    verified.add("g_goracy_wpis");
-  }
-  if (ownPosts.some((p) => sumReactions(p) >= 100)) verified.add("p_ulubieniec_tlumow");
-  const totalReactionsReceived = ownPosts.reduce((acc, p) => acc + sumReactions(p), 0);
+  // Own-post-based. s_fotoreporter is a cheap existence-only query (see
+  // hasImagePostQuery below); the rest need real per-post reaction/comment
+  // counts, fetched via a projection query that never pulls mediaUrl (can be
+  // up to ~900,000 chars of base64 per post -- see completeChallenge.ts's
+  // MAX_MEDIA_URL_LENGTH) or the full `comments` array.
+  if (hasImagePost) verified.add("s_fotoreporter");
+  if (ownPostStats.some((p) => sumReactions(p) + (p.commentsCount || 0) > 20)) verified.add("g_goracy_wpis");
+  if (ownPostStats.some((p) => sumReactions(p) >= 100)) verified.add("p_ulubieniec_tlumow");
+  const totalReactionsReceived = ownPostStats.reduce((acc, p) => acc + sumReactions(p), 0);
   if (totalReactionsReceived >= 5000) verified.add("d_wielki_wplyw");
 
   // Reactions-given: server-maintained counters, see awardReactionXp.ts's
@@ -157,8 +156,13 @@ function computeServerVerifiedUnlocks(params: {
  * locked placeholder -- otherwise a fabricated claim for an unverifiable id
  * would still leave a fake "achieved" entry in the publicly displayed
  * badges array even though no XP was granted for it).
+ *
+ * memory/timeoutSeconds raised (independent review, 5th audit round): this
+ * reads up to MAX_HISTORY_ENTRIES + MAX_OWN_POSTS documents per call, the
+ * same order of magnitude leagues.ts/migratePii.ts/streakReminders.ts
+ * already needed the same override for.
  */
-export const awardBadgeUnlocks = onCall(async (request) => {
+export const awardBadgeUnlocks = onCall({ memory: "512MiB", timeoutSeconds: 120 }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
 
@@ -172,15 +176,44 @@ export const awardBadgeUnlocks = onCall(async (request) => {
 
   const userRef = db.collection("users").doc(uid);
   const badgeProgressRef = userRef.collection("private").doc("badgeProgress");
-  const historyQuery = userRef.collection("history").orderBy("completedAt", "desc").limit(MAX_HISTORY_ENTRIES);
-  const ownPostsQuery = db.collection("posts").where("authorId", "==", uid).limit(MAX_OWN_POSTS);
+  // audit (5th audit round): was .orderBy("completedAt","desc") -- b_szybki_start
+  // needs proof of a completion on the account-CREATION day, the OLDEST
+  // relevant entry. Descending order + a limit silently drops exactly that
+  // entry once a user passes MAX_HISTORY_ENTRIES total completions, making
+  // the badge permanently unverifiable for long-time users even though it
+  // was genuinely earned. Ascending keeps the oldest entries instead; the
+  // other (order-independent) conditions below are unaffected either way.
+  const historyQuery = userRef.collection("history").orderBy("completedAt", "asc").limit(MAX_HISTORY_ENTRIES);
+  // audit (5th audit round): was a single query fetching FULL post documents
+  // (up to MAX_OWN_POSTS of them) just to check a handful of small fields --
+  // posts can carry a base64 mediaUrl up to ~900,000 chars (completeChallenge.ts's
+  // MAX_MEDIA_URL_LENGTH), so a user with a few hundred photo posts could
+  // push a single call's fetched payload well past this function's memory
+  // budget. Split into two projection queries that never pull mediaUrl's
+  // actual value or the `comments` array: an existence-only check for
+  // s_fotoreporter (mediaType is only ever set alongside mediaUrl -- see
+  // completeChallenge.ts -- so this is equivalent without ever reading the
+  // media itself), and a {reactions, commentsCount}-only projection for the
+  // reaction-sum-based badges.
+  const hasImagePostQuery = db
+    .collection("posts")
+    .where("authorId", "==", uid)
+    .where("mediaType", "==", "image")
+    .limit(1)
+    .select();
+  const ownPostStatsQuery = db
+    .collection("posts")
+    .where("authorId", "==", uid)
+    .select("reactions", "commentsCount")
+    .limit(MAX_OWN_POSTS);
 
   const result = await db.runTransaction(async (tx) => {
-    const [snap, badgeProgressSnap, historySnap, ownPostsSnap] = await Promise.all([
+    const [snap, badgeProgressSnap, historySnap, hasImagePostSnap, ownPostStatsSnap] = await Promise.all([
       tx.get(userRef),
       tx.get(badgeProgressRef),
       tx.get(historyQuery),
-      tx.get(ownPostsQuery),
+      tx.get(hasImagePostQuery),
+      tx.get(ownPostStatsQuery),
     ]);
     if (!snap.exists) throw new HttpsError("not-found", "Nie znaleziono profilu użytkownika.");
     const userData = snap.data()!;
@@ -195,12 +228,13 @@ export const awardBadgeUnlocks = onCall(async (request) => {
     const historyCompletedAts = historySnap.docs
       .map((d) => d.data().completedAt)
       .filter((v): v is string => typeof v === "string");
-    const ownPosts: OwnPostShape[] = ownPostsSnap.docs.map((d) => d.data() as OwnPostShape);
+    const ownPostStats: OwnPostStatsShape[] = ownPostStatsSnap.docs.map((d) => d.data() as OwnPostStatsShape);
 
     const verifiedUnlocks = computeServerVerifiedUnlocks({
       userData,
       historyCompletedAts,
-      ownPosts,
+      hasImagePost: !hasImagePostSnap.empty,
+      ownPostStats,
       reactionsGivenCount,
       reactedAuthorsCount,
     });
@@ -249,7 +283,7 @@ export const awardBadgeUnlocks = onCall(async (request) => {
     }
 
     const finalBadges = Array.from(existingById.values());
-    const xpUpdate = extraXpEarned > 0 ? applyXpDelta(userData, extraXpEarned, new Date()) : {};
+    const xpUpdate: Partial<XpFieldUpdate> = extraXpEarned > 0 ? applyXpDelta(userData, extraXpEarned, new Date()) : {};
     const update = {
       badges: finalBadges,
       xpAwardedBadgeIds: [...awardedIds, ...newlyAwardedIds],
@@ -257,7 +291,27 @@ export const awardBadgeUnlocks = onCall(async (request) => {
       updatedAt: nowIso,
     };
     tx.update(userRef, update);
-    return { ...update, extraXpEarned };
+    // audit (5th audit round): used to spread only `...update` into the
+    // response, so xp/level/monthlyXp/weeklyXp were entirely ABSENT from the
+    // response whenever extraXpEarned was 0 (e.g. every call that only
+    // proposes b_pierwsze_slowo, which never verifies). App.tsx's caller
+    // unconditionally does `setStats(prev => ({...prev, xp: result.xp,
+    // level: result.level, ...}))` with no `??` fallback on xp/level (unlike
+    // monthlyXp/weeklyXp, which already had one) -- xp/level in local state
+    // became `undefined`, rendering "undefined XP" and a NaN% progress bar
+    // until an unrelated users/{uid} listener update happened to repair it.
+    // Falling back to the pre-call values here keeps the response always
+    // internally consistent, whether or not this call itself changed them.
+    return {
+      ...update,
+      xp: xpUpdate.xp ?? (userData.xp || 0),
+      level: xpUpdate.level ?? (userData.level || 1),
+      monthlyXp: xpUpdate.monthlyXp ?? (userData.monthlyXp || 0),
+      lastXpUpdateMonth: xpUpdate.lastXpUpdateMonth ?? (userData.lastXpUpdateMonth || ""),
+      weeklyXp: xpUpdate.weeklyXp ?? (userData.weeklyXp || 0),
+      lastXpUpdateWeek: xpUpdate.lastXpUpdateWeek ?? (userData.lastXpUpdateWeek || ""),
+      extraXpEarned,
+    };
   });
 
   logger.info(`awardBadgeUnlocks: ${uid} awarded ${result.extraXpEarned} XP for badge unlocks.`);

@@ -34,6 +34,19 @@ interface CreateSmartGoalRequest {
  * one. `progress`/`steps[].completed`/`createdAt`/`userId` are computed here
  * rather than trusted from the client for the same reason completeChallenge
  * computes its own reward fields instead of trusting the caller's claim.
+ *
+ * audit (independent review, 5th audit round): the active-goal count query
+ * and the actual goal write used to be two separate, un-transacted
+ * operations -- firing two calls concurrently (two tabs, or a client simply
+ * double-submitting) meant both could read "0 active goals" before either
+ * had written its new one, so both would pass the check and both would
+ * succeed, letting a free-tier account end up with N active goals for N
+ * concurrent calls. Both the count read and the write now happen inside one
+ * `runTransaction`: Firestore's transaction semantics abort and retry a
+ * transaction whose query read is invalidated by another transaction's
+ * commit before it finishes, so the second of two concurrent calls is
+ * guaranteed to see the first one's newly-created goal on retry (not a race
+ * it can win) and correctly gets rejected.
  */
 export const createSmartGoal = onCall(async (request) => {
   const uid = request.auth?.uid;
@@ -47,29 +60,6 @@ export const createSmartGoal = onCall(async (request) => {
     throw new HttpsError("invalid-argument", "Uzupełnij kluczowe pola celu SMART (tytuł, mierzalność, data docelowa).");
   }
 
-  const userSnap = await db.collection("users").doc(uid).get();
-  if (!userSnap.exists) throw new HttpsError("not-found", "Nie znaleziono profilu użytkownika.");
-  const isPremium = userSnap.data()?.premiumPlan === "premium";
-
-  if (!isPremium) {
-    // In-memory filter (not a `where("progress","<",100)` query) so a
-    // legacy goal doc predating this fix, which may not have a `progress`
-    // field at all, still counts as active -- an inequality query would
-    // silently skip a document missing the field entirely, undercounting.
-    const existingGoalsSnap = await db
-      .collection("goals")
-      .where("userId", "==", uid)
-      .limit(MAX_EXISTING_GOALS_TO_SCAN)
-      .get();
-    const activeCount = existingGoalsSnap.docs.filter((d) => (d.data().progress ?? 0) < 100).length;
-    if (activeCount >= MAX_ACTIVE_GOALS_FREE) {
-      throw new HttpsError(
-        "resource-exhausted",
-        "Plan darmowy pozwala mieć tylko 1 aktywny cel jednocześnie. Ukończ obecny cel lub przejdź na Premium, aby dodać kolejny."
-      );
-    }
-  }
-
   // Mirrors GoalsView.tsx's own step-parsing/progress-seeding logic exactly
   // (a goal with no sub-steps starts at 100% -- there's nothing left to do).
   const parsedSteps = (Array.isArray(data.steps) ? data.steps : [])
@@ -81,29 +71,53 @@ export const createSmartGoal = onCall(async (request) => {
     }))
     .filter((s) => s.title.length > 0);
 
+  const userRef = db.collection("users").doc(uid);
+  const existingGoalsQuery = db.collection("goals").where("userId", "==", uid).limit(MAX_EXISTING_GOALS_TO_SCAN);
   const goalRef = db.collection("goals").doc();
-  const goal = {
-    userId: uid,
-    title,
-    measurable,
-    achievable:
-      typeof data.achievable === "string" && data.achievable.trim()
-        ? data.achievable.trim().slice(0, MAX_TEXT_LENGTH)
-        : "Wskazano na bazie zasobów i nawyków",
-    relevance:
-      typeof data.relevance === "string" && data.relevance.trim()
-        ? data.relevance.trim().slice(0, MAX_TEXT_LENGTH)
-        : "Pomaga w budowaniu długoterminowej doskonałości",
-    category:
-      typeof data.category === "string" && data.category.trim()
-        ? data.category.trim().slice(0, MAX_CATEGORY_LENGTH)
-        : "Ogólne",
-    targetDate,
-    steps: parsedSteps,
-    progress: parsedSteps.length > 0 ? 0 : 100,
-    createdAt: new Date().toISOString(),
-  };
-  await goalRef.set(goal);
+
+  const goal = await db.runTransaction(async (tx) => {
+    const [userSnap, existingGoalsSnap] = await Promise.all([tx.get(userRef), tx.get(existingGoalsQuery)]);
+    if (!userSnap.exists) throw new HttpsError("not-found", "Nie znaleziono profilu użytkownika.");
+    const isPremium = userSnap.data()?.premiumPlan === "premium";
+
+    if (!isPremium) {
+      // In-memory filter (not a `where("progress","<",100)` query) so a
+      // legacy goal doc predating this fix, which may not have a `progress`
+      // field at all, still counts as active -- an inequality query would
+      // silently skip a document missing the field entirely, undercounting.
+      const activeCount = existingGoalsSnap.docs.filter((d) => (d.data().progress ?? 0) < 100).length;
+      if (activeCount >= MAX_ACTIVE_GOALS_FREE) {
+        throw new HttpsError(
+          "resource-exhausted",
+          "Plan darmowy pozwala mieć tylko 1 aktywny cel jednocześnie. Ukończ obecny cel lub przejdź na Premium, aby dodać kolejny."
+        );
+      }
+    }
+
+    const newGoal = {
+      userId: uid,
+      title,
+      measurable,
+      achievable:
+        typeof data.achievable === "string" && data.achievable.trim()
+          ? data.achievable.trim().slice(0, MAX_TEXT_LENGTH)
+          : "Wskazano na bazie zasobów i nawyków",
+      relevance:
+        typeof data.relevance === "string" && data.relevance.trim()
+          ? data.relevance.trim().slice(0, MAX_TEXT_LENGTH)
+          : "Pomaga w budowaniu długoterminowej doskonałości",
+      category:
+        typeof data.category === "string" && data.category.trim()
+          ? data.category.trim().slice(0, MAX_CATEGORY_LENGTH)
+          : "Ogólne",
+      targetDate,
+      steps: parsedSteps,
+      progress: parsedSteps.length > 0 ? 0 : 100,
+      createdAt: new Date().toISOString(),
+    };
+    tx.set(goalRef, newGoal);
+    return newGoal;
+  });
 
   logger.info(`createSmartGoal: ${uid} created goal ${goalRef.id}.`);
   return { id: goalRef.id, ...goal };
