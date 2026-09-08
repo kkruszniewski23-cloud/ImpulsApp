@@ -1295,7 +1295,17 @@ function Community({
                   className="flex items-center gap-1.5 font-bold text-slate-400 hover:text-white cursor-pointer"
                 >
                   <MessageSquare className="w-4 h-4" />
-                  <span>Komentarze ({post.commentsCount})</span>
+                  {/* App Store release readiness review (independent audit
+                      round 7): was the raw, unfiltered post.commentsCount --
+                      CommentSection's own toggle/header just below shows
+                      visibleComments.length (blocked-author comments
+                      filtered out), so the two counters on the same card
+                      visibly disagreed whenever a blocked user had
+                      commented. Subtracting blocked authors' comments here
+                      too keeps both numbers in sync without threading
+                      CommentSection's filtered list back up to this
+                      component. */}
+                  <span>Komentarze ({post.commentsCount - post.comments.filter(c => c.authorId && blockedUserIds.includes(c.authorId)).length})</span>
                 </button>
   
                 <button

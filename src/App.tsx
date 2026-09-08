@@ -251,6 +251,52 @@ async function fetchPrivatePii(userId: string): Promise<{ notification_token?: s
   }
 }
 
+// Strips `targetUid` from the audience[] of every "friends"-tier post
+// authored by the signed-in caller -- factored out of handleRemoveFriend
+// (post-merge review finding #7) so handleBlockUser can reuse the exact
+// same revocation (App Store release readiness review, independent audit
+// round 7): blocking someone left them with indefinite read/comment access
+// to any "friends"-tier post they were already on the audience of, the
+// identical gap unfriending had before this same fix, just never carried
+// over to the newer block flow. Paginated (firestore.rules' posts `list`
+// rule caps request.query.limit at 100) since a prolific poster can have
+// more than 100 posts.
+async function scrubUserFromMyPostsAudience(targetUid: string): Promise<void> {
+  if (!auth.currentUser) return;
+  try {
+    let cursor: QueryDocumentSnapshot<DocumentData> | undefined;
+    const postsBatch = writeBatch(db);
+    let hasPostMatches = false;
+    for (;;) {
+      let pageQuery = query(
+        collection(db, "posts"),
+        where("authorId", "==", auth.currentUser.uid),
+        orderBy("createdAt", "desc"),
+        limit(100)
+      );
+      if (cursor) {
+        pageQuery = query(pageQuery, startAfter(cursor));
+      }
+      const page = await getDocs(pageQuery);
+      if (page.empty) break;
+      page.forEach(postDoc => {
+        const audience: string[] = postDoc.data().audience || [];
+        if (audience.includes(targetUid)) {
+          postsBatch.update(postDoc.ref, { audience: audience.filter(id => id !== targetUid) });
+          hasPostMatches = true;
+        }
+      });
+      cursor = page.docs[page.docs.length - 1];
+      if (page.docs.length < 100) break;
+    }
+    if (hasPostMatches) {
+      await postsBatch.commit();
+    }
+  } catch (err) {
+    console.error("Failed to revoke a user's access to past posts:", err);
+  }
+}
+
 export default function App() {
   const { isActive: isWalkthroughActive, currentStep: walkthroughStep, steps: walkthroughSteps, nextStep: handleWalkthroughNextStep, startWalkthrough } = useWalkthrough();
   const handleStartTutorial = useCallback(() => startWalkthrough(), [startWalkthrough]);
@@ -3257,53 +3303,7 @@ export default function App() {
       // audience-membership check happens client-side over the (bounded)
       // result instead.
       if (exFriendUid) {
-        try {
-          // audit (independent review, 6th audit round): was limit(500) --
-          // firestore.rules' posts `list` rule caps request.query.limit at
-          // 100 (not 500 like goals/reflections/habits/friend_requests,
-          // evidently copy-pasted from those), so this query was rejected
-          // outright on every single invocation, silently swallowed by the
-          // catch below. Unfriending someone never actually revoked their
-          // access to this user's past "friends"-tier posts -- the entire
-          // point of this block -- until now. Paginated (not just lowered
-          // to 100) since a prolific poster can genuinely have more than
-          // 100 posts.
-          let cursor: QueryDocumentSnapshot<DocumentData> | undefined;
-          const postsBatch = writeBatch(db);
-          let hasPostMatches = false;
-          for (;;) {
-            // orderBy("createdAt","desc") matches the already-declared
-            // authorId+createdAt composite index in firestore.indexes.json
-            // (used by the main feed query below) instead of needing a new
-            // one for the ascending direction -- pagination order doesn't
-            // matter here since every page gets processed the same way.
-            let pageQuery = query(
-              collection(db, "posts"),
-              where("authorId", "==", auth.currentUser.uid),
-              orderBy("createdAt", "desc"),
-              limit(100)
-            );
-            if (cursor) {
-              pageQuery = query(pageQuery, startAfter(cursor));
-            }
-            const page = await getDocs(pageQuery);
-            if (page.empty) break;
-            page.forEach(postDoc => {
-              const audience: string[] = postDoc.data().audience || [];
-              if (audience.includes(exFriendUid!)) {
-                postsBatch.update(postDoc.ref, { audience: audience.filter(id => id !== exFriendUid) });
-                hasPostMatches = true;
-              }
-            });
-            cursor = page.docs[page.docs.length - 1];
-            if (page.docs.length < 100) break;
-          }
-          if (hasPostMatches) {
-            await postsBatch.commit();
-          }
-        } catch (err) {
-          console.error("Failed to revoke ex-friend's access to past posts:", err);
-        }
+        await scrubUserFromMyPostsAudience(exFriendUid);
       }
     }
 
@@ -3335,6 +3335,15 @@ export default function App() {
         deleteDoc(doc(db, "friend_requests", `req_${myUid}_to_${userId}`)).catch(() => {}),
         deleteDoc(doc(db, "friend_requests", `req_${userId}_to_${myUid}`)).catch(() => {})
       ]);
+
+      // App Store release readiness review (independent audit round 7):
+      // without this, a block left the target with indefinite read/comment
+      // access to every "friends"-tier post they were already on the
+      // audience of -- the exact gap handleRemoveFriend was already fixed
+      // for (post-merge review finding #7), just never carried over here.
+      // The UI's own promise at block time ("Nie zobaczysz już jego
+      // treści, a on nie może się z Tobą kontaktować") was false without it.
+      await scrubUserFromMyPostsAudience(userId);
 
       const cleanNick = nickname.trim().toLowerCase();
       setFriendsList(prev => prev.filter(f => f.toLowerCase() !== cleanNick));
@@ -4354,7 +4363,14 @@ export default function App() {
       setSentRequests([]);
       setReceivedRequests([]);
       setNotifications([]);
-      
+      // App Store release readiness review (independent audit round 7): the
+      // sibling arrays above were all reset here, but blockedUserIds wasn't
+      // -- on a shared device, a second account signing in within the same
+      // tab session (before its own subscribeToBlockedUserIds snapshot
+      // resolves) would briefly apply the PREVIOUS account's block list to
+      // the new one's feed/comment filtering.
+      setBlockedUserIds([]);
+
       // Clear dynamic keys but keep registered accounts so logins work correctly
       localStorage.removeItem("dc_user");
       localStorage.removeItem("dc_stats");
@@ -4525,6 +4541,10 @@ export default function App() {
       setFriendsList([]);
       setSentRequests([]);
       setReceivedRequests([]);
+      // App Store release readiness review (independent audit round 7): same
+      // gap as handleLogout above -- the sibling arrays were reset here but
+      // blockedUserIds wasn't.
+      setBlockedUserIds([]);
       setDrawnChallengesThisDay([]);
       setGoals([]);
       setReflections([]);

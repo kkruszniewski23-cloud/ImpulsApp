@@ -1,8 +1,10 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { UserPreferences, UserStats, Badge } from "../types";
 import { Shield, Award, Calendar, Sparkles, CheckCircle2, Star, Gem, Check, X, Lock, UserPlus } from "lucide-react";
 import { CachedImage } from "./CachedImage";
 import Modal from "./Modal";
+import { db } from "../firebase";
+import { collection, query, where, limit, getDocs } from "firebase/firestore";
 
 interface UserProfileModalProps {
   isOpen: boolean;
@@ -171,10 +173,46 @@ export default function UserProfileModal({
   onUnblockUser
 }: UserProfileModalProps) {
   const [selectedBadge, setSelectedBadge] = useState<Badge | null>(null);
+  const [resolvedId, setResolvedId] = useState<string | undefined>(undefined);
+
+  // getUserProfileData is safe to call with an empty name (falls into its
+  // own "not found" branch) -- computed unconditionally here, before the
+  // `!isOpen || !name` early return below, because the effect right after
+  // it must run on every render per React's Rules of Hooks, and needs
+  // `profile` to decide whether it has anything to resolve.
+  const profile = getUserProfileData(name || "", currentUserPrefs, currentUserStats, allRegisteredUsers);
+
+  // App Store release readiness review (independent audit round 7):
+  // profile.id above only ever comes from allRegisteredUsers, App.tsx's
+  // arbitrary limit(50) sample of the whole users collection -- for the
+  // overwhelming majority of real accounts (found via search, a comment,
+  // or the friends list, all of which only pass a name/nickname through
+  // onViewUserProfile) that sample doesn't contain this profile, so
+  // profile.id is undefined, the block/unblock buttons below silently
+  // don't render at all, and `isBlocked` can wrongly read false for
+  // someone already blocked. Same "capped sample" bug class already fixed
+  // for handleSendFriendRequest (App.tsx now queries nicknameLowercase
+  // directly instead of relying on this sample) -- same fix here, scoped
+  // to just resolving a real uid when the sample didn't have one.
+  useEffect(() => {
+    let cancelled = false;
+    if (!isOpen || !name || profile.id || profile.isNotFound) {
+      setResolvedId(undefined);
+      return;
+    }
+    const normalized = profile.nickname.trim().toLowerCase();
+    if (!normalized) return;
+    getDocs(query(collection(db, "users"), where("nicknameLowercase", "==", normalized), limit(1)))
+      .then((snap) => {
+        if (!cancelled && !snap.empty) setResolvedId(snap.docs[0].id);
+      })
+      .catch((err) => console.error("Failed to resolve profile uid:", err));
+    return () => { cancelled = true; };
+  }, [isOpen, name, profile.id, profile.isNotFound, profile.nickname]);
 
   if (!isOpen || !name) return null;
 
-  const profile = getUserProfileData(name, currentUserPrefs, currentUserStats, allRegisteredUsers);
+  const effectiveId = profile.id || resolvedId;
 
   if (profile.isNotFound) {
     return (
@@ -276,7 +314,7 @@ export default function UserProfileModal({
   // it always looked like.
   const canViewPrivateData = isOwnProfile || isFriend;
 
-  const isBlocked = !!profile.id && blockedUserIds.includes(profile.id);
+  const isBlocked = !!effectiveId && blockedUserIds.includes(effectiveId);
 
   const isReceivedRequest = receivedRequests.some(r => {
     const rLower = r.toLowerCase().trim();
@@ -368,9 +406,9 @@ export default function UserProfileModal({
                     🚫 Zablokowałeś tego użytkownika
                   </span>
                   <p className="text-[10px] text-slate-400">Nie widzisz jego treści, a on nie może się z Tobą kontaktować.</p>
-                  {onUnblockUser && profile.id && (
+                  {onUnblockUser && effectiveId && (
                     <button
-                      onClick={() => onUnblockUser(profile.id!, profile.nickname)}
+                      onClick={() => onUnblockUser(effectiveId!, profile.nickname)}
                       className="mt-1 px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 rounded-xl text-[10px] font-bold cursor-pointer transition-all"
                     >
                       Odblokuj
@@ -420,9 +458,9 @@ export default function UserProfileModal({
                   </button>
                 </div>
               )}
-              {!isBlocked && onBlockUser && profile.id && (
+              {!isBlocked && onBlockUser && effectiveId && (
                 <button
-                  onClick={() => onBlockUser(profile.id!, profile.nickname)}
+                  onClick={() => onBlockUser(effectiveId!, profile.nickname)}
                   className="text-[10px] text-slate-500 hover:text-red-400 font-bold cursor-pointer underline decoration-dotted decoration-slate-700 hover:decoration-red-400/60"
                 >
                   Zablokuj użytkownika
