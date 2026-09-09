@@ -17,15 +17,27 @@ interface LeaderboardUser {
   avatarUrl?: string;
   monthlyXp?: number;
   lastXpUpdateMonth?: string;
+  isBanned?: boolean;
 }
 
 interface LeaderboardProps {
   allRegisteredUsers: LeaderboardUser[];
   onViewUserProfile?: (nickname: string) => void;
   onOpenNotifications?: (text: string) => void;
+  // MEDIUM fix (independent audit round 9, task #172): neither the global
+  // top-50 query nor the friends/monthly sample filtered out blocked or
+  // banned accounts -- a user could see (and see ranked above them) someone
+  // they'd deliberately blocked, or an account an admin had banned via
+  // banUser.ts (task #165), defeating the point of either action. Matches
+  // Community.tsx's existing blockedUserIds filtering pattern -- only the
+  // caller's own OUTGOING blocks (firestore.rules' blocked_users `list` rule
+  // deliberately doesn't expose who blocked the caller in bulk, so the
+  // reverse direction isn't available here the same cheap way; the current
+  // user always sees their own row regardless, same as before this fix).
+  blockedUserIds?: string[];
 }
 
-function Leaderboard({ allRegisteredUsers = [], onViewUserProfile, onOpenNotifications: _onOpenNotifications }: LeaderboardProps) {
+function Leaderboard({ allRegisteredUsers = [], onViewUserProfile, onOpenNotifications: _onOpenNotifications, blockedUserIds = [] }: LeaderboardProps) {
   const [activeTab, setActiveTab] = useState<"global" | "friends">("global");
   const [period, setPeriod] = useState<"all" | "monthly">("all");
 
@@ -92,6 +104,10 @@ function Leaderboard({ allRegisteredUsers = [], onViewUserProfile, onOpenNotific
     // friends/monthly, which need a different query shape this doesn't
     // provide yet (see the comment above currentUserData).
     let list = activeTab === "global" && period === "all" ? [...globalTopUsers] : [...simulatedUsers];
+
+    // MEDIUM fix (independent audit round 9, task #172): exclude blocked/
+    // banned accounts from every tab -- never the current user's own row.
+    list = list.filter(u => u.id === currentUserId || (!blockedUserIds.includes(u.id || "") && !u.isBanned));
 
     if (activeTab === "friends") {
       // Current user's friends list

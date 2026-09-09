@@ -5034,12 +5034,14 @@ export default function App() {
                           stats={stats}
                           onUpdateUserStats={handleUpdateLeagueStats}
                           onOpenNotifications={triggerAlert}
+                          blockedUserIds={blockedUserIds}
                         />
                       ) : (
                         <Leaderboard
                           allRegisteredUsers={registeredUsers}
                           onViewUserProfile={handleViewUserProfile}
                           onOpenNotifications={triggerAlert}
+                          blockedUserIds={blockedUserIds}
                         />
                       )}
                     </div>

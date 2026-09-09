@@ -15,6 +15,7 @@ interface LeagueUser {
   weeklyXp: number;
   leagueTier: string;
   leagueGroupId: string;
+  isBanned?: boolean;
 }
 
 interface LeagueScreenProps {
@@ -22,6 +23,12 @@ interface LeagueScreenProps {
   stats: UserStats | null;
   onUpdateUserStats?: (updated: Partial<UserStats>) => void;
   onOpenNotifications?: (text: string) => void;
+  // MEDIUM fix (independent audit round 9, task #172): see Leaderboard.tsx's
+  // identical prop for the full rationale -- blocked/banned accounts used to
+  // show up (and rank) in the league cohort like anyone else. Same scope
+  // caveat: only the caller's own outgoing blocks, never the current user's
+  // own row.
+  blockedUserIds?: string[];
 }
 
 const TIER_META: Record<string, { name: string; gradient: string; border: string; bg: string; icon: string; text: string }> = {
@@ -67,7 +74,7 @@ const TIER_META: Record<string, { name: string; gradient: string; border: string
   }
 };
 
-function LeagueScreen({ user, stats: _stats, onUpdateUserStats: _onUpdateUserStats, onOpenNotifications: _onOpenNotifications }: LeagueScreenProps) {
+function LeagueScreen({ user, stats: _stats, onUpdateUserStats: _onUpdateUserStats, onOpenNotifications: _onOpenNotifications, blockedUserIds = [] }: LeagueScreenProps) {
   const [leagueUsers, setLeagueUsers] = useState<LeagueUser[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [countdownStr, setCountdownStr] = useState<string>("");
@@ -200,16 +207,22 @@ function LeagueScreen({ user, stats: _stats, onUpdateUserStats: _onUpdateUserSta
             weeklyXp: data.weeklyXp || 0,
             leagueTier: data.leagueTier || myTier,
             leagueGroupId: data.leagueGroupId || myGroupId,
+            isBanned: data.isBanned || false,
           });
         });
 
+        // MEDIUM fix (independent audit round 9, task #172): drop blocked/
+        // banned members before the "ensure I'm in the list" step below, so
+        // this can never accidentally filter the current user out.
+        const visibleUsers = fetchedUsers.filter((u) => !blockedUserIds.includes(u.id) && !u.isBanned);
+
         // Ensure current user is in the list with newest active state even if they're not in the top 50
-        const meIndex = fetchedUsers.findIndex((u) => u.id === currentUserUid);
+        const meIndex = visibleUsers.findIndex((u) => u.id === currentUserUid);
         if (meIndex >= 0) {
-          fetchedUsers[meIndex].weeklyXp = Math.max(fetchedUsers[meIndex].weeklyXp, myWeeklyXp);
+          visibleUsers[meIndex].weeklyXp = Math.max(visibleUsers[meIndex].weeklyXp, myWeeklyXp);
         } else {
           const anyUser = user as any;
-          fetchedUsers.push({
+          visibleUsers.push({
             id: currentUserUid,
             name: user.name || "Ty",
             nickname: user.nickname || "ja",
@@ -223,7 +236,7 @@ function LeagueScreen({ user, stats: _stats, onUpdateUserStats: _onUpdateUserSta
         }
 
         // Re-sort the list descending
-        const sortedList = fetchedUsers.sort((a, b) => b.weeklyXp - a.weeklyXp);
+        const sortedList = visibleUsers.sort((a, b) => b.weeklyXp - a.weeklyXp);
         setLeagueUsers(sortedList);
         setLoading(false);
       },
@@ -261,13 +274,17 @@ function LeagueScreen({ user, stats: _stats, onUpdateUserStats: _onUpdateUserSta
                 weeklyXp: data.weeklyXp || 0,
                 leagueTier: data.leagueTier || myTier,
                 leagueGroupId: data.leagueGroupId || myGroupId,
+                isBanned: data.isBanned || false,
               });
             });
             // No .slice(0, 30) here either (independent audit round 8) --
             // the query above is already capped at 50 by firestore.rules'
             // own limit, and truncating further threw away the same real
             // group members the primary query's fix above restores.
-            const sortedFallback = fallbackUsers.sort((a, b) => b.weeklyXp - a.weeklyXp);
+            // MEDIUM fix (independent audit round 9, task #172): same
+            // blocked/banned filter as the primary query above.
+            const visibleFallback = fallbackUsers.filter((u) => !blockedUserIds.includes(u.id) && !u.isBanned);
+            const sortedFallback = visibleFallback.sort((a, b) => b.weeklyXp - a.weeklyXp);
             setLeagueUsers(sortedFallback);
             setLoading(false);
           },
@@ -293,15 +310,19 @@ function LeagueScreen({ user, stats: _stats, onUpdateUserStats: _onUpdateUserSta
     // `loading` back to true, and re-subscribes the SAME query. A user on
     // the League tab saw the leaderboard flash back to the loading spinner
     // for reasons that have nothing to do with their league standing.
-    // Narrowed to the 3 fields that actually determine which query runs
-    // (leagueTier/leagueGroupId pick the cohort, weeklyXp seeds the "me"
-    // fallback's displayed value) -- the other `user` fields this effect's
-    // body reads (name/nickname/avatarUrl/photoURL/photoUrl, only used to
-    // build the "me" fallback row if absent from the top 30) may lag by one
-    // subscription cycle after an unrelated profile edit, a purely cosmetic
-    // and self-correcting tradeoff.
+    // Narrowed to the fields that actually determine which query runs or
+    // who it should show (leagueTier/leagueGroupId pick the cohort,
+    // weeklyXp seeds the "me" fallback's displayed value) -- the other
+    // `user` fields this effect's body reads (name/nickname/avatarUrl/
+    // photoURL/photoUrl, only used to build the "me" fallback row if absent
+    // from the top 30) may lag by one subscription cycle after an unrelated
+    // profile edit, a purely cosmetic and self-correcting tradeoff.
+    // blockedUserIds (task #172) is deliberately included, unlike those --
+    // a block/unblock is a rare, user-initiated action that should be
+    // reflected in this ranking right away, not just on the next unrelated
+    // re-subscribe.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentUserUid, user?.leagueTier, user?.leagueGroupId, user?.weeklyXp]);
+  }, [currentUserUid, user?.leagueTier, user?.leagueGroupId, user?.weeklyXp, blockedUserIds]);
 
   const currentTier = user?.leagueTier || "BRONZE";
   const meta = TIER_META[currentTier] || TIER_META.BRONZE;
