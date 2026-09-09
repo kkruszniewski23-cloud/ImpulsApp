@@ -1,0 +1,121 @@
+import { onSchedule } from "firebase-functions/v2/scheduler";
+import { logger } from "firebase-functions";
+import { Timestamp, FieldPath } from "firebase-admin/firestore";
+import { db } from "./admin";
+
+/**
+ * LOW fix (independent audit round 9, task #174): league_runs (one doc per
+ * real calendar week processWeeklyLeagues claims a lock for -- see
+ * leagues.ts) and users/{uid}/focusSessions (one doc per Pomodoro/Forest-
+ * lock session -- see focusSessions.ts) both accumulate forever with
+ * nothing ever deleting old entries. Neither is read anywhere once it's
+ * served its original purpose: league_runs only ever matters as this
+ * week's own concurrency lock/audit record (processWeeklyLeagues only ever
+ * reads/writes the CURRENT week's doc, never a historical one), and a
+ * completed/abandoned focusSessions doc only matters at the moment
+ * endFocusSession credits its elapsed time to the user's currentChallenge
+ * -- nothing else in the app reads a focusSessions doc again after that
+ * (the only other reader is exportUserData.ts's full RODO export, which
+ * these retention windows comfortably outlive). Pure housekeeping/cost
+ * cleanup, not a correctness fix -- deleting either collection's old rows
+ * changes nothing about any feature's behavior.
+ */
+
+// Several months of history -- comfortably longer than any plausible manual
+// retry/debugging need for a stuck or failed weekly run (see leagues.ts's
+// own lock-release fix, task #167).
+const LEAGUE_RUNS_RETENTION_DAYS = 120;
+// Comfortably longer than any normal RODO export request turnaround.
+const FOCUS_SESSIONS_RETENTION_DAYS = 90;
+
+const BATCH_LIMIT = 450;
+const PAGE_SIZE = 500;
+// Safety valve on total work per run, not a expected ceiling -- at PAGE_SIZE
+// 500 this bounds a single run to 25,000 deletions even if a huge backlog
+// exists (e.g. the very first run after this ships), leaving the rest for
+// the next scheduled run rather than risking an unbounded-runtime function.
+const MAX_PAGES_PER_RUN = 50;
+
+async function deleteInBatches(refs: FirebaseFirestore.DocumentReference[]): Promise<void> {
+  let batch = db.batch();
+  let count = 0;
+  for (const ref of refs) {
+    batch.delete(ref);
+    count++;
+    if (count >= BATCH_LIMIT) {
+      await batch.commit();
+      batch = db.batch();
+      count = 0;
+    }
+  }
+  if (count > 0) {
+    await batch.commit();
+  }
+}
+
+async function deleteOldLeagueRuns(): Promise<number> {
+  // league_runs doc ids are getWeekKey()'s own "YYYY-MM-DD" strings (see
+  // leagues.ts) -- that fixed-width ISO date shape sorts lexicographically
+  // in the same order as chronologically, so a documentId() range query
+  // works without needing a separate stored timestamp field or index.
+  const cutoffKey = new Date(Date.now() - LEAGUE_RUNS_RETENTION_DAYS * 24 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 10);
+
+  let totalDeleted = 0;
+  for (let page = 0; page < MAX_PAGES_PER_RUN; page++) {
+    const snap = await db
+      .collection("league_runs")
+      .where(FieldPath.documentId(), "<", cutoffKey)
+      .limit(PAGE_SIZE)
+      .get();
+    if (snap.empty) break;
+    await deleteInBatches(snap.docs.map((d) => d.ref));
+    totalDeleted += snap.size;
+    if (snap.size < PAGE_SIZE) break;
+  }
+  return totalDeleted;
+}
+
+async function deleteOldFocusSessions(): Promise<number> {
+  const cutoff = Timestamp.fromMillis(Date.now() - FOCUS_SESSIONS_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+
+  let totalDeleted = 0;
+  for (let page = 0; page < MAX_PAGES_PER_RUN; page++) {
+    // endedAt is only ever set once a session leaves "active" (completed or
+    // abandoned -- see focusSessions.ts), so this inequality alone already
+    // excludes every still-active session without needing a status filter
+    // (and without needing a composite index -- a single inequality on one
+    // field uses Firestore's automatic single-field index).
+    const snap = await db
+      .collectionGroup("focusSessions")
+      .where("endedAt", "<", cutoff)
+      .limit(PAGE_SIZE)
+      .get();
+    if (snap.empty) break;
+    await deleteInBatches(snap.docs.map((d) => d.ref));
+    totalDeleted += snap.size;
+    if (snap.size < PAGE_SIZE) break;
+  }
+  return totalDeleted;
+}
+
+export const cleanupOldOperationalData = onSchedule(
+  { schedule: "0 4 * * 0", timeZone: "Europe/Warsaw", memory: "512MiB", timeoutSeconds: 300 },
+  async () => {
+    logger.info("cleanupOldOperationalData: run triggered at:", new Date().toISOString());
+    try {
+      const leagueRunsDeleted = await deleteOldLeagueRuns();
+      logger.info(`cleanupOldOperationalData: deleted ${leagueRunsDeleted} league_runs doc(s) older than ${LEAGUE_RUNS_RETENTION_DAYS} days.`);
+    } catch (err) {
+      logger.error("cleanupOldOperationalData: failed while cleaning up league_runs.", err);
+    }
+
+    try {
+      const focusSessionsDeleted = await deleteOldFocusSessions();
+      logger.info(`cleanupOldOperationalData: deleted ${focusSessionsDeleted} focusSessions doc(s) older than ${FOCUS_SESSIONS_RETENTION_DAYS} days.`);
+    } catch (err) {
+      logger.error("cleanupOldOperationalData: failed while cleaning up focusSessions.", err);
+    }
+  }
+);

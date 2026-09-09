@@ -55,6 +55,13 @@
         { "fieldPath": "visibility", "order": "ASCENDING" },
         { "fieldPath": "createdAt", "order": "ASCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "focusSessions",
+      "queryScope": "COLLECTION_GROUP",
+      "fields": [
+        { "fieldPath": "endedAt", "order": "ASCENDING" }
+      ]
     }
   ],
   "fieldOverrides": []
