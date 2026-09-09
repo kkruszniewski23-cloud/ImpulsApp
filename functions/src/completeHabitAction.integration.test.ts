@@ -143,9 +143,33 @@ describe("completeHabitAction -- levelup", () => {
     expect(result.habit.currentStreak).toBe(0);
     expect(result.habit.level).toBe(2);
     expect(result.habit.targetValue).toBe(11);
+    expect(getWarsawDayKey(new Date(result.habit.lastCompletedAt))).toBe(getWarsawDayKey());
 
     const user = await getUser(uid);
     expect(toTotalXp(user.level, user.xp)).toBe(50);
+  });
+
+  it("stamps lastCompletedAt so a same-day 'complete' right after can't also claim +15 XP (independent audit round 9, task #170)", async () => {
+    const uid = await seedUser({ level: 1, xp: 0 });
+    // lastCompletedAt from an earlier day -- the realistic case: the user
+    // reached the milestone days ago and only resolves the offer now.
+    const habitId = await seedHabit(uid, {
+      currentStreak: 14,
+      lastCompletedAt: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString(),
+    });
+
+    const levelupResult = await completeHabitAction.run(callableRequest({ habitId, action: "levelup" }, uid));
+    expect(levelupResult.xpAwarded).toBe(50);
+
+    // Before the fix, lastCompletedAt was untouched by levelup (still 5 days
+    // stale), so this "complete" call would have been wrongly accepted for
+    // another +15 XP the very same day. It must now be blocked.
+    await expect(
+      completeHabitAction.run(callableRequest({ habitId, action: "complete" }, uid))
+    ).rejects.toThrow(/już dziś zaliczony/);
+
+    const user = await getUser(uid);
+    expect(toTotalXp(user.level, user.xp)).toBe(50); // only the level-up bonus, no extra +15
   });
 
   it("rejects a streak that isn't a positive multiple of 14", async () => {

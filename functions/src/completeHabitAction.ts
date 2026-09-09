@@ -100,10 +100,23 @@ export const completeHabitAction = onCall(async (request) => {
     if (!readyForLevelUp) {
       throw new HttpsError("failed-precondition", "Ten nawyk nie osiągnął progu awansu poziomu.");
     }
+    // MEDIUM fix (independent audit round 9, task #170): this never set
+    // lastCompletedAt, so it didn't consume today's completion slot the way
+    // "complete"/"keep" do. If the user acted on the level-up offer on a
+    // LATER day than the completion that triggered it (very common -- the
+    // offer stays up indefinitely until resolved, per HabitCard.tsx's
+    // isReadyForLevelUp gate having no isCompletedToday condition of its
+    // own), lastCompletedAt was still stamped from that earlier day, so
+    // isCompletedToday/alreadyToday read as false for "today" -- letting the
+    // user immediately also call "complete" the same day for +15 XP on top
+    // of the +50 XP level-up bonus, for one real day's engagement. Stamping
+    // it here, same as the other two actions, makes the day the level-up is
+    // actually resolved the one that's consumed.
     const habitUpdate = {
       level: (habit.level || 1) + 1,
       targetValue: Math.round((habit.targetValue || 10) * 1.1),
       currentStreak: 0,
+      lastCompletedAt: new Date().toISOString(),
     };
     tx.update(habitRef, habitUpdate);
     const userUpdate = applyXpDelta(userSnap.data()!, HABIT_LEVELUP_XP, new Date());
