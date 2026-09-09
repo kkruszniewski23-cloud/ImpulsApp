@@ -1,7 +1,7 @@
 import React, { useState, useEffect, memo } from "react";
 import { Users, Trophy } from "lucide-react";
 import { auth, db } from "../firebase";
-import { collection, query, orderBy, limit, onSnapshot, doc, getDoc } from "firebase/firestore";
+import { collection, query, where, orderBy, limit, onSnapshot, doc, getDoc } from "firebase/firestore";
 import { CachedImage } from "./CachedImage";
 import { getWarsawMonthKey } from "../utils/dateUtils";
 
@@ -41,19 +41,6 @@ function Leaderboard({ allRegisteredUsers = [], onViewUserProfile, onOpenNotific
   const [activeTab, setActiveTab] = useState<"global" | "friends">("global");
   const [period, setPeriod] = useState<"all" | "monthly">("all");
 
-  // The list actually rendered. Named simulatedUsers because it used to also
-  // be mutated by a fake "SSE/WebSocket" interval (audit F21) that invented
-  // random XP gains for real registered users and fired genuine, misleading
-  // level-up notifications about them -- dead code in practice, since
-  // nothing ever flipped the simulationActive flag that gated it, but
-  // removed rather than left as an inert trap for a future accidental
-  // setSimulationActive(true).
-  const [simulatedUsers, setSimulatedUsers] = useState<LeaderboardUser[]>([]);
-
-  useEffect(() => {
-    setSimulatedUsers(allRegisteredUsers);
-  }, [allRegisteredUsers]);
-
   const currentUserId = auth.currentUser?.uid;
 
   // audit I1 (independent review, 2026-09-07): allRegisteredUsers is
@@ -67,15 +54,19 @@ function Leaderboard({ allRegisteredUsers = [], onViewUserProfile, onOpenNotific
   // not just this one.
   //
   // Real fix, scoped to what's actually correctable without a bigger
-  // schema/index investment (tracked as remaining I1 work -- see App.tsx's
-  // own comment on the listener this still doesn't replace for the
-  // "friends" tab or the monthly period, both of which still use
-  // allRegisteredUsers below and share its imprecision):
+  // schema/index investment:
   //  - currentUserData now always comes from a direct getDoc() of the
   //    caller's own doc, correct regardless of which tab/period is active.
   //  - The default view (global, all-time) gets a real top-50 query
   //    (orderBy level desc, xp desc -- matches this file's own sort order)
   //    instead of the arbitrary sample.
+  // The "friends" tab and the "monthly" period were left on the arbitrary
+  // sample when this was first written (tracked as remaining I1 work) --
+  // both now have their own real queries below (task #173): monthlyTopUsers
+  // (orderBy monthlyXp desc) and friendsTopUsers (a direct nicknameLowercase
+  // lookup of the caller's actual friends). allRegisteredUsers is still used
+  // below, but only as a live-avatar enrichment fallback, not as a ranking
+  // source.
   const [currentUserData, setCurrentUserData] = useState<LeaderboardUser | undefined>(undefined);
   useEffect(() => {
     if (!currentUserId) {
@@ -98,25 +89,96 @@ function Leaderboard({ allRegisteredUsers = [], onViewUserProfile, onOpenNotific
     return () => unsubscribe();
   }, []);
 
+  // MEDIUM fix (independent audit round 9, task #173): the "monthly" period
+  // used to reuse the same arbitrary 50-account sample as the friends tab
+  // (see the removed comment above currentUserData) -- not sorted by
+  // monthlyXp at all, so it wasn't a ranking of anyone's monthly
+  // performance, just whichever 50 accounts Firestore happened to hand back
+  // sorted by that random order instead. orderBy("monthlyXp", "desc") gives
+  // a real ranking, capped at 50 by firestore.rules' own ceiling on `list`
+  // queries against users (same ceiling the global query above already
+  // hits) -- this can still miss a genuinely top monthly performer who
+  // happens to rank outside the top 50 by RAW (possibly stale,
+  // not-yet-rolled-over) monthlyXp, the same acknowledged imprecision
+  // tradeoff the global list's own top-50 fix above already accepts. The
+  // staleness check (lastXpUpdateMonth !== current month means treat as 0,
+  // same logic getFilteredList already applied to the old sample) still
+  // happens client-side below.
+  const [monthlyTopUsers, setMonthlyTopUsers] = useState<LeaderboardUser[]>([]);
+  useEffect(() => {
+    const q = query(collection(db, "users"), orderBy("monthlyXp", "desc"), limit(50));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      setMonthlyTopUsers(snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as LeaderboardUser)));
+    }, (err) => console.error("Failed to load monthly leaderboard:", err));
+    return () => unsubscribe();
+  }, []);
+
+  // MEDIUM fix (independent audit round 9, task #173): the "friends" tab
+  // filtered the SAME arbitrary 50-account sample down to whichever of the
+  // caller's friends happened to land in it -- a friend outside that sample
+  // (the overwhelmingly likely case once the app has more than ~50 users)
+  // never appeared at all, silently. friends is a list of NICKNAMES (not
+  // uids -- see the filter this replaces), so this fetches the caller's
+  // actual friends directly via nicknameLowercase, chunked at 30 (Firestore's
+  // `in` operator cap) and run in parallel; each chunk still respects
+  // firestore.rules' limit<=50 on `users` list queries. Bounded by however
+  // many friends the caller actually has (firestore.rules caps `friends` at
+  // 1000 entries, so at most ~34 parallel queries in the extreme case; a
+  // realistic friend count is far smaller).
+  const [friendsTopUsers, setFriendsTopUsers] = useState<LeaderboardUser[]>([]);
+  useEffect(() => {
+    const friendsNicknames = (currentUserData?.friends || [])
+      .map(n => n.toLowerCase().trim())
+      .filter(Boolean);
+    if (friendsNicknames.length === 0) {
+      setFriendsTopUsers([]);
+      return;
+    }
+    const chunks: string[][] = [];
+    for (let i = 0; i < friendsNicknames.length; i += 30) {
+      chunks.push(friendsNicknames.slice(i, i + 30));
+    }
+    let cancelled = false;
+    Promise.all(
+      chunks.map(chunk => new Promise<LeaderboardUser[]>((resolve) => {
+        const q = query(collection(db, "users"), where("nicknameLowercase", "in", chunk), limit(30));
+        onSnapshot(q, (snapshot) => {
+          resolve(snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as LeaderboardUser)));
+        }, (err) => {
+          console.error("Failed to load a friends leaderboard chunk:", err);
+          resolve([]);
+        });
+      }))
+    ).then((results) => {
+      if (!cancelled) setFriendsTopUsers(results.flat());
+    });
+    return () => { cancelled = true; };
+    // currentUserData is a whole object re-fetched by its own effect above;
+    // re-running this on every reference change (rather than specifically
+    // when .friends changes) would refire on any unrelated field, but that
+    // effect only ever fires once per currentUserId today, so this is
+    // effectively "on login" -- matching this file's existing granularity.
+  }, [currentUserData]);
+
   // Compute list based on tab
   const getFilteredList = () => {
-    // Real top-50 for the default view; the arbitrary sample for
-    // friends/monthly, which need a different query shape this doesn't
-    // provide yet (see the comment above currentUserData).
-    let list = activeTab === "global" && period === "all" ? [...globalTopUsers] : [...simulatedUsers];
+    let list: LeaderboardUser[];
+    if (activeTab === "friends") {
+      list = [...friendsTopUsers];
+      // The caller isn't in their own friends list -- always include their
+      // own row, same as every other tab/period here.
+      if (currentUserData && !list.some(u => u.id === currentUserId)) {
+        list.push(currentUserData);
+      }
+    } else if (period === "monthly") {
+      list = [...monthlyTopUsers];
+    } else {
+      list = [...globalTopUsers];
+    }
 
     // MEDIUM fix (independent audit round 9, task #172): exclude blocked/
     // banned accounts from every tab -- never the current user's own row.
     list = list.filter(u => u.id === currentUserId || (!blockedUserIds.includes(u.id || "") && !u.isBanned));
-
-    if (activeTab === "friends") {
-      // Current user's friends list
-      const friendsNicknames = currentUserData?.friends || [];
-      list = list.filter(u => 
-        u.id === currentUserId || 
-        friendsNicknames.some(fNick => fNick.toLowerCase().trim() === u.nickname.toLowerCase().trim())
-      );
-    }
 
     const currentMonthStr = getWarsawMonthKey();
 
@@ -253,7 +315,7 @@ function Leaderboard({ allRegisteredUsers = [], onViewUserProfile, onOpenNotific
           }`}
         >
           <Trophy className="w-3.5 h-3.5" />
-          <span>Poziomy globalne ({simulatedUsers.length})</span>
+          <span>Poziomy globalne ({globalTopUsers.length})</span>
         </button>
         <button
           id="tab-lb-friends"

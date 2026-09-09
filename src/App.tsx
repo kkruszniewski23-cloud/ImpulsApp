@@ -959,16 +959,15 @@ export default function App() {
     // fetchFeedPage's audience resolution -- all still read from this
     // array and inherit its imprecision).
     //
-    // One consumer IS fixed now (independent review, 2026-09-07):
-    // Leaderboard.tsx no longer sorts this arbitrary sample and calls it a
-    // ranking -- its default (global, all-time) view now runs its own real
-    // top-50 query (orderBy level/xp desc), and its "your rank" header
-    // always reads the caller's own doc directly instead of hoping they
-    // happened to land in this sample. The "friends" tab and "monthly"
-    // period still fall back to this array (a real friends-tab/monthly
-    // fix needs the same friend-uid-resolution and staleness-aware-
-    // ordering problems getFriendsDuelsFeed.ts and leagues.ts already
-    // solved elsewhere, just not wired up here yet).
+    // One consumer IS fixed now (independent review, 2026-09-07, extended
+    // task #173): Leaderboard.tsx no longer sorts this arbitrary sample and
+    // calls it a ranking for ANY of its tabs. Global (all-time) and monthly
+    // each run their own real top-50 query (orderBy level/xp or monthlyXp
+    // desc), friends runs a direct nicknameLowercase lookup of the caller's
+    // actual friend list, and its "your rank" header always reads the
+    // caller's own doc directly instead of hoping they happened to land in
+    // this sample. This array is still read there, but only as a live-
+    // avatar enrichment fallback, not as a ranking source.
     const usersQuery = query(collection(db, "users"), limit(50));
     const unsubscribeUsers = onSnapshot(usersQuery, (snapshot) => {
       // audit (independent review, 5th audit round): interests/goals/
