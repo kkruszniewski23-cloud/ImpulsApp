@@ -89,154 +89,209 @@ export const processWeeklyLeagues = onSchedule(
         return;
       }
 
-      const groups: Record<string, LeagueMember[]> = {};
-      const defaultGroup = "bronze_group_1";
-      let totalUsers = 0;
-      let lastDoc: QueryDocumentSnapshot | undefined;
+      // MEDIUM fix (independent audit round 9, task #167): everything from
+      // here to the "completed" write below used to live in the SAME try
+      // block as the lock claim above, all caught by the single outer
+      // catch that only logs and returns. That means any error partway
+      // through processing (a failed batch commit, a transient Firestore
+      // read error, an OOM near the 1GiB ceiling, ...) left the
+      // league_runs/{endingWeekKey} doc permanently stuck at
+      // status:"running" -- since the lock is claimed via create() (which
+      // fails if a doc already exists, regardless of its status field),
+      // this didn't just skip the failed run, it permanently blocked every
+      // future invocation for that same week, including the manual retries
+      // this file's own comments already anticipate ("Cloud Scheduler's
+      // own manual trigger, or a redeploy replaying a retry") -- until an
+      // operator noticed and deleted the stuck doc by hand in the Firestore
+      // console. Wrapping just the processing phase in its own try/catch
+      // and deleting the lock on failure restores retriability without
+      // weakening the concurrency guard: a genuinely still-running
+      // invocation never reaches this catch (it either finishes and writes
+      // status:"completed", or the process is still live and holding the
+      // lock), so releasing it here only ever un-blocks a run that has
+      // actually stopped.
+      //
+      // This does NOT make a retry fully idempotent on its own -- a batch
+      // that already committed before the failure keeps its effects. That
+      // is safe by construction for the weeklyXp reset specifically
+      // (FieldValue.increment(-member.weeklyXp) against a fresh read on
+      // retry only ever removes what THAT read observed, so an
+      // already-reset user's near-zero weeklyXp is decremented by ~0 --
+      // see the increment() comment further below), but leagueTier/
+      // leagueGroupId reassignment and the per-user league_announcement
+      // notification are not re-run-safe against a partially-committed
+      // prior attempt (a retry re-ranks from each user's already-updated
+      // leagueGroupId and could send a second notification to an
+      // already-processed user). That tradeoff -- a possible duplicate
+      // notification/re-rank on a manual retry after a real failure,
+      // instead of an unrecoverable stuck lock requiring manual Firestore
+      // surgery -- is the intentional scope of this fix; full retry
+      // idempotency for the ranking/notification phase is a separate,
+      // larger change.
+      try {
+        const groups: Record<string, LeagueMember[]> = {};
+        const defaultGroup = "bronze_group_1";
+        let totalUsers = 0;
+        let lastDoc: QueryDocumentSnapshot | undefined;
 
-      // Paginated by document id (stable, always-indexed cursor) instead of
-      // one unbounded .get() -- see the comment on USERS_PAGE_SIZE above.
-      for (;;) {
-        let pageQuery = db
-          .collection("users")
-          .select("leagueGroupId", "name", "leagueTier", "weeklyXp", "lastXpUpdateWeek")
-          .orderBy(FieldPath.documentId())
-          .limit(USERS_PAGE_SIZE);
-        if (lastDoc) {
-          pageQuery = pageQuery.startAfter(lastDoc);
-        }
-        const page = await pageQuery.get();
-        if (page.empty) break;
+        // Paginated by document id (stable, always-indexed cursor) instead of
+        // one unbounded .get() -- see the comment on USERS_PAGE_SIZE above.
+        for (;;) {
+          let pageQuery = db
+            .collection("users")
+            .select("leagueGroupId", "name", "leagueTier", "weeklyXp", "lastXpUpdateWeek")
+            .orderBy(FieldPath.documentId())
+            .limit(USERS_PAGE_SIZE);
+          if (lastDoc) {
+            pageQuery = pageQuery.startAfter(lastDoc);
+          }
+          const page = await pageQuery.get();
+          if (page.empty) break;
 
-        page.forEach((docSnap) => {
-          const data = docSnap.data();
-          const group = data.leagueGroupId || defaultGroup;
-          if (!groups[group]) groups[group] = [];
-          groups[group].push({
-            id: docSnap.id,
-            name: data.name || "Gracz",
-            tier: data.leagueTier || "BRONZE",
-            weeklyXp: data.weeklyXp || 0,
-            lastXpUpdateWeek: data.lastXpUpdateWeek || "",
+          page.forEach((docSnap) => {
+            const data = docSnap.data();
+            const group = data.leagueGroupId || defaultGroup;
+            if (!groups[group]) groups[group] = [];
+            groups[group].push({
+              id: docSnap.id,
+              name: data.name || "Gracz",
+              tier: data.leagueTier || "BRONZE",
+              weeklyXp: data.weeklyXp || 0,
+              lastXpUpdateWeek: data.lastXpUpdateWeek || "",
+            });
           });
-        });
-        totalUsers += page.size;
-        lastDoc = page.docs[page.docs.length - 1];
+          totalUsers += page.size;
+          lastDoc = page.docs[page.docs.length - 1];
 
-        if (page.size < USERS_PAGE_SIZE) break;
-      }
+          if (page.size < USERS_PAGE_SIZE) break;
+        }
 
-      if (totalUsers === 0) {
-        logger.info("No registered users found.");
-        return;
-      }
+        if (totalUsers === 0) {
+          logger.info("No registered users found.");
+          await lockRef.set({ completedAt: new Date().toISOString(), status: "completed" }, { merge: true });
+          return;
+        }
 
-      // Phase 1: rank each EXISTING cohort by weeklyXp and classify every
-      // member's new tier (promoted/unchanged/demoted).
-      const rankedByOldGroup: RankedMember[] = [];
-      for (const groupId in groups) {
-        const sortedMembers = groups[groupId].sort((a, b) => b.weeklyXp - a.weeklyXp);
-        logger.info(`Ranked group ${groupId} with ${sortedMembers.length} members.`);
-        rankedByOldGroup.push(...classifyCohort(sortedMembers));
-      }
+        // Phase 1: rank each EXISTING cohort by weeklyXp and classify every
+        // member's new tier (promoted/unchanged/demoted).
+        const rankedByOldGroup: RankedMember[] = [];
+        for (const groupId in groups) {
+          const sortedMembers = groups[groupId].sort((a, b) => b.weeklyXp - a.weeklyXp);
+          logger.info(`Ranked group ${groupId} with ${sortedMembers.length} members.`);
+          rankedByOldGroup.push(...classifyCohort(sortedMembers));
+        }
 
-      // Phase 2: re-shard every tier's membership (pooled across however
-      // many old groups fed into it) into fresh ~TARGET_GROUP_SIZE groups
-      // for the coming week, ordered by weeklyXp so similar performers land
-      // together rather than purely by registration order.
-      const byNewTier: Record<string, RankedMember[]> = {};
-      for (const member of rankedByOldGroup) {
-        (byNewTier[member.newTier] ??= []).push(member);
-      }
+        // Phase 2: re-shard every tier's membership (pooled across however
+        // many old groups fed into it) into fresh ~TARGET_GROUP_SIZE groups
+        // for the coming week, ordered by weeklyXp so similar performers land
+        // together rather than purely by registration order.
+        const byNewTier: Record<string, RankedMember[]> = {};
+        for (const member of rankedByOldGroup) {
+          (byNewTier[member.newTier] ??= []).push(member);
+        }
 
-      let batch = db.batch();
-      let writeCount = 0;
+        let batch = db.batch();
+        let writeCount = 0;
 
-      for (const tier in byNewTier) {
-        const tierMembers = byNewTier[tier].sort((a, b) => b.weeklyXp - a.weeklyXp);
-        const groupSizes = distributeGroupSizes(tierMembers.length);
-        const tierLower = tier.toLowerCase();
-        let cursor = 0;
+        for (const tier in byNewTier) {
+          const tierMembers = byNewTier[tier].sort((a, b) => b.weeklyXp - a.weeklyXp);
+          const groupSizes = distributeGroupSizes(tierMembers.length);
+          const tierLower = tier.toLowerCase();
+          let cursor = 0;
 
-        for (let groupIndex = 0; groupIndex < groupSizes.length; groupIndex++) {
-          const newGroupId = `${tierLower}_group_${groupIndex + 1}`;
-          const chunk = tierMembers.slice(cursor, cursor + groupSizes[groupIndex]);
-          cursor += groupSizes[groupIndex];
-          logger.info(`Assigning ${chunk.length} members to ${newGroupId}.`);
+          for (let groupIndex = 0; groupIndex < groupSizes.length; groupIndex++) {
+            const newGroupId = `${tierLower}_group_${groupIndex + 1}`;
+            const chunk = tierMembers.slice(cursor, cursor + groupSizes[groupIndex]);
+            cursor += groupSizes[groupIndex];
+            logger.info(`Assigning ${chunk.length} members to ${newGroupId}.`);
 
-          for (const member of chunk) {
-            const userRef = db.collection("users").doc(member.id);
-            // Reading the whole `users` collection into memory (above) and
-            // writing the reset back out (here) is not instantaneous --
-            // paginating alone (audit finding #33) only reduced how much of
-            // it happens in one Firestore round-trip, not how long the
-            // whole run takes. A concurrent award (completeChallenge/
-            // awardRewardXp/etc.) can land on any of these users between
-            // their read above and their write here, and a plain
-            // `weeklyXp: 0` would silently discard it -- worst case, a user
-            // whose own transaction already rolled their weeklyXp over to
-            // the NEW week (because this run was still mid-flight when
-            // Monday 00:00 Warsaw passed) would have that fresh, genuinely
-            // just-earned new-week XP overwritten back to 0 by this stale
-            // read. FieldValue.increment(-member.weeklyXp) instead of a
-            // hard `0` only ever removes exactly what THIS run itself
-            // observed, so any XP awarded after that read (same-week or
-            // into the new week) survives as the new week's opening
-            // balance. The one gap this alone doesn't close -- a
-            // same-user race landing between this doc's read above and
-            // this write, where the OTHER writer already reset (not
-            // added to) weeklyXp via its own applyPeriodRollover call --
-            // is guarded separately via lastXpUpdateWeek below, since that
-            // case could otherwise drive the increment negative.
-            batch.update(userRef, {
-              leagueTier: member.newTier,
-              leagueGroupId: newGroupId,
-              ...(shouldResetWeeklyXp(member, endingWeekKey) ? { weeklyXp: FieldValue.increment(-member.weeklyXp) } : {}),
-              lastLeagueResetAt: new Date().toISOString(),
-            });
-            writeCount++;
+            for (const member of chunk) {
+              const userRef = db.collection("users").doc(member.id);
+              // Reading the whole `users` collection into memory (above) and
+              // writing the reset back out (here) is not instantaneous --
+              // paginating alone (audit finding #33) only reduced how much of
+              // it happens in one Firestore round-trip, not how long the
+              // whole run takes. A concurrent award (completeChallenge/
+              // awardRewardXp/etc.) can land on any of these users between
+              // their read above and their write here, and a plain
+              // `weeklyXp: 0` would silently discard it -- worst case, a user
+              // whose own transaction already rolled their weeklyXp over to
+              // the NEW week (because this run was still mid-flight when
+              // Monday 00:00 Warsaw passed) would have that fresh, genuinely
+              // just-earned new-week XP overwritten back to 0 by this stale
+              // read. FieldValue.increment(-member.weeklyXp) instead of a
+              // hard `0` only ever removes exactly what THIS run itself
+              // observed, so any XP awarded after that read (same-week or
+              // into the new week) survives as the new week's opening
+              // balance. The one gap this alone doesn't close -- a
+              // same-user race landing between this doc's read above and
+              // this write, where the OTHER writer already reset (not
+              // added to) weeklyXp via its own applyPeriodRollover call --
+              // is guarded separately via lastXpUpdateWeek below, since that
+              // case could otherwise drive the increment negative.
+              batch.update(userRef, {
+                leagueTier: member.newTier,
+                leagueGroupId: newGroupId,
+                ...(shouldResetWeeklyXp(member, endingWeekKey) ? { weeklyXp: FieldValue.increment(-member.weeklyXp) } : {}),
+                lastLeagueResetAt: new Date().toISOString(),
+              });
+              writeCount++;
 
-            const notificationId = `notif-league-${member.id}-${Date.now()}`;
-            let notifTitle = "🏆 Koniec Sezonu Ligowego!";
-            let notifBody = `Dobra robota! Utrzymałeś się w lidze: ${member.tier} zdobywając w sumie ${member.weeklyXp} XP.`;
+              const notificationId = `notif-league-${member.id}-${Date.now()}`;
+              let notifTitle = "🏆 Koniec Sezonu Ligowego!";
+              let notifBody = `Dobra robota! Utrzymałeś się w lidze: ${member.tier} zdobywając w sumie ${member.weeklyXp} XP.`;
 
-            if (member.newTier !== member.tier) {
-              const promoted = TIERS_IN_ORDER.indexOf(member.newTier) > TIERS_IN_ORDER.indexOf(member.tier);
-              notifTitle = promoted ? "🎉 AWANS W LIDZE!" : "🔻 Spadek w lidze";
-              notifBody = promoted
-                ? `Gratulacje! Zająłeś miejsce w strefie awansu z ${member.weeklyXp} XP i awansowałeś do ligi: ${member.newTier}!`
-                : `Niestety wylądowałeś w dolnej strefie spadkowej. W tym tygodniu rywalizujesz w lidze: ${member.newTier}. Walcz dalej!`;
-            }
+              if (member.newTier !== member.tier) {
+                const promoted = TIERS_IN_ORDER.indexOf(member.newTier) > TIERS_IN_ORDER.indexOf(member.tier);
+                notifTitle = promoted ? "🎉 AWANS W LIDZE!" : "🔻 Spadek w lidze";
+                notifBody = promoted
+                  ? `Gratulacje! Zająłeś miejsce w strefie awansu z ${member.weeklyXp} XP i awansowałeś do ligi: ${member.newTier}!`
+                  : `Niestety wylądowałeś w dolnej strefie spadkowej. W tym tygodniu rywalizujesz w lidze: ${member.newTier}. Walcz dalej!`;
+              }
 
-            batch.set(db.collection("notifications").doc(notificationId), {
-              id: notificationId,
-              recipientId: member.id,
-              senderId: "system_league",
-              title: notifTitle,
-              content: notifBody,
-              createdAt: new Date().toISOString(),
-              read: false,
-              type: "league_announcement",
-            });
-            writeCount++;
+              batch.set(db.collection("notifications").doc(notificationId), {
+                id: notificationId,
+                recipientId: member.id,
+                senderId: "system_league",
+                title: notifTitle,
+                content: notifBody,
+                createdAt: new Date().toISOString(),
+                read: false,
+                type: "league_announcement",
+              });
+              writeCount++;
 
-            if (writeCount >= 450) {
-              await batch.commit();
-              logger.info(`Committed batch of ${writeCount} writes.`);
-              batch = db.batch();
-              writeCount = 0;
+              if (writeCount >= 450) {
+                await batch.commit();
+                logger.info(`Committed batch of ${writeCount} writes.`);
+                batch = db.batch();
+                writeCount = 0;
+              }
             }
           }
         }
-      }
 
-      if (writeCount > 0) {
-        await batch.commit();
-        logger.info(`Committed remaining ${writeCount} writes.`);
-      }
+        if (writeCount > 0) {
+          await batch.commit();
+          logger.info(`Committed remaining ${writeCount} writes.`);
+        }
 
-      await lockRef.set({ completedAt: new Date().toISOString(), status: "completed" }, { merge: true });
-      logger.info("Weekly leagues processed and reset successfully.");
+        await lockRef.set({ completedAt: new Date().toISOString(), status: "completed" }, { merge: true });
+        logger.info("Weekly leagues processed and reset successfully.");
+      } catch (processingErr) {
+        logger.error(
+          `processWeeklyLeagues: run for week ${endingWeekKey} failed after claiming the lock -- releasing it so a manual retry isn't permanently blocked.`,
+          processingErr
+        );
+        try {
+          await lockRef.delete();
+        } catch (releaseErr) {
+          logger.error(
+            `processWeeklyLeagues: also failed to release the lock for week ${endingWeekKey} -- a retry will stay blocked until league_runs/${endingWeekKey} is removed manually.`,
+            releaseErr
+          );
+        }
+      }
     } catch (err) {
       logger.error("Error executing scheduled leagues function:", err);
     }
