@@ -287,14 +287,25 @@ function PostsManager({ onOpenNotifications }: { onOpenNotifications: (msg: stri
       const postSnap = await getDoc(doc(db, "posts", report.reportedPostId));
       const realAuthorId = postSnap.exists() ? (postSnap.data().authorId as string | undefined) : undefined;
 
+      // Independent round-9 audit: this used to only ever write
+      // users/{uid}.isBanned = true via this same client batch -- nothing
+      // server-side (rules, Cloud Functions) checked that field, so a
+      // banned account's still-valid token kept working everywhere except
+      // its own client UI. banUser (Admin SDK) actually disables the
+      // Firebase Auth account and revokes its refresh tokens -- a real
+      // lockout, not just a Firestore flag -- and itself writes isBanned on
+      // success, so the post/report are only deleted once the ban has
+      // genuinely taken effect (called first, and awaited, for that reason).
+      if (realAuthorId) {
+        const callBanUser = httpsCallable(functions, "banUser");
+        await callBanUser({ targetUid: realAuthorId });
+      }
+
       const batch = writeBatch(db);
       batch.delete(doc(db, "posts", report.reportedPostId));
-      if (realAuthorId) {
-        batch.update(doc(db, "users", realAuthorId), { isBanned: true });
-      }
       batch.delete(doc(db, "reports", report.id));
-
       await batch.commit();
+
       onOpenNotifications(
         realAuthorId
           ? `Wpis został usunięty, a jego faktyczny autor został pomyślnie zbanowany.`

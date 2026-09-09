@@ -1,4 +1,4 @@
-import React, { useState, useEffect, memo } from "react";
+import React, { useState, useEffect, useRef, memo } from "react";
 import Modal from "./Modal";
 import {
   Shield,
@@ -178,6 +178,25 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
   // above have loaded, the exact set of participant uids is already known;
   // fetch only those, in parallel chunks of <=30 (Firestore's "in" cap), and
   // skip any uid already cached from a previous run of this effect.
+  //
+  // attemptedIdsRef (independent round-9 audit): this used to compute
+  // idsToFetch as "needed but not already a key in usersMap" and depend on
+  // usersMap itself -- the exact same unbounded-refetch-loop bug already
+  // fixed in AdminPanel.tsx's DuelsManager (independent audit round 7).
+  // A duel referencing a uid with no users/{uid} doc (a deleted account --
+  // deleteUserAccount.ts deliberately keeps completed/cancelled duel
+  // records around for the survivor, uid and all) never gets a key added to
+  // usersMap, so every .then() still produces a content-different-but-
+  // reference-different usersMap update (even chunks with nothing new still
+  // spread into a new object), which re-triggers this same effect, which
+  // sees that id still "not fetched" and re-fetches it forever, one
+  // round-trip per render, for as long as this screen stays mounted.
+  // Tracking attempted ids separately (regardless of whether the fetch
+  // actually found a doc) lets idsToFetch converge to empty, and dropping
+  // usersMap from the dependency array means this effect only reacts to the
+  // duel lists actually introducing new participant ids, not to its own
+  // writes.
+  const attemptedIdsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     const neededIds = new Set<string>();
     [...activeDuels, ...myCompletedDuels, ...friendsDuels].forEach((d) => {
@@ -185,8 +204,9 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
       if (d.player2Id) neededIds.add(d.player2Id);
     });
 
-    const idsToFetch = Array.from(neededIds).filter((id) => !(id in usersMap));
+    const idsToFetch = Array.from(neededIds).filter((id) => !attemptedIdsRef.current.has(id));
     if (idsToFetch.length === 0) return;
+    idsToFetch.forEach((id) => attemptedIdsRef.current.add(id));
 
     const CHUNK_SIZE = 30;
     const chunks: string[][] = [];
@@ -199,6 +219,8 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
         getDocs(query(collection(db, "users"), where(documentId(), "in", chunk), limit(CHUNK_SIZE)))
       )
     ).then((snapshots) => {
+      const found = snapshots.some((snapshot) => !snapshot.empty);
+      if (!found) return;
       setUsersMap((prev) => {
         const next = { ...prev };
         snapshots.forEach((snapshot) => {
@@ -216,7 +238,7 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
     }).catch((error) => {
       console.error("Error fetching users map in DuelsScreen:", error);
     });
-  }, [activeDuels, myCompletedDuels, friendsDuels, usersMap]);
+  }, [activeDuels, myCompletedDuels, friendsDuels]);
 
   // Helper function to update opponent XP
   // Every action below is now a call to a Cloud Function (resolveDuelAction)
