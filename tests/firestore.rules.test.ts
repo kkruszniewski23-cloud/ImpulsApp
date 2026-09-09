@@ -1206,6 +1206,67 @@ describe("audit C10 -- post visibility (private/friends) was never enforced serv
   });
 });
 
+// CRITICAL regression fix (independent round-9 audit): isValidFeedPost
+// validates the FULL resulting document and gates Tier 1 (author-edit)
+// updates -- round 8 added commentAuthorIds/reactorIds to posts but never
+// added them to isValidFeedPost's hasOnly(), so any post that had ever
+// received a single comment or reaction became permanently un-editable by
+// its own author (toggling visibility, editing content, changing category
+// -- anything routed through Tier 1). Confirmed with a throwaway test
+// before the fix: the "no tracking fields" case below passed while the
+// other two failed with the exact same update.
+describe("independent round-9 audit -- Tier 1 author edits still work once a post carries round-8 tracking fields", () => {
+  it("author can edit a post with neither commentAuthorIds nor reactorIds (baseline)", async () => {
+    await seedPost("post-1", { authorId: USER_A, visibility: "public", audience: [] });
+    await assertSucceeds(
+      asUser(USER_A).collection("posts").doc("post-1").update({ visibility: "friends", audience: [USER_A] })
+    );
+  });
+
+  it("author can still edit a post that has commentAuthorIds set", async () => {
+    await seedPost("post-1", { authorId: USER_A, visibility: "public", audience: [], commentAuthorIds: [USER_B] });
+    await assertSucceeds(
+      asUser(USER_A).collection("posts").doc("post-1").update({ visibility: "friends", audience: [USER_A] })
+    );
+  });
+
+  it("author can still edit a post that has reactorIds set", async () => {
+    await seedPost("post-1", { authorId: USER_A, visibility: "public", audience: [], reactorIds: [USER_B] });
+    await assertSucceeds(
+      asUser(USER_A).collection("posts").doc("post-1").update({ visibility: "friends", audience: [USER_A] })
+    );
+  });
+
+  it("author can still edit a post that has both commentAuthorIds and reactorIds set", async () => {
+    await seedPost("post-1", {
+      authorId: USER_A, visibility: "public", audience: [], commentAuthorIds: [USER_B], reactorIds: [USER_B],
+    });
+    await assertSucceeds(
+      asUser(USER_A).collection("posts").doc("post-1").update({ content: "edited content", category: "Ogólne" })
+    );
+  });
+
+  it("Tier 1 still cannot use its own edit to alter commentAuthorIds or reactorIds directly", async () => {
+    await seedPost("post-1", { authorId: USER_A, visibility: "public", audience: [], commentAuthorIds: [USER_B] });
+    await assertFails(
+      asUser(USER_A).collection("posts").doc("post-1").update({ commentAuthorIds: [USER_A, USER_B] })
+    );
+  });
+
+  it("rejects a create padding commentAuthorIds/reactorIds beyond the size cap", async () => {
+    const overSized = Array.from({ length: 2001 }, (_, i) => `uid-${i}`);
+    await assertFails(
+      asUser(USER_A)
+        .collection("posts")
+        .doc("post-oversized")
+        .set({
+          authorId: USER_A, authorName: "User A", content: "hi", visibility: "public",
+          createdAt: new Date().toISOString(), commentAuthorIds: overSized,
+        })
+    );
+  });
+});
+
 async function seedHabit(id: string, data: Record<string, unknown> = {}) {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     await ctx

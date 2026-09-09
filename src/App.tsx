@@ -3738,6 +3738,15 @@ export default function App() {
   }, [user, stats.level, resolveFriendUserIds, createPost, triggerAlert]);
 
   const handleTogglePostVisibility = useCallback(async (postId: string, nextVisibility: "private" | "friends" | "public") => {
+    // Captured before the optimistic update below so a failed write can put
+    // it back (independent round-9 audit) -- this used to update local
+    // state optimistically and, on failure, only show an error toast
+    // without ever reverting it: the post kept showing its NEW (intended)
+    // visibility in the UI while the actual Firestore document silently
+    // kept its OLD one, the same H9 "fake success" class of bug already
+    // fixed for handleAddComment/handleReportPost elsewhere in this file.
+    const previousPost = feedPosts.find(p => p.id === postId);
+
     // 1. Update local state immediately for instant responsive feedback
     setFeedPosts(prev => prev.map(post => {
       if (post.id === postId) {
@@ -3766,9 +3775,12 @@ export default function App() {
       triggerAlert("Pomyślnie zmieniono widoczność wpisu! 🔒");
     } catch (err) {
       console.error("Failed to update post visibility in Firestore:", err);
+      if (previousPost) {
+        setFeedPosts(prev => prev.map(post => (post.id === postId ? previousPost : post)));
+      }
       triggerAlert("Wystąpił błąd podczas zapisywania widoczności w bazie danych.");
     }
-  }, [resolveFriendUserIds, triggerAlert]);
+  }, [feedPosts, resolveFriendUserIds, triggerAlert]);
 
   // audit (independent review, 6th audit round): this already avoided the
   // H9 "fake success" anti-pattern internally, but its caller

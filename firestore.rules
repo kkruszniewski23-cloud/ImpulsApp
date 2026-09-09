@@ -236,13 +236,29 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'authorId', 'authorName', 'authorNickname', 'authorLevel', 'authorAvatar', 'content', 'category',
           'likes', 'commentsCount', 'comments', 'visibility', 'audience', 'createdAt', 'reactions', 'targetGroup',
-          'mediaUrl', 'mediaType', 'xpGained'
+          'mediaUrl', 'mediaType', 'xpGained', 'commentAuthorIds', 'reactorIds'
         ])
         && data.authorId is string && data.authorId.size() <= 128
         && data.authorName is string && data.authorName.size() <= 100
         && data.content is string && data.content.size() <= 5000
         && data.visibility is string && data.visibility.size() <= 20
-        && (!data.keys().hasAny(['audience']) || (data.audience is list && data.audience.size() <= 2000));
+        && (!data.keys().hasAny(['audience']) || (data.audience is list && data.audience.size() <= 2000))
+        // commentAuthorIds/reactorIds (independent audit round 8) were never
+        // added here -- this function validates the FULL resulting document
+        // and is also the Tier 1 (author-edit) gate below, so any post that
+        // had ever received a single comment or reaction became permanently
+        // un-editable by its own author (toggling visibility, editing
+        // content, etc. all call this same check). Confirmed by a temporary
+        // rules test before this fix: a post with either field present
+        // failed a plain visibility-only update that an otherwise-identical
+        // post without them passed. Tier 1's own
+        // diff().affectedKeys().hasOnly(['content','category','visibility',
+        // 'audience','targetGroup']) below already stops author edits from
+        // touching either field's VALUE -- these two lines only stop them
+        // from padding a fresh post with an oversized/malformed one at
+        // create time (isValidFeedPost is shared with `create`).
+        && (!data.keys().hasAny(['commentAuthorIds']) || (data.commentAuthorIds is list && data.commentAuthorIds.size() <= 2000))
+        && (!data.keys().hasAny(['reactorIds']) || (data.reactorIds is list && data.reactorIds.size() <= 2000));
     }
 
     // audit C8: validates one entry appended to a post's embedded `comments`
