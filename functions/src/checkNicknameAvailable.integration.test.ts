@@ -90,8 +90,16 @@ describe("checkNicknameAvailable -- per-IP rate limit (audit finding #35)", () =
 // independent audit round 8: when rawRequest.ip is falsy, the fallback used
 // to key the rate limiter by the RAW x-forwarded-for header string -- a
 // script could reset its own budget on every call just by varying that
-// header. Fixed to parse it and use only the last (GFE-appended, trusted)
-// hop, same shape as server.ts's own trust-proxy fix.
+// header. Fixed to parse it and use only one trusted hop, not the raw string.
+//
+// independent audit round 9 (task #169): that hop was originally the LAST
+// entry, by analogy with server.ts's Cloud Run "trust proxy: 1" finding --
+// but Google's own Cloud Functions documentation describes THIS product's
+// X-Forwarded-For as client-first, proxy-hops-after (see the long comment
+// on clientIpFromForwardedFor in checkNicknameAvailable.ts for the sources
+// and the reasoning this correction is based on). These tests were updated
+// to match: the FIRST hop is now the trusted one, and a script varying a
+// spoofed TRAILING entry must not reset its budget.
 function forwardedForRequest(nickname: unknown, forwardedFor: string): CallableRequest<{ nickname: unknown }> {
   return {
     data: { nickname },
@@ -101,22 +109,22 @@ function forwardedForRequest(nickname: unknown, forwardedFor: string): CallableR
   } as CallableRequest<{ nickname: unknown }>;
 }
 
-describe("checkNicknameAvailable -- x-forwarded-for fallback IP parsing (independent audit round 8)", () => {
-  it("still enforces the cap when a script varies a spoofed prefix on every call, since only the last hop is trusted", async () => {
+describe("checkNicknameAvailable -- x-forwarded-for fallback IP parsing (independent audit round 8, corrected round 9)", () => {
+  it("still enforces the cap when a script varies a spoofed trailing hop on every call, since only the first hop is trusted", async () => {
     const realClientIp = freshId("real-client");
 
     for (let i = 0; i < 20; i++) {
-      // Each call claims a DIFFERENT forged first hop, but the same real
-      // (trusted) last hop -- the old raw-string behavior would have treated
-      // each of these as a distinct IP with its own fresh budget.
+      // Each call claims a DIFFERENT forged trailing hop, but the same real
+      // (trusted) first hop -- a script must not be able to reset its budget
+      // by varying anything after the first entry.
       const result = await checkNicknameAvailable.run(
-        forwardedForRequest(freshNickname(`ff${i}`), `1.2.3.${i}, ${realClientIp}`)
+        forwardedForRequest(freshNickname(`ff${i}`), `${realClientIp}, 1.2.3.${i}`)
       );
       expect(result.available).toBe(true);
     }
 
     await expect(
-      checkNicknameAvailable.run(forwardedForRequest(freshNickname("ff21"), `9.9.9.9, ${realClientIp}`))
+      checkNicknameAvailable.run(forwardedForRequest(freshNickname("ff21"), `${realClientIp}, 9.9.9.9`))
     ).rejects.toThrow(/Zbyt wiele zapytań/);
   });
 });

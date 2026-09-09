@@ -51,15 +51,34 @@ function checkIpRateLimit(ip: string): boolean {
 // unstripped x-forwarded-for header value as-is (not even split on comma) --
 // entirely client-controlled, so a script could reset its own rate-limit
 // bucket on every single call just by varying that one header, defeating the
-// limiter completely. Cloud Functions v2 sits behind exactly one trusted
-// hop (Google Front End), the same shape server.ts's own `trust proxy: 1`
-// fix (audit finding #8) already accounts for -- GFE appends the real
-// client IP as the LAST entry of the header; anything a client prepends
-// ahead of that is untrusted and must be ignored, not just concatenated in.
+// limiter completely. This was originally fixed to take the LAST hop,
+// reasoning by analogy with server.ts's own `trust proxy: 1` fix (audit
+// finding #8) for its Cloud Run deployment, where GFE was verified to
+// APPEND the real connecting IP to whatever the client already sent.
+//
+// MEDIUM fix (independent audit round 9, task #169): that analogy doesn't
+// hold for Cloud Functions v2's own ingress, which is NOT the same as a raw
+// Cloud Run service's default GFE behavior -- Google's own Cloud Functions
+// documentation ("Request Headers in Cloud Functions") states this header
+// is CONSTRUCTED by Cloud Functions itself: "The first IP in this list is
+// generally the IP of the client that created the request, and the
+// subsequent IPs provide information about proxy servers that also handled
+// the request" -- i.e. client first, Google's own internal hops after, not
+// "whatever the client sent, plus one real hop appended at the end". The
+// App Engine equivalent doc describes the identical client-first shape.
+// Taking the LAST hop under that model reads an attacker-controlled trailer
+// as the trusted value -- the exact bypass this rate limit exists to close.
+// No live Cloud Functions endpoint was reachable from this environment to
+// confirm by direct probe (unlike server.ts's Cloud Run finding, which was
+// verified against a simulated instance); this fix follows Google's own
+// product-specific documentation for Cloud Functions rather than the Cloud
+// Run analogy that turns out not to apply here. request.rawRequest.ip
+// (checked first, before this fallback ever runs) is Express's own
+// trust-proxy-aware resolution and is unaffected by this function either way.
 function clientIpFromForwardedFor(header: unknown): string {
   if (typeof header !== "string" || !header.trim()) return "unknown";
   const hops = header.split(",").map((h) => h.trim()).filter(Boolean);
-  return hops.length > 0 ? hops[hops.length - 1] : "unknown";
+  return hops.length > 0 ? hops[0] : "unknown";
 }
 
 export const checkNicknameAvailable = onCall(async (request) => {
