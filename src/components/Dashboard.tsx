@@ -234,7 +234,25 @@ interface DashboardProps {
   onUpdateStats?: (updated: Partial<UserStats>) => void;
   onNavigateToTab?: (tab: "home" | "community" | "leaderboard" | "goals" | "profile" | "admin" | "duels", subtab?: "profile" | "analytics") => void;
   onFocusMinutesUpdated?: (newFocusMinutesSpent: number) => void;
-  isPro?: boolean;
+  // MEDIUM fix (independent audit round 9, task #171): this used to be named
+  // `isPro` and receive App.tsx's general isPro flag (premiumPlan === "premium"
+  // || paymentPlan !== "none"). App.tsx's premiumPlan is ALSO forced to
+  // "premium" client-side-only during the local 3-day free-trial simulation
+  // (see the trial effect in App.tsx keyed off trialStartDate) -- a state
+  // that's never written to Firestore (firestore.rules rejects a client
+  // write to premiumPlan/paymentPlan outright; only the RevenueCat webhook,
+  // Admin SDK, may). completeChallenge.ts's own premium bonus check reads
+  // only the real Firestore premiumPlan, which stays "free" for the whole
+  // trial. So every trial user saw the 1.1x bonus in this preview on every
+  // single challenge, and never actually received it -- a systematic
+  // preview-vs-reality mismatch, not a one-off edge case. Renamed and
+  // narrowed to make it hard to accidentally wire the broad trial-inclusive
+  // isPro back in here: this prop must reflect ONLY a real, server-known
+  // premium status (App.tsx passes paymentPlan !== "none", which the
+  // RevenueCat webhook always writes atomically together with
+  // premiumPlan === "premium" -- see revenueCatWebhook.ts -- and which the
+  // trial simulation never touches).
+  hasServerPremiumBonus?: boolean;
 }
 
 // Preview of the XP a challenge completion will award, mirroring
@@ -243,11 +261,13 @@ interface DashboardProps {
 // that server-side calculation, but several spots below previously omitted
 // the premium bonus and (worse) applied the golden x3 multiplier even to
 // non-golden challenges via `xpMultiplier || 3`'s fallback (independent
-// audit round 8).
-const previewChallengeXp = (challenge: Challenge, isPro: boolean): number => {
+// audit round 8). `hasServerPremiumBonus` must be a real, server-matching
+// premium flag, not the broader/trial-inclusive isPro -- see that prop's
+// comment on DashboardProps (task #171).
+const previewChallengeXp = (challenge: Challenge, hasServerPremiumBonus: boolean): number => {
   const goldenMultiplier = challenge.isGolden ? (challenge.xpMultiplier || 3) : 1;
   const base = (challenge.xp || 50) * goldenMultiplier;
-  return isPro ? Math.ceil(base * 1.1) : base;
+  return hasServerPremiumBonus ? Math.ceil(base * 1.1) : base;
 };
 
 // audit (independent review, 4th audit round): mediaUrl ends up as a base64
@@ -380,7 +400,7 @@ function Dashboard({
   onUpdateStats,
   onNavigateToTab,
   onFocusMinutesUpdated,
-  isPro = false
+  hasServerPremiumBonus = false
 }: DashboardProps) {
   const [selectedCat, setSelectedCat] = useState<string>("Dowolna");
   const [isReviewOpen, setIsReviewOpen] = useState(false);
@@ -1068,7 +1088,7 @@ function Dashboard({
               </span>
               {currentChallenge.isGolden && (
                 <div className="flex items-center gap-1 px-2.5 py-1 bg-yellow-400 text-slate-950 rounded-full text-[9px] font-black uppercase tracking-wider animate-pulse border border-yellow-300 shadow">
-                  🔥 {previewChallengeXp(currentChallenge, isPro)} XP (Złoty Dzień x3!)
+                  🔥 {previewChallengeXp(currentChallenge, hasServerPremiumBonus)} XP (Złoty Dzień x3!)
                 </div>
               )}
               <div className="flex items-center gap-2 text-slate-400 font-medium">
@@ -1077,7 +1097,7 @@ function Dashboard({
                 </span>
                 {(() => {
                   const category = currentChallenge.category || "";
-                  const xp = currentChallenge.xpReward || previewChallengeXp(currentChallenge, isPro);
+                  const xp = currentChallenge.xpReward || previewChallengeXp(currentChallenge, hasServerPremiumBonus);
                   const attribute = currentChallenge.attributeCategory || (
                     category.toLowerCase().includes("fitness") || category.toLowerCase().includes("sport") || category.toLowerCase().includes("zdrowie") || category.toLowerCase().includes("ciało") ? "Ciało" :
                     category.toLowerCase().includes("finanse") || category.toLowerCase().includes("biznes") || category.toLowerCase().includes("sprzedaż") || category.toLowerCase().includes("praca") || category.toLowerCase().includes("przedsiębiorczość") || category.toLowerCase().includes("technologia") || category.toLowerCase().includes("produktywność") || category.toLowerCase().includes("przywództwo") ? "Praca" : "Umysł"
@@ -1256,7 +1276,7 @@ function Dashboard({
                     <CheckCircle2 className={`w-5 h-5 ${
                       currentChallenge.isGolden ? "fill-amber-500 text-white" : "fill-emerald-500 text-white"
                     }`} /> 
-                    <span>Wyzwanie ukończone! (+{previewChallengeXp(currentChallenge, isPro)} XP)</span>
+                    <span>Wyzwanie ukończone! (+{previewChallengeXp(currentChallenge, hasServerPremiumBonus)} XP)</span>
                   </div>
                 </motion.div>
               ) : (
@@ -1804,7 +1824,7 @@ function Dashboard({
                   <div className="flex items-center justify-between text-[11px]">
                     <span className="text-slate-400">Nagroda podstawowa:</span>
                     <span className={`font-bold font-mono ${currentChallenge.isGolden ? "text-yellow-400" : "text-indigo-300"}`}>
-                      +{previewChallengeXp(currentChallenge, isPro)} XP {currentChallenge.isGolden && " (x3! 🌟)"}
+                      +{previewChallengeXp(currentChallenge, hasServerPremiumBonus)} XP {currentChallenge.isGolden && " (x3! 🌟)"}
                     </span>
                   </div>
                   {stats.streak > 0 && (
@@ -1819,7 +1839,7 @@ function Dashboard({
                   <div className="pt-1.5 border-t border-slate-800/40 flex items-center justify-between text-xs font-bold">
                     <span className="text-slate-200">ŁĄCZNA NAGRODA:</span>
                     <span className={`font-extrabold font-mono text-sm ${currentChallenge.isGolden ? "text-yellow-400" : "text-indigo-400"}`}>
-                      +{previewChallengeXp(currentChallenge, isPro) + stats.streak} XP
+                      +{previewChallengeXp(currentChallenge, hasServerPremiumBonus) + stats.streak} XP
                     </span>
                   </div>
                 </div>
