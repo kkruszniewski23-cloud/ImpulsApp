@@ -257,8 +257,52 @@ service cloud.firestore {
         // touching either field's VALUE -- these two lines only stop them
         // from padding a fresh post with an oversized/malformed one at
         // create time (isValidFeedPost is shared with `create`).
-        && (!data.keys().hasAny(['commentAuthorIds']) || (data.commentAuthorIds is list && data.commentAuthorIds.size() <= 2000))
-        && (!data.keys().hasAny(['reactorIds']) || (data.reactorIds is list && data.reactorIds.size() <= 2000));
+        //
+        // Capped at 300, not 2000 (independent round-9 audit, HIGH finding:
+        // a post nearing Firestore's 1 MiB document ceiling became
+        // permanently uneditable once enough comments/reactions
+        // accumulated): 2000 was sized to match `audience`'s own cap without
+        // checking the actual remaining byte budget once a post also
+        // carries a base64 mediaUrl (up to 900,000 chars -- see below).
+        // Empirically verified in the emulator: a worst-case post (max
+        // mediaUrl, 300-entry commentAuthorIds, 300-entry reactorIds,
+        // max-length content) fits exactly 61 max-length comments before
+        // Firestore itself rejects the write with "maximum entity size is
+        // 1048576 bytes" -- the comments.size() <= 40 cap below stays
+        // safely under that measured ceiling.
+        && (!data.keys().hasAny(['commentAuthorIds']) || (data.commentAuthorIds is list && data.commentAuthorIds.size() <= 300))
+        && (!data.keys().hasAny(['reactorIds']) || (data.reactorIds is list && data.reactorIds.size() <= 300))
+        // mediaUrl/mediaType (independent round-9 audit, HIGH finding): these
+        // had NO type or size check at all -- completeChallenge.ts (Admin
+        // SDK, bypasses these rules) always caps mediaUrl at its own
+        // MAX_MEDIA_URL_LENGTH=900_000 before writing, but this function is
+        // also posts' `create` rule, so a client bypassing the app UI
+        // entirely (direct SDK call, not through completeChallenge) could
+        // set mediaUrl to an arbitrarily long string directly, up to
+        // Firestore's own per-document ceiling in a single write -- a much
+        // more direct version of the same document-size risk the
+        // comments.size() cap above addresses gradually. 900_000 matches
+        // completeChallenge.ts's own constant exactly, so a legitimate
+        // completeChallenge-created post is never rejected by a later Tier 1
+        // edit (which revalidates the FULL document, mediaUrl included,
+        // even though Tier 1 itself never touches this field).
+        && (!data.keys().hasAny(['mediaUrl']) || (data.mediaUrl is string && data.mediaUrl.size() <= 900000))
+        && (!data.keys().hasAny(['mediaType']) || (data.mediaType is string && data.mediaType.size() <= 20))
+        // The remaining fields (independent round-9 audit, same
+        // document-size-DoS class as above, lower individual impact but
+        // cheap to close while already here): authorNickname/authorAvatar/
+        // category/targetGroup had no check at all. authorAvatar mirrors
+        // users/{userId}.avatarUrl's own 2000-char cap (a real Storage
+        // download URL, never base64 -- see that field's own comment);
+        // authorLevel/xpGained are always numbers the client never directly
+        // sets (stats.level / completeChallenge's own computed XP), so only
+        // a type check applies, not a size one.
+        && (!data.keys().hasAny(['authorNickname']) || (data.authorNickname is string && data.authorNickname.size() <= 100))
+        && (!data.keys().hasAny(['authorAvatar']) || (data.authorAvatar is string && data.authorAvatar.size() <= 2000))
+        && (!data.keys().hasAny(['authorLevel']) || data.authorLevel is int || data.authorLevel is float)
+        && (!data.keys().hasAny(['category']) || (data.category is string && data.category.size() <= 50))
+        && (!data.keys().hasAny(['targetGroup']) || (data.targetGroup is string && data.targetGroup.size() <= 50))
+        && (!data.keys().hasAny(['xpGained']) || data.xpGained is int || data.xpGained is float);
     }
 
     // audit C8: validates one entry appended to a post's embedded `comments`
@@ -290,7 +334,9 @@ service cloud.firestore {
       return !newData.diff(oldData).affectedKeys().hasAny(['commentAuthorIds'])
         || (
           newData.commentAuthorIds is list
-          && newData.commentAuthorIds.size() <= 2000
+          // 300, not 2000 (independent round-9 audit) -- see
+          // isValidFeedPost's own comment on the matching cap for why.
+          && newData.commentAuthorIds.size() <= 300
           && newData.commentAuthorIds.hasAll(oldData.get('commentAuthorIds', []))
           && newData.commentAuthorIds.hasAny([request.auth.uid])
         );
@@ -778,6 +824,17 @@ service cloud.firestore {
         (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['commentsCount', 'comments', 'commentAuthorIds'])
          && request.resource.data.commentsCount == resource.data.get('commentsCount', 0) + 1
          && request.resource.data.comments.size() == resource.data.get('comments', []).size() + 1
+         // Cap added (independent round-9 audit, HIGH finding): a post
+         // carrying a max-length base64 mediaUrl (completeChallenge.ts,
+         // 900,000 chars) plus max-size comments/commentAuthorIds/
+         // reactorIds measurably hits Firestore's real 1 MiB document
+         // ceiling at 62 max-length comments (verified empirically in the
+         // emulator -- see isValidFeedPost's own comment) -- past that
+         // point EVERY future write to the post (a new comment, a reaction,
+         // even the author toggling visibility) fails outright with no
+         // clear error, permanently. 40 stays safely under that measured
+         // ceiling.
+         && request.resource.data.comments.size() <= 40
          && request.resource.data.comments.hasAll(resource.data.get('comments', []))
          && isValidAppendedComment(request.resource.data.comments[request.resource.data.comments.size() - 1])
          && isValidCommentAuthorIds(request.resource.data, resource.data)

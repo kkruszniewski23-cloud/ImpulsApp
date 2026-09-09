@@ -1267,6 +1267,119 @@ describe("independent round-9 audit -- Tier 1 author edits still work once a pos
   });
 });
 
+// HIGH fix (independent round-9 audit): isValidFeedPost had no size/type
+// check at all on mediaUrl/mediaType/authorNickname/authorAvatar/category/
+// targetGroup/authorLevel/xpGained, and comments/commentAuthorIds/
+// reactorIds could grow large enough (combined with a max-length mediaUrl)
+// to approach Firestore's real 1 MiB document ceiling -- see this file's
+// own comment on the matching rule for the empirically-measured numbers.
+describe("independent round-9 audit -- posts document-size caps", () => {
+  it("rejects a create with mediaUrl over 900,000 chars", async () => {
+    await assertFails(
+      asUser(USER_A)
+        .collection("posts")
+        .doc("post-huge-media")
+        .set({
+          authorId: USER_A, authorName: "User A", content: "hi", visibility: "public",
+          createdAt: new Date().toISOString(), mediaUrl: "a".repeat(900001), mediaType: "image",
+        })
+    );
+  });
+
+  it("still allows a create at exactly the 900,000-char mediaUrl boundary (matches completeChallenge.ts's own cap)", async () => {
+    await assertSucceeds(
+      asUser(USER_A)
+        .collection("posts")
+        .doc("post-max-media")
+        .set({
+          authorId: USER_A, authorName: "User A", content: "hi", visibility: "public",
+          createdAt: new Date().toISOString(), mediaUrl: "a".repeat(900000), mediaType: "image",
+        })
+    );
+  });
+
+  it("rejects a mediaType over 20 chars", async () => {
+    await assertFails(
+      asUser(USER_A)
+        .collection("posts")
+        .doc("post-bad-mediatype")
+        .set({
+          authorId: USER_A, authorName: "User A", content: "hi", visibility: "public",
+          createdAt: new Date().toISOString(), mediaUrl: "https://example.com/x.jpg", mediaType: "x".repeat(21),
+        })
+    );
+  });
+
+  it("a Tier 1 author edit still works on a post shaped exactly like a real completeChallenge post (max mediaUrl + all its own fields)", async () => {
+    await seedPost("post-challenge-shaped", {
+      authorId: USER_A,
+      visibility: "public",
+      audience: [],
+      mediaUrl: "a".repeat(900000),
+      mediaType: "image",
+      xpGained: 51,
+      authorNickname: "usera",
+      authorLevel: 3,
+      authorAvatar: "https://firebasestorage.googleapis.com/v0/b/x/o/avatars%2Fu1%2Fa.jpg",
+      category: "Ciało",
+    });
+    await assertSucceeds(
+      asUser(USER_A).collection("posts").doc("post-challenge-shaped").update({ visibility: "friends", audience: [USER_A] })
+    );
+  });
+
+  it("rejects appending a comment that would push comments.size() past 40", async () => {
+    const fortyComments = Array.from({ length: 40 }, (_, i) => ({
+      id: `c${i}`, authorId: USER_A, authorName: "User A", content: "x",
+    }));
+    await seedPost("post-full-comments", {
+      authorId: USER_A, comments: fortyComments, commentsCount: 40, commentAuthorIds: [USER_A],
+    });
+    await assertFails(
+      asUser(USER_B)
+        .collection("posts")
+        .doc("post-full-comments")
+        .update({
+          commentsCount: 41,
+          comments: [...fortyComments, { id: "c40", authorId: USER_B, authorName: "User B", content: "one too many" }],
+          commentAuthorIds: [USER_A, USER_B],
+        })
+    );
+  });
+
+  it("still allows appending the 40th comment (at the cap, not past it)", async () => {
+    const thirtyNineComments = Array.from({ length: 39 }, (_, i) => ({
+      id: `c${i}`, authorId: USER_A, authorName: "User A", content: "x",
+    }));
+    await seedPost("post-almost-full", {
+      authorId: USER_A, comments: thirtyNineComments, commentsCount: 39, commentAuthorIds: [USER_A],
+    });
+    await assertSucceeds(
+      asUser(USER_B)
+        .collection("posts")
+        .doc("post-almost-full")
+        .update({
+          commentsCount: 40,
+          comments: [...thirtyNineComments, { id: "c39", authorId: USER_B, authorName: "User B", content: "the 40th" }],
+          commentAuthorIds: [USER_A, USER_B],
+        })
+    );
+  });
+
+  it("rejects a create with reactorIds over the 300-entry cap", async () => {
+    const overSized = Array.from({ length: 301 }, (_, i) => `uid-${i}`);
+    await assertFails(
+      asUser(USER_A)
+        .collection("posts")
+        .doc("post-oversized-reactors")
+        .set({
+          authorId: USER_A, authorName: "User A", content: "hi", visibility: "public",
+          createdAt: new Date().toISOString(), reactorIds: overSized,
+        })
+    );
+  });
+});
+
 async function seedHabit(id: string, data: Record<string, unknown> = {}) {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     await ctx
