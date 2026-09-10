@@ -1280,6 +1280,18 @@ service cloud.firestore {
       allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
     }
 
+    // N2. Email OTP verification records (independent review, 2026-09-10).
+    // Written and read exclusively by server.ts's /api/send-code and
+    // /api/verify-code via the Admin SDK, which bypasses these rules
+    // entirely regardless of what they say -- this block exists purely to
+    // deny direct client access defense-in-depth, same as hashed_phones
+    // above. The salted code hash alone isn't directly exploitable if read,
+    // but there's no reason a client should ever see this collection: it
+    // has no client-facing purpose at all.
+    match /otp_verifications/{email} {
+      allow read, write: if false;
+    }
+
     // O. Rate limit markers (audit C16). One doc per user; each field is a
     // timestamp checked by passesRateLimit() above and written as
     // serverTimestamp() by the client alongside the create it's gating

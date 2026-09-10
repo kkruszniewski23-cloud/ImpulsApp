@@ -62,15 +62,24 @@ is the same sequence CI runs on every push/PR (`.github/workflows/ci.yml`).
 
 ## Deploying server.ts
 
-Wherever you run the built production server (`npm start` /
-`server-dist/server.cjs`) -- Cloud Run, a VM, a container platform, anything
--- it **must run as exactly one instance**. OTP codes and every rate-limit
-counter in `server.ts` live in plain in-memory `Map`s with no shared/external
-store; if the platform ever scales this to more than one process, requests
-for the same user can land on different instances that don't share that
-state, causing valid OTP codes to fail verification (`(...) not found`) and
-silently multiplying every rate limit. On Cloud Run this means deploying
-with `--min-instances=1 --max-instances=1`; on any other platform, whatever
+Email OTP codes (`/api/send-code` / `/api/verify-code`) are stored in
+Firestore (via the Admin SDK, collection `otp_verifications`) rather than
+in-process memory, so they survive a cold start and are shared correctly
+across however many instances Cloud Run runs -- this used to be a real
+production bug (independent review, 2026-09-10): a user's send-code and
+verify-code calls landing on different instances, or the same instance
+after a scale-to-zero cold restart, made a genuinely correct code fail
+verification with "not found" or "invalid".
+
+The per-IP/per-email rate-limit counters elsewhere in `server.ts` (OTP,
+password reset, Gemini calls) are still plain in-memory `Map`s with no
+shared/external store. That's a much lower-stakes limitation than the OTP
+value itself was -- worst case, a client that lands on a fresh instance
+gets a somewhat larger effective attempt budget than intended, never a
+smaller one -- but if you want those counters to behave exactly as
+documented, run the built production server (`npm start` /
+`server-dist/server.cjs`) as exactly one instance: on Cloud Run,
+`--min-instances=1 --max-instances=1`; on any other platform, whatever
 setting pins it to a single, non-scaled process.
 
 ## Environment variables

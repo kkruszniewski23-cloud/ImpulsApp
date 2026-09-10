@@ -100,6 +100,36 @@ async function deleteOldFocusSessions(): Promise<number> {
   return totalDeleted;
 }
 
+// Added alongside server.ts's OTP-storage fix (independent review,
+// 2026-09-10): otp_verifications/{email} (one doc per in-flight email
+// verification -- see server.ts's /api/send-code and /api/verify-code) is a
+// NEW collection that accumulates a row for every abandoned registration/
+// login attempt (a user who requests a code and never comes back). Unlike
+// league_runs/focusSessions above, there's no reason to keep a grace window
+// here: expiresAt (a plain epoch-ms number, not a Timestamp -- see
+// otpDocRef() in server.ts) already marks the record as permanently unusable
+// the moment it passes (verify-code itself deletes an expired doc on the
+// next access, but nothing deletes one that's never accessed again), so
+// anything past its own expiresAt is deleted outright, no separate
+// retention constant needed.
+async function deleteExpiredOtpVerifications(): Promise<number> {
+  const now = Date.now();
+
+  let totalDeleted = 0;
+  for (let page = 0; page < MAX_PAGES_PER_RUN; page++) {
+    const snap = await db
+      .collection("otp_verifications")
+      .where("expiresAt", "<", now)
+      .limit(PAGE_SIZE)
+      .get();
+    if (snap.empty) break;
+    await deleteInBatches(snap.docs.map((d) => d.ref));
+    totalDeleted += snap.size;
+    if (snap.size < PAGE_SIZE) break;
+  }
+  return totalDeleted;
+}
+
 export const cleanupOldOperationalData = onSchedule(
   { schedule: "0 4 * * 0", timeZone: "Europe/Warsaw", memory: "512MiB", timeoutSeconds: 300 },
   async () => {
@@ -116,6 +146,13 @@ export const cleanupOldOperationalData = onSchedule(
       logger.info(`cleanupOldOperationalData: deleted ${focusSessionsDeleted} focusSessions doc(s) older than ${FOCUS_SESSIONS_RETENTION_DAYS} days.`);
     } catch (err) {
       logger.error("cleanupOldOperationalData: failed while cleaning up focusSessions.", err);
+    }
+
+    try {
+      const otpDeleted = await deleteExpiredOtpVerifications();
+      logger.info(`cleanupOldOperationalData: deleted ${otpDeleted} expired otp_verifications doc(s).`);
+    } catch (err) {
+      logger.error("cleanupOldOperationalData: failed while cleaning up otp_verifications.", err);
     }
   }
 );

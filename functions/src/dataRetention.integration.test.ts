@@ -101,3 +101,38 @@ describe("cleanupOldOperationalData -- users/{uid}/focusSessions (task #174)", (
     expect(activeSnap.exists).toBe(true);
   });
 });
+
+describe("cleanupOldOperationalData -- otp_verifications (independent review, 2026-09-10)", () => {
+  it("deletes an expired OTP record and keeps one that hasn't expired yet", async () => {
+    const expiredEmail = freshId("otp-expired") + "@example.com";
+    const freshEmail = freshId("otp-fresh") + "@example.com";
+
+    // expiresAt is a plain epoch-ms number here (see otpDocRef() in
+    // server.ts), not a Firestore Timestamp -- matching that shape exactly
+    // is the point of this test, since a mismatched type would silently
+    // never match the inequality query.
+    await db.collection("otp_verifications").doc(expiredEmail).set({
+      codeHash: "irrelevant",
+      salt: "irrelevant",
+      expiresAt: Date.now() - 60000,
+      attempts: 0,
+      lastSentAt: Date.now() - 15 * 60 * 1000,
+    });
+    await db.collection("otp_verifications").doc(freshEmail).set({
+      codeHash: "irrelevant",
+      salt: "irrelevant",
+      expiresAt: Date.now() + 10 * 60 * 1000,
+      attempts: 0,
+      lastSentAt: Date.now(),
+    });
+
+    await cleanupOldOperationalData.run({} as any);
+
+    const [expiredSnap, freshSnap] = await Promise.all([
+      db.collection("otp_verifications").doc(expiredEmail).get(),
+      db.collection("otp_verifications").doc(freshEmail).get(),
+    ]);
+    expect(expiredSnap.exists).toBe(false);
+    expect(freshSnap.exists).toBe(true);
+  });
+});

@@ -2693,20 +2693,44 @@ export default function App() {
   };
 
   const registerUserInFirebase = async (tempUser: UserPreferences) => {
-    try {
-      // No fallback password: since A13, the password is no longer persisted
-      // to localStorage, so it's genuinely absent (not just falsy) whenever a
-      // page reload interrupted registration between the onboarding form and
-      // completing email verification. Silently falling back to a fixed
-      // password here would create the account with a known, guessable one
-      // instead -- worse than the plaintext-storage issue it replaced.
-      if (!tempUser.password) {
-        throw new Error("Sesja rejestracji wygasła. Wróć i podaj swoje hasło ponownie.");
-      }
-      const authResult = await createUserWithEmailAndPassword(auth, tempUser.email, tempUser.password);
-      const userId = authResult.user.uid;
+    // No fallback password: since A13, the password is no longer persisted
+    // to localStorage, so it's genuinely absent (not just falsy) whenever a
+    // page reload interrupted registration between the onboarding form and
+    // completing email verification. Silently falling back to a fixed
+    // password here would create the account with a known, guessable one
+    // instead -- worse than the plaintext-storage issue it replaced.
+    if (!tempUser.password) {
+      throw new Error("Sesja rejestracji wygasła. Wróć i podaj swoje hasło ponownie.");
+    }
+    const authResult = await createUserWithEmailAndPassword(auth, tempUser.email, tempUser.password);
+    const userId = authResult.user.uid;
 
-      if (!(await reserveNickname(tempUser.nickname || ""))) return;
+    // FIX (independent review, 2026-09-10 -- real production bug report:
+    // users who hit a transient failure here got "e-mail już zajęty" on
+    // every later registration attempt with that address, even though no
+    // account with real data was ever created): everything from here down
+    // used to live in the SAME try block as createUserWithEmailAndPassword
+    // above, with reserveNickname's own failure handled by a bare `return`
+    // (no throw at all -- EmailConfirmation.tsx's caller then showed
+    // "Konto zostało pomyślnie aktywowane!" for a registration that had
+    // just silently stopped). Either way, ANY failure after the Auth
+    // account was created left it behind as an orphan: a real Firebase Auth
+    // user with no matching users/{uid} Firestore profile. Firebase Auth
+    // enforces email uniqueness at the Auth layer regardless of Firestore
+    // state, so createUserWithEmailAndPassword on every subsequent attempt
+    // with that same address failed immediately with
+    // auth/email-already-in-use -- indistinguishable, to the person hitting
+    // it, from having actually registered before. Wrapping the rest of this
+    // function lets any failure roll back the orphaned Auth account instead
+    // of leaving the email permanently stuck.
+    try {
+      if (!(await reserveNickname(tempUser.nickname || ""))) {
+        // reserveNickname already reported the specific reason via
+        // triggerAlert (nickname taken) -- this sentinel just gets the
+        // rollback below to run and tells EmailConfirmation.tsx's catch not
+        // to also show a second, generic error on top of that alert.
+        throw new Error("NICKNAME_UNAVAILABLE");
+      }
 
       const newPublicProfile = {
         name: tempUser.name,
@@ -2739,20 +2763,50 @@ export default function App() {
 
       await setDoc(doc(db, "users", userId), newPublicProfile);
       await setDoc(doc(db, "users", userId, "private", "pii"), newPrivatePii);
+    } catch (error: any) {
+      // Everything up to this point (nickname reservation + both profile
+      // docs) either fully succeeded or fully didn't -- on any failure, the
+      // Auth account is still just an empty shell with no real profile
+      // behind it, so it's safe and correct to delete it here, freeing the
+      // email address for a genuine retry instead of leaving it
+      // permanently stuck on auth/email-already-in-use.
+      console.error("Registration failed after creating Firebase Auth account -- rolling back orphaned account:", error);
+      try {
+        await authResult.user.delete();
+      } catch (deleteError) {
+        // If even the rollback fails (e.g. the client's ID token already
+        // expired), the account genuinely is stuck as an orphan and needs
+        // manual cleanup (Firebase Console -> Authentication) -- surfacing
+        // both errors here is the only way an operator investigating a
+        // support report would find out why.
+        console.error("Failed to roll back orphaned Firebase Auth account:", deleteError);
+      }
+      throw error;
+    }
 
-      // Clean storage
-      localStorage.removeItem("dc_temp_user");
+    // From here on, the Auth account AND its Firestore profile both exist
+    // and are committed -- this is no longer an all-or-nothing registration,
+    // just best-effort completion of a real, already-valid account. A
+    // failure below must never delete the account (see the rollback comment
+    // above for why that would be actively harmful once the profile write
+    // has already succeeded: RevenueCat's own already-defensive logIn()
+    // never throws under normal conditions, but even if it somehow did, the
+    // person now has a real account -- telling them registration failed, or
+    // deleting it out from under their freshly-written profile, would be
+    // wrong).
+    localStorage.removeItem("dc_temp_user");
 
-      isInitialFriendsLoaded.current = true;
-      setUser(tempUser);
-      setStats({
-        level: 1,
-        xp: 0,
-        streak: 0,
-        completedCount: 0,
-        badges: DEFAULT_BADGES
-      });
+    isInitialFriendsLoaded.current = true;
+    setUser(tempUser);
+    setStats({
+      level: 1,
+      xp: 0,
+      streak: 0,
+      completedCount: 0,
+      badges: DEFAULT_BADGES
+    });
 
+    try {
       // Check RevenueCat subscription status silently on registration
       const loginRes = await revenueCatService.logIn(userId);
       const rcProActive = loginRes.hasActiveEntitlement;
@@ -2763,14 +2817,16 @@ export default function App() {
       setPremiumPlan(finalPremiumPlan);
       localStorage.setItem("dc_payment_plan", finalPaymentPlan);
       localStorage.setItem("dc_premium", finalPremiumPlan);
-      setIsEmailConfirmed(true);
-      setShowEmailVerify(false);
-      setIsRegistered(true);
-      triggerAlert("Konto zostało pomyślnie utworzone i połączone z Firebase!");
-    } catch (error: any) {
-      console.error("Error creating Firebase auth user:", error);
-      throw error;
+    } catch (rcError) {
+      // Non-fatal: the account and profile are already real. The normal
+      // premium-status sync on next login/app-open will pick this up later.
+      console.error("RevenueCat login check failed after registration (account was still created successfully):", rcError);
     }
+
+    setIsEmailConfirmed(true);
+    setShowEmailVerify(false);
+    setIsRegistered(true);
+    triggerAlert("Konto zostało pomyślnie utworzone i połączone z Firebase!");
   };
 
   const handleGoogleSignIn = async () => {

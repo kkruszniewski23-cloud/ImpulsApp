@@ -119,6 +119,11 @@ export default function EmailConfirmation({ email, onConfirmSuccess, onBackToReg
         setFirebaseError("Podany adres e-mail jest nieprawidłowy.");
       } else if (errMsg.includes("auth/weak-password")) {
         setFirebaseError("Hasło musi mieć co najmniej 6 znaków.");
+      } else if (errMsg === "NICKNAME_UNAVAILABLE") {
+        // registerUserInFirebase already showed the specific reason via a
+        // toast (reserveNickname's own triggerAlert) -- no second, more
+        // generic error needed here, just a short pointer back to the form.
+        setErrorText("Wróć i wybierz inny pseudonim, aby dokończyć rejestrację.");
       } else {
         setErrorText(errMsg || "Niepoprawny kod weryfikacji. Spróbuj ponownie.");
       }

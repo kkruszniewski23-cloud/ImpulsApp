@@ -718,24 +718,52 @@ app.post("/api/subscription/cancel", requireAuth, (req: AuthedRequest, res) => {
   res.json({ success: true, message: "Cancellation reason stored successfully for administration review." });
 });
 
-// Verification Codes In-Memory Storage. Codes are never stored in plaintext
+// Verification Codes Storage. Codes are never stored in plaintext
 // (audit A11) -- only a salted SHA-256 hash, compared with a constant-time
 // comparison so response timing can't leak how many digits matched.
 //
-// audit (independent review, 2026-09-07): this and every other Map below
-// (rate-limit counters included) is process-local state with NO cross-
-// instance sharing. This file has no Dockerfile/Cloud Run service config of
-// its own -- however it's deployed, it MUST run as a single instance
-// (Cloud Run: `--min-instances=1 --max-instances=1`; anything else:
-// whatever pins it to exactly one process). If it's ever allowed to scale
-// past one instance, a user's /api/send-code and /api/verify-code calls can
-// land on different instances -- the second one has no record of the code
-// the first one just sent, so a perfectly valid, unexpired code fails
-// verification with a confusing "not found" error, and every rate limit
-// below silently multiplies (each instance counts independently). See also
+// FIX (independent review, 2026-09-10 -- real production bug report: users
+// got "kod nieprawidłowy"/"nie znaleziono kodu" for codes they had copied
+// correctly, then "e-mail już zajęty" on the next registration attempt):
+// this used to be a plain in-memory Map, like the per-IP rate-limit
+// counters just below still are. That's a real but low-stakes imprecision
+// for abuse counters (worst case: a client that lands on a fresh instance
+// gets a somewhat larger attempt budget than intended). It was actively
+// broken for the OTP record itself: Cloud Run's default autoscaling can
+// (and does) scale this service to zero after a few idle minutes, and can
+// run more than one instance under load. Either way, /api/send-code and the
+// later /api/verify-code call for the same user can land on two different
+// process instances -- or the same instance after a cold restart wiped its
+// memory -- that never shared this Map. The second call then found no
+// record ("nie znaleziono kodu") or, if a resend happened to land on a
+// fresh instance, a record for a DIFFERENT code than the one just emailed
+// ("kod nieprawidłowy") -- indistinguishable, from the user's side, from a
+// genuinely wrong code. Firestore (via the Admin SDK, same as every other
+// cross-request state this file needs) is this app's one real store shared
+// across instances, so the code+salt+expiry+attempts record now lives
+// there instead of in this process's own memory. See otpDocRef() below.
+const OTP_COLLECTION = "otp_verifications";
+
+interface OtpRecord {
+  codeHash: string;
+  salt: string;
+  expiresAt: number;
+  attempts: number;
+  lastSentAt: number;
+}
+
+function otpDocRef(db: FirebaseFirestore.Firestore, email: string) {
+  // Firestore document ids can't contain "/" -- a valid email address never
+  // does, and every caller below already lowercases/trims first.
+  return db.collection(OTP_COLLECTION).doc(email);
+}
+
+// The two per-IP counters below are still process-local Maps -- lower
+// stakes than the OTP record itself (see the comment above): if this
+// service is ever allowed to scale past one instance, a client can get a
+// somewhat larger effective attempt budget than these numbers suggest,
+// never a smaller one. Still worth keeping in mind alongside
 // README.md's "Deploying server.ts" section.
-const verificationCodes = new Map<string, { codeHash: string; salt: string; expiresAt: number; attempts: number }>();
-const emailLastSentAt = new Map<string, number>();
 const sendCodeAttemptsByIp = new Map<string, { count: number; windowStart: number }>();
 const verifyCodeAttemptsByIp = new Map<string, { count: number; windowStart: number }>();
 const SEND_CODE_IP_WINDOW_MS = 15 * 60 * 1000;
@@ -815,39 +843,59 @@ app.post("/api/send-code", async (req, res) => {
   const cleanEmail = email.toLowerCase().trim();
   const now = Date.now();
 
-  // Deduplication / Debounce: If a code was requested for this email in the last 10 seconds, reuse it
-  const lastSent = emailLastSentAt.get(cleanEmail);
-  const existingRecord = verificationCodes.get(cleanEmail);
-  
-  if (lastSent && (now - lastSent < 10000) && existingRecord && existingRecord.expiresAt > now) {
+  const db = getFirestoreInstance();
+  if (!db) {
+    console.error("[AUTH-OTP] Firestore Admin SDK unavailable -- cannot persist verification code.");
+    return res.status(503).json({ error: "Usługa weryfikacji jest chwilowo niedostępna. Spróbuj ponownie za chwilę." });
+  }
+
+  const code = crypto.randomInt(100000, 1000000).toString();
+  const salt = crypto.randomBytes(16).toString("hex");
+  const codeHash = hashOtpCode(code, salt);
+
+  // Deduplication (reuse an existing, still-fresh code instead of silently
+  // invalidating what's already in the user's inbox) and the hard per-email
+  // cooldown (finding #10, independent of the dedup window and of the
+  // per-IP limit) both need to read-then-write the same document, so both
+  // live inside one transaction -- otherwise two concurrent send-code
+  // requests for the same address could both pass the checks and both
+  // generate/send a code, the second one silently invalidating the first.
+  let outcome: "sent" | "deduplicated" | "cooldown";
+  try {
+    outcome = await db.runTransaction(async (tx) => {
+      const ref = otpDocRef(db, cleanEmail);
+      const snap = await tx.get(ref);
+      const existing = snap.exists ? (snap.data() as OtpRecord) : null;
+
+      if (existing && now - existing.lastSentAt < 10000 && existing.expiresAt > now) {
+        return "deduplicated";
+      }
+      if (existing && now - existing.lastSentAt < SEND_CODE_EMAIL_COOLDOWN_MS) {
+        return "cooldown";
+      }
+
+      // Only the salted hash is stored; `code` itself lives only in this
+      // request's memory long enough to be emailed out, never persisted.
+      const record: OtpRecord = { codeHash, salt, expiresAt: now + OTP_TTL_MS, attempts: 0, lastSentAt: now };
+      tx.set(ref, record);
+      return "sent";
+    });
+  } catch (err) {
+    console.error("[AUTH-OTP] Firestore transaction failed while storing verification code:", err);
+    return res.status(503).json({ error: "Usługa weryfikacji jest chwilowo niedostępna. Spróbuj ponownie za chwilę." });
+  }
+
+  if (outcome === "deduplicated") {
     console.log(`[AUTH-OTP-DEDUPLICATED] Reusing existing code for ${cleanEmail}, not resending.`);
     return res.json({
       success: true,
       message: "Kod weryfikacyjny został już niedawno wysłany. Sprawdź swoją pocztę!"
     });
   }
-
-  // Hard per-email cooldown (finding #10), independent of the dedup window
-  // above and of the per-IP limit: blocks generating and sending a genuinely
-  // NEW code more than once per minute for the same address, regardless of
-  // how many different IPs the request comes from.
-  if (lastSent && (now - lastSent < SEND_CODE_EMAIL_COOLDOWN_MS)) {
+  if (outcome === "cooldown") {
     console.warn(`[AUTH-OTP] Per-email cooldown active for ${cleanEmail}, not sending a new code.`);
     return res.status(429).json({ error: "Poczekaj chwilę przed poproszeniem o kolejny kod na ten adres e-mail." });
   }
-
-  emailLastSentAt.set(cleanEmail, now);
-  const code = crypto.randomInt(100000, 1000000).toString();
-  const salt = crypto.randomBytes(16).toString("hex");
-
-  // Only the salted hash is stored; `code` itself lives only in this
-  // request's memory long enough to be emailed out, never persisted.
-  verificationCodes.set(cleanEmail, {
-    codeHash: hashOtpCode(code, salt),
-    salt,
-    expiresAt: now + OTP_TTL_MS,
-    attempts: 0
-  });
 
   // Never log the code itself here -- this line runs on every request,
   // including in production, so it would otherwise put live login codes
@@ -918,14 +966,14 @@ app.post("/api/send-code", async (req, res) => {
     } catch (resendError: unknown) {
       console.error("Resend error while sending verification code:", resendError);
       Sentry.captureException(resendError);
-      verificationCodes.delete(cleanEmail);
-      // MEDIUM fix (independent audit round 8): emailLastSentAt is stamped
-      // BEFORE this send attempt (below, to reserve the slot against a burst
-      // of concurrent requests for the same email) -- on a genuine send
-      // failure it must be released too, or the 60s per-email cooldown stays
-      // consumed even though nothing was actually sent, blocking a
+      // MEDIUM fix (independent audit round 8): the record (code AND
+      // lastSentAt, now the same Firestore doc) is written BEFORE this send
+      // attempt (in the transaction above, to reserve the slot against a
+      // burst of concurrent requests for the same email) -- on a genuine
+      // send failure it must be released too, or the 60s per-email cooldown
+      // stays consumed even though nothing was actually sent, blocking a
       // legitimate immediate retry right after a transient provider error.
-      emailLastSentAt.delete(cleanEmail);
+      await otpDocRef(db, cleanEmail).delete().catch((delErr) => console.error("[AUTH-OTP] Failed to release OTP record after Resend failure:", delErr));
       return res.status(500).json({ error: "Nie udało się wysłać wiadomości e-mail. Spróbuj ponownie później." });
     }
   } else if (smtpHost && smtpHost.trim() !== "") {
@@ -956,9 +1004,8 @@ app.post("/api/send-code", async (req, res) => {
     } catch (smtpError: unknown) {
       console.error("SMTP error while sending verification code:", smtpError);
       Sentry.captureException(smtpError);
-      verificationCodes.delete(cleanEmail);
       // Same release as the Resend branch's catch above.
-      emailLastSentAt.delete(cleanEmail);
+      await otpDocRef(db, cleanEmail).delete().catch((delErr) => console.error("[AUTH-OTP] Failed to release OTP record after SMTP failure:", delErr));
       return res.status(500).json({ error: "Nie udało się wysłać wiadomości e-mail. Spróbuj ponownie później." });
     }
   }
@@ -985,12 +1032,11 @@ app.post("/api/send-code", async (req, res) => {
 
   console.error(`[AUTH-OTP] Brak skonfigurowanego dostawcy e-mail (RESEND_API_KEY/SMTP_HOST) w środowisku produkcyjnym.`);
   Sentry.captureMessage("[AUTH-OTP] No email provider configured (RESEND_API_KEY/SMTP_HOST) in production", "error");
-  verificationCodes.delete(cleanEmail);
-  emailLastSentAt.delete(cleanEmail);
+  await otpDocRef(db, cleanEmail).delete().catch((delErr) => console.error("[AUTH-OTP] Failed to release OTP record after missing-provider failure:", delErr));
   return res.status(500).json({ error: "Usługa e-mail nie jest obecnie dostępna. Spróbuj ponownie później." });
 });
 
-app.post("/api/verify-code", (req, res) => {
+app.post("/api/verify-code", async (req, res) => {
   const clientIp = req.ip || req.socket.remoteAddress || "unknown";
   if (!checkIpRateLimit(verifyCodeAttemptsByIp, clientIp, VERIFY_CODE_IP_WINDOW_MS, VERIFY_CODE_IP_MAX)) {
     console.warn(`[AUTH-OTP] verify-code rate limit exceeded for IP ${clientIp}.`);
@@ -1005,35 +1051,71 @@ app.post("/api/verify-code", (req, res) => {
   const cleanEmail = email.toLowerCase().trim();
   const cleanCode = String(code).trim();
 
-  const record = verificationCodes.get(cleanEmail);
-  if (!record) {
+  const db = getFirestoreInstance();
+  if (!db) {
+    console.error("[AUTH-OTP] Firestore Admin SDK unavailable -- cannot verify code.");
+    return res.status(503).json({ error: "Usługa weryfikacji jest chwilowo niedostępna. Spróbuj ponownie za chwilę." });
+  }
+
+  // The read (to check attempts/expiry/hash) and the write (increment
+  // attempts, or delete on success/expiry/lockout) must happen inside one
+  // transaction -- otherwise two concurrent verify requests for the same
+  // email (a double-tap, or a retried request) could both read the same
+  // `attempts` count and both increment from it, silently granting one
+  // extra guess past OTP_MAX_ATTEMPTS.
+  let result: "not-found" | "expired" | "locked-out" | "mismatch" | "match";
+  try {
+    result = await db.runTransaction(async (tx) => {
+      const ref = otpDocRef(db, cleanEmail);
+      const snap = await tx.get(ref);
+      if (!snap.exists) return "not-found";
+      const record = snap.data() as OtpRecord;
+
+      if (Date.now() > record.expiresAt) {
+        tx.delete(ref);
+        return "expired";
+      }
+
+      // Per-email lockout: caps brute-forcing this one target's code
+      // regardless of how many different IPs an attacker spreads the
+      // guesses across.
+      if (record.attempts >= OTP_MAX_ATTEMPTS) {
+        tx.delete(ref);
+        return "locked-out";
+      }
+
+      const candidateHash = hashOtpCode(cleanCode, record.salt);
+      const candidateBuf = Buffer.from(candidateHash, "hex");
+      const storedBuf = Buffer.from(record.codeHash, "hex");
+      const isMatch = candidateBuf.length === storedBuf.length && crypto.timingSafeEqual(candidateBuf, storedBuf);
+
+      if (!isMatch) {
+        tx.update(ref, { attempts: record.attempts + 1 });
+        return "mismatch";
+      }
+
+      // Correct match!
+      tx.delete(ref);
+      return "match";
+    });
+  } catch (err) {
+    console.error("[AUTH-OTP] Firestore transaction failed while verifying code:", err);
+    return res.status(503).json({ error: "Usługa weryfikacji jest chwilowo niedostępna. Spróbuj ponownie za chwilę." });
+  }
+
+  if (result === "not-found") {
     return res.status(400).json({ error: "Nie znaleziono kodu dla podanego e-maila. Kliknij 'Ponownie wyślij kod'." });
   }
-
-  if (Date.now() > record.expiresAt) {
-    verificationCodes.delete(cleanEmail);
+  if (result === "expired") {
     return res.status(400).json({ error: "Twój kod weryfikacyjny wygasł. Wyślij nowy kod." });
   }
-
-  // Per-email lockout: caps brute-forcing this one target's code regardless
-  // of how many different IPs an attacker spreads the guesses across.
-  if (record.attempts >= OTP_MAX_ATTEMPTS) {
-    verificationCodes.delete(cleanEmail);
+  if (result === "locked-out") {
     return res.status(429).json({ error: "Przekroczono limit prób. Wyślij nowy kod." });
   }
-
-  const candidateHash = hashOtpCode(cleanCode, record.salt);
-  const candidateBuf = Buffer.from(candidateHash, "hex");
-  const storedBuf = Buffer.from(record.codeHash, "hex");
-  const isMatch = candidateBuf.length === storedBuf.length && crypto.timingSafeEqual(candidateBuf, storedBuf);
-
-  if (!isMatch) {
-    record.attempts += 1;
+  if (result === "mismatch") {
     return res.status(400).json({ error: "Podany kod weryfikacyjny jest nieprawidłowy." });
   }
 
-  // Correct match!
-  verificationCodes.delete(cleanEmail);
   res.json({ success: true, message: "Adres e-mail zweryfikowany poprawnie!" });
 });
 
@@ -1135,12 +1217,12 @@ const PASSWORD_RESET_EMAIL_COOLDOWN_MS = 60 * 1000;
 // removal path individually.
 function pruneExpiredMemoryState() {
   const now = Date.now();
-  for (const [key, rec] of verificationCodes) {
-    if (rec.expiresAt < now) verificationCodes.delete(key);
-  }
-  for (const [key, ts] of emailLastSentAt) {
-    if (now - ts > OTP_TTL_MS) emailLastSentAt.delete(key);
-  }
+  // verificationCodes/emailLastSentAt used to be pruned here too -- both are
+  // now Firestore documents (see otpDocRef() above), not in-memory Maps, so
+  // there's nothing of theirs left for this in-process sweep to prune.
+  // Stale/abandoned otp_verifications docs (a user who never completes
+  // verification) are cleaned up by the scheduled cleanupOldOperationalData
+  // Cloud Function instead (functions/src/dataRetention.ts).
   for (const [key, rec] of sendCodeAttemptsByIp) {
     if (now - rec.windowStart > SEND_CODE_IP_WINDOW_MS) sendCodeAttemptsByIp.delete(key);
   }
