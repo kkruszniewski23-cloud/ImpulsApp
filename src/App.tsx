@@ -1983,7 +1983,7 @@ export default function App() {
       });
 
       const data = await res.json();
-      if (data && data.title) {
+      if (res.ok && data && data.title) {
         let finalIsGolden = isGoldenDay;
         let finalXpMultiplier = xpMultiplier;
 
@@ -2018,10 +2018,16 @@ export default function App() {
             console.error("Failed to save challenge to Firestore:", err);
           }
         }
+      } else {
+        // Wyzwania generuje wyłącznie AI (Gemini) -- serwer nie ma już
+        // lokalnej bazy zastępczej, więc brak internetu/AI musi być
+        // czytelnym błędem, a nie cichym brakiem reakcji.
+        console.error("Challenge generation failed:", data?.error || "Unknown error");
+        triggerAlert(data?.error || "Nie udało się wygenerować wyzwania. Sprawdź połączenie z internetem.");
       }
     } catch (err) {
       console.error("Challenge generation failed:", err);
-      triggerAlert("Wystąpił problem sieciowy. Spróbuj ponownie za chwilę.");
+      triggerAlert("Wystąpił problem sieciowy. Sprawdź połączenie z internetem i spróbuj ponownie.");
     } finally {
       setGeneratingChallenge(false);
     }

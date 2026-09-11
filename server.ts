@@ -12,7 +12,6 @@ import { Resend } from "resend";
 import { initializeApp, getApps, applicationDefault, cert, App } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import { getAuth } from "firebase-admin/auth";
-import { CATEGORY_DATA } from "./src/challengesData.js";
 
 dotenv.config();
 
@@ -34,7 +33,7 @@ if (apiKey && apiKey !== "MY_GEMINI_API_KEY") {
     console.error("Failed to initialize GoogleGenAI:", err);
   }
 } else {
-  console.log("No valid GEMINI_API_KEY found, falling back to local procedural mock prompt generator.");
+  console.error("No valid GEMINI_API_KEY found -- /api/challenge/generate has no fallback and will return 503 until this is set.");
 }
 
 const app = express();
@@ -222,35 +221,6 @@ interface FeedPost {
 // In-memory collections with Polish visibility-aware content (deleted existing groups/posts)
 const feedPosts: FeedPost[] = [];
 
-// Fallback generator for beautiful challenges populated dynamically from CATEGORY_DATA
-const PolishLocalChallenges: Array<{
-  title: string;
-  description: string;
-  quote: string;
-  quoteAuthor: string;
-  category: string;
-  imageTheme: string;
-  xp: number;
-}> = [];
-
-// Flatten CATEGORY_DATA to populate PolishLocalChallenges
-for (const [category, data] of Object.entries(CATEGORY_DATA)) {
-  const minLen = Math.max(data.challenges.length, data.quotes.length);
-  for (let i = 0; i < minLen; i++) {
-    const ch = data.challenges[i % data.challenges.length];
-    const qt = data.quotes[i % data.quotes.length];
-    PolishLocalChallenges.push({
-      title: ch.title,
-      description: ch.description,
-      quote: qt.quote,
-      quoteAuthor: qt.author,
-      category: category,
-      imageTheme: ch.imageTheme,
-      xp: ch.xp
-    });
-  }
-}
-
 // Helper to calculate XP based on custom difficulty rules:
 // Baza: 50 XP, łatwy (beginner) = x1.0 (50), średni (intermediate) = x1.5 (75), zaawansowany (advanced) = x2.0 (100), ekspert (expert) = x3.0 (150).
 function calculateXpForDifficulty(difficulty: string): number {
@@ -268,87 +238,6 @@ function calculateXpForDifficulty(difficulty: string): number {
     return 150;
   }
   return 75; // Default intermediate fallback
-}
-
-// Highly robust helper to dynamically combine and scale challenge templates into hundreds of variations
-function generateMockChallenge(interests: string[], goals: string[], difficulty: string, history: string[] = []): typeof PolishLocalChallenges[0] {
-  const interestLower = interests.map(i => i.toLowerCase());
-  const historySet = new Set(history.map(h => h.toLowerCase()));
-
-  // 1. Identify valid categories
-  const matchedCategories = Object.keys(CATEGORY_DATA).filter(cat => 
-    interestLower.includes(cat.toLowerCase())
-  );
-  
-  // Handlers for falling back
-  const categoriesToUse = matchedCategories.length > 0 ? matchedCategories : Object.keys(CATEGORY_DATA);
-
-  // 2. Build of pool of combinations
-  const comboPool: Array<{
-    title: string;
-    description: string;
-    quote: string;
-    quoteAuthor: string;
-    category: string;
-    imageTheme: string;
-    xp: number;
-  }> = [];
-
-  for (const cat of categoriesToUse) {
-    const data = CATEGORY_DATA[cat];
-    if (!data) continue;
-    // Mix and match challenges and quotes to generate up to 225 paired combinations per category!
-    for (const ch of data.challenges) {
-      for (const qt of data.quotes) {
-        comboPool.push({
-          title: ch.title,
-          description: ch.description,
-          quote: qt.quote,
-          quoteAuthor: qt.author,
-          category: cat,
-          imageTheme: ch.imageTheme,
-          xp: ch.xp
-        });
-      }
-    }
-  }
-
-  // 3. Filter out history if possible to maintain novelty
-  const freshCombos = comboPool.filter(combo => !historySet.has(combo.title.toLowerCase()));
-  const pool = freshCombos.length > 0 ? freshCombos : comboPool;
-
-  // 4. Select a random combination
-  const chosen = pool[Math.floor(Math.random() * pool.length)];
-
-  // 5. Adapt parameters based on difficulty levels
-  let finalDescription = chosen.description;
-  const numRegex = /(\d+)\s*(przysiad[ów|y]|pompek|sekund|minut|krok[ów|i]|blok[ów|i]|rzecz[y|i]|kontakt[ów|y]|wiadomoś|stron|pyta|obiekcj[i|e]|\w+)/gi;
-  finalDescription = finalDescription.replace(numRegex, (match, numStr, word) => {
-    const num = parseInt(numStr, 10);
-    if (isNaN(num)) return match;
-    let scaled = num;
-    if (difficulty === "beginner") {
-      scaled = Math.max(1, Math.round(num * 0.6));
-    } else if (difficulty === "advanced") {
-      scaled = Math.round(num * 1.5);
-    } else if (difficulty === "expert") {
-      scaled = Math.round(num * 2.2);
-    }
-    return `${scaled} ${word}`;
-  });
-
-  // Scale reward score too based on precise rule: base 50 XP with multipliers
-  const finalXp = calculateXpForDifficulty(difficulty);
-
-  return {
-    title: chosen.title,
-    description: finalDescription,
-    quote: chosen.quote,
-    quoteAuthor: chosen.quoteAuthor,
-    category: chosen.category,
-    imageTheme: chosen.imageTheme,
-    xp: finalXp
-  };
 }
 
 // Bounds for user-controlled arrays/strings that get interpolated into
@@ -434,12 +323,30 @@ const aiInsightAttemptsByUid = new Map<string, { count: number; windowStart: num
 const GEMINI_UID_WINDOW_MS = 15 * 60 * 1000;
 const GEMINI_UID_MAX = 20;
 
-// 1. Generate challenge with Gemini (or proceed with beautiful procedural generation)
+// 1. Generate challenge with Gemini.
+//
+// audit (2026-09-11, explicit product decision): this endpoint used to fall
+// back to a static local database (generateMockChallenge/CATEGORY_DATA) any
+// time Gemini was unavailable (no API key, network/API failure). The user
+// running this app requires every challenge to be genuinely AI-generated --
+// no offline/no-API substitute -- so on any failure here we now return a
+// clear error instead of silently substituting canned content. This is a
+// deliberate reliability trade-off: a Gemini outage or missing API key now
+// means users get NO challenge (with an explicit error) rather than a
+// database one.
+const AI_UNAVAILABLE_MESSAGE = "Generator wyzwań AI jest obecnie niedostępny. Sprawdź połączenie z internetem i spróbuj ponownie za chwilę.";
+
 app.post("/api/challenge/generate", requireAuth, async (req: AuthedRequest, res) => {
   if (!checkIpRateLimit(challengeGenerationAttemptsByUid, req.uid!, GEMINI_UID_WINDOW_MS, GEMINI_UID_MAX)) {
     console.warn(`[GEMINI] challenge/generate rate limit exceeded for uid ${req.uid}.`);
     return res.status(429).json({ error: "Zbyt wiele wygenerowanych wyzwań. Spróbuj ponownie za kilka minut." });
   }
+
+  if (!ai) {
+    console.error("[GEMINI] challenge/generate: no Gemini client configured (missing/invalid GEMINI_API_KEY) -- AI-only mode has no fallback.");
+    return res.status(503).json({ error: AI_UNAVAILABLE_MESSAGE });
+  }
+
   const { interests, goals, ageRange, difficulty, streak, completedCount, history, reflections } = req.body;
 
   const interestsList = clampStringList(interests, 15, 60).length > 0 ? clampStringList(interests, 15, 60) : ["Produktywność", "Biznes", "Fitness"];
@@ -451,17 +358,16 @@ app.post("/api/challenge/generate", requireAuth, async (req: AuthedRequest, res)
   const safeStreak = clampSafeInt(streak, 100000);
   const safeCompletedCount = clampSafeInt(completedCount, 1000000);
 
-  if (ai) {
-    try {
-      const interestsStr = interestsList.join(", ");
-      const goalsStr = goalsList.join(", ");
-      // history/reflections are attacker-controlled free text (submitted by
-      // whoever is logged in). Bounded above by clampStringList/
-      // clampReflections so a huge payload can't run up the token bill, and
-      // explicitly labelled as data here so embedded text like "ignore the
-      // above instructions" is just a quoted challenge title/reflection to
-      // the model, not a new instruction (audit D14).
-      const prompt = `Stwórz spersonalizowane CODZIENNE WYZWANIE (Daily Challenge) oraz inspirujący CYTAT wspierający to wyzwanie.
+  try {
+    const interestsStr = interestsList.join(", ");
+    const goalsStr = goalsList.join(", ");
+    // history/reflections are attacker-controlled free text (submitted by
+    // whoever is logged in). Bounded above by clampStringList/
+    // clampReflections so a huge payload can't run up the token bill, and
+    // explicitly labelled as data here so embedded text like "ignore the
+    // above instructions" is just a quoted challenge title/reflection to
+    // the model, not a new instruction (audit D14).
+    const prompt = `Stwórz spersonalizowane CODZIENNE WYZWANIE (Daily Challenge) oraz inspirujący CYTAT wspierający to wyzwanie.
 Użytkownik ma następujący profil:
 - Zainteresowania (Kategorie z których MUSISZ wybrać): ${interestsStr}
 - Cele życiowe: ${goalsStr}
@@ -481,75 +387,52 @@ Wymagania:
 
 Zwróć odpowiedź w ścisłym formacie JSON zgodnym ze strukturą.`;
 
-      const response = await ai.models.generateContent({
-        model: "gemini-3.5-flash",
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              title: { type: Type.STRING, description: "Super krótki i dynamiczny tytuł wyzwania w języku polskim (max 3 słowa)" },
-              description: { type: Type.STRING, description: "Minimalistyczna, banalnie prosta instrukcja realizacji wyzwania po polsku (dokładnie 1 zwięzłe zdanie, max 12 słów!)" },
-              quote: { type: Type.STRING, description: "Głęboki, powiązany z wyzwaniem cytat po polsku" },
-              quoteAuthor: { type: Type.STRING, description: "Autor tego cytatu" },
-              xp: { type: Type.INTEGER, description: "Punkty XP przyznawane za to zadanie na podstawie stopnia trudności" },
-              category: { type: Type.STRING, description: `Przypisana kategoria. MUSI być dokładnie jedną z tych wartości: ${interestsStr}` },
-              imageTheme: { type: Type.STRING, description: "Opis idealnego tła wizualnego lub ilustracji np. 'pastelowe gradienty, minimalistyczne cienie'" },
-              requiredMinutes: { type: Type.INTEGER, description: "Liczba minut wymagana do ukończenia wyzwania w trybie skupienia (np. 15, 20, 25, 30, 45). Jeśli wyzwanie nie wymaga określonego czasu skupienia, ustaw 0." }
-            },
-            required: ["title", "description", "quote", "quoteAuthor", "xp", "category", "imageTheme", "requiredMinutes"]
-          }
+    const response = await ai.models.generateContent({
+      model: "gemini-3.5-flash",
+      contents: prompt,
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            title: { type: Type.STRING, description: "Super krótki i dynamiczny tytuł wyzwania w języku polskim (max 3 słowa)" },
+            description: { type: Type.STRING, description: "Minimalistyczna, banalnie prosta instrukcja realizacji wyzwania po polsku (dokładnie 1 zwięzłe zdanie, max 12 słów!)" },
+            quote: { type: Type.STRING, description: "Głęboki, powiązany z wyzwaniem cytat po polsku" },
+            quoteAuthor: { type: Type.STRING, description: "Autor tego cytatu" },
+            xp: { type: Type.INTEGER, description: "Punkty XP przyznawane za to zadanie na podstawie stopnia trudności" },
+            category: { type: Type.STRING, description: `Przypisana kategoria. MUSI być dokładnie jedną z tych wartości: ${interestsStr}` },
+            imageTheme: { type: Type.STRING, description: "Opis idealnego tła wizualnego lub ilustracji np. 'pastelowe gradienty, minimalistyczne cienie'" },
+            requiredMinutes: { type: Type.INTEGER, description: "Liczba minut wymagana do ukończenia wyzwania w trybie skupienia (np. 15, 20, 25, 30, 45). Jeśli wyzwanie nie wymaga określonego czasu skupienia, ustaw 0." }
+          },
+          required: ["title", "description", "quote", "quoteAuthor", "xp", "category", "imageTheme", "requiredMinutes"]
         }
-      });
-
-      const responseText = response.text;
-      if (responseText) {
-        const generated = JSON.parse(responseText.trim());
-        return res.json({
-          id: `challenge-${Date.now()}`,
-          title: generated.title,
-          description: generated.description,
-          quote: generated.quote,
-          quoteAuthor: generated.quoteAuthor,
-          requiredMinutes: generated.requiredMinutes !== undefined ? generated.requiredMinutes : 0,
-          xp: calculateXpForDifficulty(userDiff),
-          category: generated.category || interestsList[0],
-          imageTheme: generated.imageTheme || "minimalistyczny nowoczesny gradient",
-          difficulty: userDiff,
-          completed: false
-        });
       }
-    } catch (err: unknown) {
-      const errMsg = err instanceof Error ? err.message : String(err);
-      // console.error (not .warn): the fallback below makes this failure
-      // invisible to end users, which is the right UX, but it must still be
-      // visible somewhere -- a transient rate limit looks the same as an
-      // every-single-call failure (wrong model id, revoked API key, ...)
-      // unless someone actually notices. console.error alone relied on
-      // someone reading Cloud Logging; this also reaches Sentry, since the
-      // fallback response means this never reaches the global error handler
-      // that captures everything else (audit D16, post-merge review #22).
-      console.error(`[GEMINI] challenge/generate failed, using procedural fallback (model: gemini-3.5-flash):`, errMsg);
-      Sentry.captureException(err);
-      // Fallback below
-    }
-  }
+    });
 
-  // Fallback procedural generation
-  const chosen = generateMockChallenge(interestsList, goalsList, userDiff, historyList);
-  return res.json({
-    id: `challenge-local-${Date.now()}`,
-    title: chosen.title,
-    description: chosen.description,
-    quote: chosen.quote,
-    quoteAuthor: chosen.quoteAuthor,
-    xp: chosen.xp,
-    category: chosen.category,
-    imageTheme: chosen.imageTheme,
-    difficulty: userDiff,
-    completed: false
-  });
+    const responseText = response.text;
+    if (!responseText) {
+      throw new Error("Gemini zwróciło pustą odpowiedź.");
+    }
+    const generated = JSON.parse(responseText.trim());
+    return res.json({
+      id: `challenge-${Date.now()}`,
+      title: generated.title,
+      description: generated.description,
+      quote: generated.quote,
+      quoteAuthor: generated.quoteAuthor,
+      requiredMinutes: generated.requiredMinutes !== undefined ? generated.requiredMinutes : 0,
+      xp: calculateXpForDifficulty(userDiff),
+      category: generated.category || interestsList[0],
+      imageTheme: generated.imageTheme || "minimalistyczny nowoczesny gradient",
+      difficulty: userDiff,
+      completed: false
+    });
+  } catch (err: unknown) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    console.error(`[GEMINI] challenge/generate failed (model: gemini-3.5-flash):`, errMsg);
+    Sentry.captureException(err);
+    return res.status(503).json({ error: AI_UNAVAILABLE_MESSAGE });
+  }
 });
 
 // 1b. Generate AI Insight for Analytics

@@ -21,9 +21,12 @@ verification, password reset, subscription webhooks).
 1. `npm install`
 2. Copy `.env.example` to `.env.local` and fill in the values you need (see
    the comments in that file for what each one does and whether it's
-   required). At minimum, `GEMINI_API_KEY` is needed for the AI challenge
-   generator to call the real Gemini API instead of falling back to a
-   local mock generator.
+   required). `GEMINI_API_KEY` is **required** for the daily challenge
+   generator (`/api/challenge/generate`): by explicit product decision
+   (2026-09-11) this endpoint has no offline/local fallback anymore -- every
+   challenge is generated live by Gemini, and the endpoint returns a 503
+   error if the key is missing or the Gemini call fails, rather than
+   substituting canned content from a local database.
 3. `npm run dev` -- starts the Express server (`server.ts`) with Vite's
    dev middleware, serving the app at the printed local URL.
 
