@@ -27,9 +27,12 @@ export default function ImpulsLogo({
           className={`${boltSizeClassName} text-[#3B2314]`}
           fill="currentColor"
         >
-          <path
-            d="M52,8 L12,56 h36 L44,88 L84,40 h-36 Z"
+          <polygon
+            points="55,12 37,52 49,52 45,88 63,44 50,44"
             fill="#3B2314"
+            stroke="#3B2314"
+            strokeWidth="0.5"
+            strokeLinejoin="round"
           />
         </svg>
       </div>

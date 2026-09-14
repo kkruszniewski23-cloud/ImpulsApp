@@ -46,9 +46,12 @@ function WelcomeScreen({
                 <div className="w-24 h-24 md:w-32 md:h-32 rounded-full bg-[#F5EBE1] border-2 border-[#C5A377]/40 shadow-xl flex items-center justify-center hover:scale-105 transition-transform duration-300">
                   {/* Lightning bolt with custom fill to prevent CSS color overrides */}
                   <svg viewBox="0 0 100 100" className="w-14 h-14 md:w-18 md:h-18">
-                    <path
-                      d="M52,8 L12,56 h36 L44,88 L84,40 h-36 Z"
+                    <polygon
+                      points="55,12 37,52 49,52 45,88 63,44 50,44"
                       fill="#C5A377"
+                      stroke="#C5A377"
+                      strokeWidth="0.5"
+                      strokeLinejoin="round"
                     />
                   </svg>
                 </div>
