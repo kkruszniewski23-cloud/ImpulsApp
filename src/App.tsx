@@ -1203,7 +1203,14 @@ export default function App() {
         ];
         const seedBatch = writeBatch(db);
         defaultHabits.forEach((h) => {
-          seedBatch.set(doc(db, "habits", h.id), h);
+          // audit runda 10 (KRYTYCZNY): the document body must match
+          // firestore.rules' isValidHabit() hasOnly() allowlist exactly --
+          // that list has no `id` field (the id lives in the document path,
+          // not its body). Writing `h` as-is here used to fail every single
+          // time with PERMISSION_DENIED, for every user, while the UI below
+          // still optimistically showed the 4 habits as if they had saved.
+          const { id, ...habitData } = h;
+          seedBatch.set(doc(db, "habits", id), habitData);
         });
         seedBatch.commit().catch((err) => {
           console.error("Error seeding default habits:", err);
@@ -1402,8 +1409,6 @@ export default function App() {
       }
     }
 
-    // Clean up APIs
-    fetchFeed();
     // checkDailyChallengeAndGenerateIfNeeded takes its state as parameters
     // and has no outer closure to go stale -- see the identical note on the
     // onAuthStateChanged effect above.
@@ -1749,21 +1754,15 @@ export default function App() {
     }
   }, [triggerAlert]);
 
-  const fetchFeed = async () => {
-    if (auth.currentUser) return;
-    try {
-      const res = await fetch(getApiUrl("/api/feed"));
-      if (!res.ok) {
-        throw new Error(`HTTP status ${res.status}`);
-      }
-      const data = await res.json();
-      if (Array.isArray(data)) {
-        setFeedPosts(data);
-      }
-    } catch (err) {
-      console.log("Note: Mock feed fallback active:", err);
-    }
-  };
+  // audit runda 10 (LOW): fetchFeed() and the /api/feed endpoint it called
+  // were removed here -- the endpoint was confirmed dead server-side
+  // (audit D12: nothing ever wrote to its backing array, so it always
+  // returned `[]`) and this call site's `if (auth.currentUser) return`
+  // guard was unreliable anyway (auth.currentUser is often still null this
+  // early during Firebase Auth's async session rehydration on app start,
+  // for an already-logged-in returning user). Its only effect was a
+  // possible `setFeedPosts([])` racing against fetchFeedPage's real
+  // Firestore-backed feed load -- removing it changes nothing observable.
 
   // audit (post-merge review, finding #17): this used to sit ~1500 lines
   // below handleRefreshCommunity, so that handler couldn't safely be
@@ -2684,7 +2683,25 @@ export default function App() {
         setIsRegistered(true);
         triggerAlert("Profil został poprawnie zapisany! Witamy w programie Impuls.");
       } catch (err) {
+        // audit runda 10 (HIGH): this used to only console.error -- the user
+        // was left on the same onboarding screen with no feedback at all,
+        // not knowing whether anything had saved. Unlike
+        // registerUserInFirebase's email path (which rolls back the whole
+        // Auth account it just created on any failure here), that option
+        // doesn't apply on this branch: the Auth account already existed
+        // before onboarding started (created by handleGoogleSignIn), so
+        // deleting it here would destroy a real, pre-existing Google/Apple
+        // identity, not an orphan created moments ago. The nickname
+        // reservation already made by reserveNickname() above also can't be
+        // rolled back client-side (firestore.rules: `allow delete: if
+        // false` on nicknames/{nicknameLower}, by design) -- it self-heals
+        // through the same 1h orphan-takeover grace period already relied
+        // on by the email path, so no client-side cleanup is possible or
+        // needed here. The only gap to close is telling the user what
+        // happened so they can retry instead of being stuck on a silent
+        // screen.
         console.error("Failed sharing onboarding user doc:", err);
+        triggerAlert("❌ Nie udało się zapisać profilu. Sprawdź połączenie z internetem i spróbuj ponownie za chwilę.");
       }
     } else {
       setTempUser(preferences);
@@ -4496,6 +4513,14 @@ export default function App() {
       // resolves) would briefly apply the PREVIOUS account's block list to
       // the new one's feed/comment filtering.
       setBlockedUserIds([]);
+      // audit runda 10 (MEDIUM): same class of gap as blockedUserIds above,
+      // just missed by that fix -- feedPosts held the previous account's
+      // visible posts (including friends-only/private content that account
+      // could see), and handleDeleteAccount below already clears it on its
+      // own reset path. A second account signing in on the same device,
+      // before its own fetchFeedPage() call resolves, could briefly see the
+      // previous account's feed rendered under its own session.
+      setFeedPosts([]);
 
       // Clear dynamic keys but keep registered accounts so logins work correctly
       localStorage.removeItem("dc_user");
@@ -5170,8 +5195,16 @@ export default function App() {
 
                 {/* Glowing Phone bottom navigation taskbar tabs */}
                 <div className={`absolute bottom-0 inset-x-0 bg-slate-950/95 border-t border-slate-900 px-6 backdrop-blur-md ${isNativeApp() ? "pb-7 pt-4" : "py-2.5"} ${isWalkthroughActive ? "z-[60]" : "z-30"}`}>
-                  <div className="flex justify-between items-center text-slate-500">
-                    
+                  {/* audit runda 10 (MEDIUM): justify-between alone never
+                    guaranteed a minimum gap between labels -- at 360px-wide
+                    screens (a common Android width, and this row can hold 7
+                    buttons for admins) the labels touched with 0px between
+                    them, measured precisely via getBoundingClientRect(). The
+                    added gap-1 is a CSS-guaranteed minimum on top of
+                    justify-between's own distribution, not dependent on
+                    exact label widths. */}
+                <div className="flex justify-between items-center gap-1 text-slate-500">
+
                     {/* Home Widget tab */}
                     <button
                       id="tab-home"
@@ -5181,7 +5214,7 @@ export default function App() {
                        } ${getWalkthroughTabClasses("tab-home")}`}
                     >
                       <Flame className={`w-5 h-5 ${activeTab === "home" ? "fill-indigo-400 text-indigo-400" : ""}`} />
-                      <span className="text-[10px] font-bold">Wyzwanie</span>
+                      <span className="text-[10px] font-bold whitespace-nowrap">Wyzwanie</span>
                     </button>
 
                     {/* Forum feed Tab */}
@@ -5193,7 +5226,7 @@ export default function App() {
                       } ${getWalkthroughTabClasses("tab-community")}`}
                     >
                       <Users className="w-5 h-5" />
-                      <span className="text-[10px] font-bold">Społeczność</span>
+                      <span className="text-[10px] font-bold whitespace-nowrap">Społeczność</span>
                     </button>
 
                     {/* Leaderboard/Ranking Tab */}
@@ -5205,7 +5238,7 @@ export default function App() {
                       } ${getWalkthroughTabClasses("tab-leaderboard")}`}
                     >
                       <Trophy className={`w-5 h-5 ${activeTab === "leaderboard" ? "text-indigo-400 fill-indigo-400/25" : ""}`} />
-                      <span className="text-[10px] font-bold">Ranking</span>
+                      <span className="text-[10px] font-bold whitespace-nowrap">Ranking</span>
                     </button>
 
                     {/* Duels Tab */}
@@ -5217,7 +5250,7 @@ export default function App() {
                       } ${getWalkthroughTabClasses("tab-duels")}`}
                     >
                       <Zap className={`w-5 h-5 ${activeTab === "duels" ? "text-indigo-400 fill-indigo-400/25" : ""}`} />
-                      <span className="text-[10px] font-bold">Pojedynki</span>
+                      <span className="text-[10px] font-bold whitespace-nowrap">Pojedynki</span>
                     </button>
 
                     {/* SMART Goals Tab */}
@@ -5229,7 +5262,17 @@ export default function App() {
                       } ${getWalkthroughTabClasses("tab-goals")}`}
                     >
                       <Target className={`w-5 h-5 ${activeTab === "goals" ? "text-indigo-400 fill-indigo-400/20" : ""}`} />
-                      <span className="text-[10px] font-bold">Cele SMART</span>
+                      {/* audit runda 10 (MEDIUM): shortened from "Cele SMART" --
+                          it alone was wide enough to wrap onto 3 lines at
+                          360px while its 5-6 siblings stayed on one, making
+                          this one button visibly taller than the rest. The
+                          full name "Cele SMART" is still used everywhere
+                          else in the app (WalkthroughContext tooltip,
+                          AnalyticsDashboard, PomodoroTimer) -- only this
+                          space-constrained tab-bar label is abbreviated,
+                          same as every other tab here already uses a short
+                          single word instead of its full feature name. */}
+                      <span className="text-[10px] font-bold whitespace-nowrap">Cele</span>
                     </button>
 
                     {/* Profile Tab */}
@@ -5241,7 +5284,7 @@ export default function App() {
                       } ${getWalkthroughTabClasses("tab-profile")}`}
                     >
                       <Award className="w-5 h-5" />
-                      <span className="text-[10px] font-bold">Profil</span>
+                      <span className="text-[10px] font-bold whitespace-nowrap">Profil</span>
                     </button>
 
                     {/* Admin Panel Tab */}
@@ -5254,7 +5297,7 @@ export default function App() {
                         }`}
                       >
                         <Shield className={`w-5 h-5 ${activeTab === "admin" ? "text-red-400 fill-red-400/20" : ""}`} />
-                        <span className="text-[10px] font-bold">Admin</span>
+                        <span className="text-[10px] font-bold whitespace-nowrap">Admin</span>
                       </button>
                     )}
 

@@ -201,26 +201,6 @@ async function requireAuth(req: AuthedRequest, res: express.Response, next: expr
   }
 }
 
-// Local persistent memory for demo purposes
-interface FeedPost {
-  id: string;
-  authorName: string;
-  authorLevel: number;
-  authorAvatar?: string;
-  content: string;
-  category?: string;
-  likes: number;
-  commentsCount: number;
-  comments: unknown[];
-  timeString: string;
-  likedByCurrentUser?: boolean;
-  visibility: "private" | "group" | "friends" | "public";
-  targetGroup?: string;
-}
-
-// In-memory collections with Polish visibility-aware content (deleted existing groups/posts)
-const feedPosts: FeedPost[] = [];
-
 // Helper to calculate XP based on custom difficulty rules:
 // Baza: 50 XP, łatwy (beginner) = x1.0 (50), średni (intermediate) = x1.5 (75), zaawansowany (advanced) = x2.0 (100), ekspert (expert) = x3.0 (150).
 function calculateXpForDifficulty(difficulty: string): number {
@@ -545,16 +525,13 @@ Wymagania:
   return res.json({ aiInsight });
 });
 
-// 2. Fetch community feed. Unauthenticated by design -- it's the logged-out
-// preview fallback (see fetchFeed() in src/App.tsx, only called when there's
-// no auth.currentUser) for a real feed that otherwise lives entirely in
-// Firestore's `posts` collection (authored, validated and access-controlled
-// by firestore.rules, not this file). `feedPosts` above has no writer
-// anywhere in this file -- this always returns `[]`; auth/validation/
-// pagination on it would guard a write path that doesn't exist (audit D12).
-app.get("/api/feed", (req, res) => {
-  res.json(feedPosts);
-});
+// audit runda 10 (LOW): the /api/feed route (and the feedPosts/FeedPost it
+// served, confirmed dead server-side by audit D12 -- nothing anywhere in
+// this file ever wrote to feedPosts, so it always returned `[]`) was
+// removed here, along with its only caller, App.tsx's fetchFeed(). The real
+// feed lives entirely in Firestore's `posts` collection (authored,
+// validated and access-controlled by firestore.rules), which is what
+// App.tsx's fetchFeedPage() actually reads from.
 
 // Local cancellations storage for administrator review
 interface CancellationFeedback {

@@ -323,7 +323,21 @@ function ActiveDuelScreen({ duel, onClose, onOpenNotifications }: ActiveDuelScre
             // scopes write access to the owner by the first path segment
             // after "duel-proofs/", same convention as avatars/{userId}/.
             const storageRef = ref(storage, `duel-proofs/${auth.currentUser.uid}/${duel.id}-${selectedDay}-${Date.now()}.jpg`);
-            await uploadBytes(storageRef, blob);
+            // audit runda 10 (MEDIUM): storage.rules' read rule for this path
+            // used to be "any signed-in app user", wider than the "both duel
+            // participants" it was meant to allow -- the path itself
+            // (duel-proofs/{uploaderUid}/...) has no duelId to look up the
+            // opponent from, and Storage Rules' firestore.get() cross-service
+            // lookup only ever targets the (default) Firestore database, not
+            // the named one this project actually uses (see
+            // firebase-applet-config.json's firestoreDatabaseId) -- so a
+            // Firestore-backed participant check would silently fail to
+            // resolve for everyone, not just tighten access. Recording the
+            // opponent's uid as object metadata at upload time lets the rule
+            // narrow the read check using only Storage's own native
+            // resource.metadata, no cross-service call needed.
+            const opponentUid = isPlayer1 ? duel.player2Id : duel.player1Id;
+            await uploadBytes(storageRef, blob, { customMetadata: { duelOpponentUid: opponentUid } });
             const downloadURL = await getDownloadURL(storageRef);
             setProofUrl(downloadURL);
             feedback.light();

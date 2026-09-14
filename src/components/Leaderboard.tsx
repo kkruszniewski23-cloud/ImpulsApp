@@ -1,7 +1,7 @@
 import React, { useState, useEffect, memo } from "react";
 import { Users, Trophy } from "lucide-react";
 import { auth, db } from "../firebase";
-import { collection, query, where, orderBy, limit, onSnapshot, doc, getDoc } from "firebase/firestore";
+import { collection, query, where, orderBy, limit, onSnapshot, doc, getDoc, getDocs } from "firebase/firestore";
 import { CachedImage } from "./CachedImage";
 import { getWarsawMonthKey } from "../utils/dateUtils";
 
@@ -139,16 +139,27 @@ function Leaderboard({ allRegisteredUsers = [], onViewUserProfile, onOpenNotific
       chunks.push(friendsNicknames.slice(i, i + 30));
     }
     let cancelled = false;
+    // audit runda 10 (MEDIUM): each chunk used to open a live onSnapshot
+    // listener just to grab its first snapshot via Promise.all/resolve --
+    // resolve() only ever fires once, so every snapshot AFTER the first was
+    // silently dropped while the underlying Firestore listener stayed open
+    // forever (never unsubscribed on cleanup, since nothing captured the
+    // unsubscribe function it returns). Re-entering this tab a few times in
+    // one session left dozens of dead listeners running. The data was
+    // already effectively one-shot in practice (only the first snapshot was
+    // ever used) -- getDocs() gives the exact same observed result with no
+    // listener left behind to leak, instead of building out real
+    // (currently unused) realtime updates just to justify keeping onSnapshot.
     Promise.all(
-      chunks.map(chunk => new Promise<LeaderboardUser[]>((resolve) => {
+      chunks.map(chunk => {
         const q = query(collection(db, "users"), where("nicknameLowercase", "in", chunk), limit(30));
-        onSnapshot(q, (snapshot) => {
-          resolve(snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as LeaderboardUser)));
-        }, (err) => {
-          console.error("Failed to load a friends leaderboard chunk:", err);
-          resolve([]);
-        });
-      }))
+        return getDocs(q)
+          .then((snapshot) => snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as LeaderboardUser)))
+          .catch((err) => {
+            console.error("Failed to load a friends leaderboard chunk:", err);
+            return [] as LeaderboardUser[];
+          });
+      })
     ).then((results) => {
       if (!cancelled) setFriendsTopUsers(results.flat());
     });

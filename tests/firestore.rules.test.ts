@@ -1414,6 +1414,23 @@ describe("audit C11 -- habits collection had no rules match block at all (always
     );
   });
 
+  // Runda 10 audytu (KRYTYCZNY): App.tsx's default-habit seeding used to
+  // write its whole local object -- including an `id` field used only for
+  // the Firestore document path -- as the document BODY too. isValidHabit()
+  // has never allowed `id` in the body, so every first-time user's seed
+  // batch was silently rejected while the UI still showed 4 "saved" habits.
+  // This locks in the contract in both directions so neither side can
+  // regress without the other catching it: rules must keep rejecting a
+  // body with `id`, and App.tsx must keep NOT sending one.
+  it("blocks creating a habit whose document body includes an `id` field (regression: App.tsx used to send this)", async () => {
+    await assertFails(
+      asUser(USER_A)
+        .collection("habits")
+        .doc("habit-1")
+        .set({ id: "habit-1", userId: USER_A, title: "Poranna medytacja", currentStreak: 0, targetValue: 15, unit: "minut", level: 1, lastCompletedAt: null })
+    );
+  });
+
   it("blocks creating a habit for someone else", async () => {
     await assertFails(
       asUser(USER_A)

@@ -109,11 +109,49 @@ describe("audit (post-merge review finding #13) -- duel-proofs/ moved duel photo
     await assertFails(put(asUser(USER_A).ref(`duel-proofs/${USER_A}/1.jpg`), htmlFile));
   });
 
-  it("allows the OPPONENT (any signed-in user) to read a proof photo, not just its owner", async () => {
+  // audit runda 10 (MEDIUM): read used to be open to ANY signed-in app
+  // user, not just the two duel participants -- narrowed via a
+  // duelOpponentUid recorded as object metadata at upload time
+  // (ActiveDuelScreen.tsx). These tests cover both the new, tighter
+  // behavior AND the backward-compatibility grandfather clause for files
+  // uploaded before this fix shipped (no metadata -> old, broader
+  // behavior preserved, so an in-progress duel at deploy time doesn't
+  // suddenly lock its own opponent out of already-uploaded proof photos).
+  const USER_C = "user-c"; // a third account, not a participant in USER_A/USER_B's duel
+
+  it("grandfathers pre-fix uploads: a proof photo with no duelOpponentUid metadata stays readable by ANY signed-in user", async () => {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       await put(ctx.storage().ref(`duel-proofs/${USER_A}/1.jpg`), smallJpeg);
     });
     await assertSucceeds(asUser(USER_B).ref(`duel-proofs/${USER_A}/1.jpg`).getDownloadURL());
+    await assertSucceeds(asUser(USER_C).ref(`duel-proofs/${USER_A}/1.jpg`).getDownloadURL());
+  });
+
+  it("allows the recorded opponent to read a proof photo uploaded WITH duelOpponentUid metadata", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.storage().ref(`duel-proofs/${USER_A}/1.jpg`).put(smallJpeg, {
+        customMetadata: { duelOpponentUid: USER_B },
+      });
+    });
+    await assertSucceeds(asUser(USER_B).ref(`duel-proofs/${USER_A}/1.jpg`).getDownloadURL());
+  });
+
+  it("blocks a non-opponent third user from reading a proof photo uploaded WITH duelOpponentUid metadata", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.storage().ref(`duel-proofs/${USER_A}/1.jpg`).put(smallJpeg, {
+        customMetadata: { duelOpponentUid: USER_B },
+      });
+    });
+    await assertFails(asUser(USER_C).ref(`duel-proofs/${USER_A}/1.jpg`).getDownloadURL());
+  });
+
+  it("still allows the owner to read their own proof photo uploaded WITH duelOpponentUid metadata", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.storage().ref(`duel-proofs/${USER_A}/1.jpg`).put(smallJpeg, {
+        customMetadata: { duelOpponentUid: USER_B },
+      });
+    });
+    await assertSucceeds(asUser(USER_A).ref(`duel-proofs/${USER_A}/1.jpg`).getDownloadURL());
   });
 });
 

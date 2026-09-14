@@ -79,6 +79,55 @@ export const completeChallenge = onCall(async (request) => {
 
   const userRef = db.collection("users").doc(uid);
   const postRef = db.collection("posts").doc();
+
+  // audit runda 10 (HIGH): the post created below never set `audience`, so
+  // a "friends"-tier completion post was invisible to every real friend --
+  // firestore.rules' posts `list`/`get` rule matches friends-tier reads via
+  // `audience array-contains uid`, and Firestore never matches a query
+  // against a field that's absent from the document at all. The author
+  // still saw their own post (separate authorId branch), so this silently
+  // broke "share with friends" for every challenge-completion post with no
+  // error anywhere.
+  //
+  // The obvious-looking fix -- read `u.friends` off the user doc already
+  // loaded below and use it as the audience -- would have been WRONG: that
+  // field holds friend NAMES/nicknames for legacy display purposes (see
+  // src/utils/friendsService.ts, src/App.tsx's resolveFriendUserIds), not
+  // uids, and `audience array-contains` needs real uids to ever match
+  // anything. getFriendsDuelsFeed.ts already solved this exact problem for
+  // duels: the authoritative friend graph is `friend_requests` docs with
+  // status=="accepted", the caller as either senderId or receiverId. Reused
+  // verbatim here rather than duplicating a second, possibly-diverging
+  // definition of "friend" in this file.
+  //
+  // Resolved before the transaction (not inside it): this data isn't
+  // written by this function and a few seconds of staleness on "did a
+  // friendship change register yet" is harmless, so there's no reason to
+  // pay for two extra reads on every transaction retry.
+  let friendUidsForAudience: string[] = [];
+  if (visibility === "friends") {
+    const [sentSnap, receivedSnap] = await Promise.all([
+      db.collection("friend_requests").where("senderId", "==", uid).where("status", "==", "accepted").get(),
+      db.collection("friend_requests").where("receiverId", "==", uid).where("status", "==", "accepted").get(),
+    ]);
+    const friendUids = new Set<string>();
+    sentSnap.forEach((doc) => {
+      const receiverId = doc.data().receiverId;
+      if (typeof receiverId === "string") friendUids.add(receiverId);
+    });
+    receivedSnap.forEach((doc) => {
+      const senderId = doc.data().senderId;
+      if (typeof senderId === "string") friendUids.add(senderId);
+    });
+    friendUidsForAudience = Array.from(friendUids);
+  }
+  // Mirrors App.tsx's handleAddPost exactly: private -> only the author,
+  // friends -> author + resolved friends, public -> no audience gate at all.
+  const audience = visibility === "private"
+    ? [uid]
+    : visibility === "friends"
+      ? [uid, ...friendUidsForAudience]
+      : [];
   // audit (independent review, 6th audit round): the previous round's
   // MAX_CHALLENGE_BASE_XP cap only bounds how much a single call can be
   // worth -- it never limited how often this callable itself can be
@@ -281,6 +330,7 @@ export const completeChallenge = onCall(async (request) => {
       commentsCount: 0,
       comments: [],
       visibility,
+      audience,
       createdAt: nowIso,
       reactions: { like: [], great: [], how: [], exaggeration: [] },
       xpGained: totalAwardedXP,

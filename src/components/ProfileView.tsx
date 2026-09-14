@@ -22,7 +22,7 @@ interface ProfileViewProps {
   onLogout: () => void;
   onOpenNotifications: (text: string) => void;
   paymentPlan?: "none" | "monthly" | "lifetime";
-  onCancelSubscription?: (reason: string) => void;
+  onCancelSubscription: (reason: string) => void;
   activeTheme?: "light" | "dark";
   onToggleTheme?: () => void;
   trialDaysLeft?: number;
@@ -684,32 +684,20 @@ function ProfileView({
     }
   };
 
+  // audit runda 10 (LOW): this used to have a second branch, reached only
+  // when the caller omitted onCancelSubscription, that wrote
+  // `subscriptionCancelled` directly to users/{uid} -- a field never on
+  // isValidUser's hasOnly() allowlist, so that write would have thrown
+  // permission-denied on the one occasion it ever ran. Confirmed dead:
+  // ProfileView has exactly one render site (App.tsx), which always passes
+  // onCancelSubscription (App.tsx's handleCancelSubscription -- the real
+  // cancellation flow, via /api/subscription/cancel + RevenueCat). The prop
+  // is now required, so a future caller that forgets it is a compile error
+  // instead of a silent runtime trap.
   const handleCancelSub = async () => {
-    if (onCancelSubscription) {
-      setIsCanceledAtPeriodEnd(true);
-      onCancelSubscription("Anulowanie subskrypcji w panelu użytkownika.");
-      onOpenNotifications("Subskrypcja nie zostanie odnowiona.");
-      return;
-    }
-    if (auth.currentUser) {
-      // audit H9: this used to set isCanceledAtPeriodEnd and show the success
-      // message unconditionally, even when updateDoc below failed -- the
-      // subscription then silently "came back" on the next refresh with no
-      // indication anything had gone wrong. Roll back the optimistic state
-      // and say so on failure, like the equivalent App.tsx fix.
-      setIsCanceledAtPeriodEnd(true);
-      try {
-        await updateDoc(doc(db, "users", auth.currentUser.uid), {
-          subscriptionCancelled: true,
-          updatedAt: new Date().toISOString()
-        });
-        onOpenNotifications("Subskrypcja nie zostanie odnowiona.");
-      } catch (e) {
-        console.error("Failed to update Firestore subscription status:", e);
-        setIsCanceledAtPeriodEnd(false);
-        onOpenNotifications("Nie udało się anulować subskrypcji. Spróbuj ponownie.");
-      }
-    }
+    setIsCanceledAtPeriodEnd(true);
+    onCancelSubscription("Anulowanie subskrypcji w panelu użytkownika.");
+    onOpenNotifications("Subskrypcja nie zostanie odnowiona.");
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1696,9 +1684,7 @@ function ProfileView({
               <button
                 id="confirm-cancel-sub-btn"
                 onClick={() => {
-                  if (onCancelSubscription) {
-                    onCancelSubscription(cancelReason);
-                  }
+                  onCancelSubscription(cancelReason);
                   setShowCancelModal(false);
                 }}
                 disabled={!cancelReason.trim()}

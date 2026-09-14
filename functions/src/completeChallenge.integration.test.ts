@@ -127,3 +127,55 @@ describe("completeChallenge -- rest day is only cleared when actually used (inde
     expect(after.isRestDayActive).toBe(false); // genuinely consumed this time
   });
 });
+
+describe("completeChallenge -- posts now carry `audience` (runda 10 audytu, HIGH: friends-tier posts were invisible to actual friends)", () => {
+  it("sets audience to an empty array for a public post (matches App.tsx's handleAddPost)", async () => {
+    const uid = await seedUser({
+      currentChallenge: { id: "ch-1", title: "Test", xp: 50, category: "Ogólne", completed: false },
+    });
+    const result = await completeChallenge.run(
+      callableRequest({ challengeId: "ch-1", visibility: "public" }, uid)
+    );
+    expect(result.post.audience).toEqual([]);
+  });
+
+  it("sets audience to just the author for a private post", async () => {
+    const uid = await seedUser({
+      currentChallenge: { id: "ch-1", title: "Test", xp: 50, category: "Ogólne", completed: false },
+    });
+    const result = await completeChallenge.run(
+      callableRequest({ challengeId: "ch-1", visibility: "private" }, uid)
+    );
+    expect(result.post.audience).toEqual([uid]);
+  });
+
+  it("resolves real friends (via accepted friend_requests, both directions) into audience for a friends-tier post", async () => {
+    const uid = await seedUser({
+      currentChallenge: { id: "ch-1", title: "Test", xp: 50, category: "Ogólne", completed: false },
+    });
+    const friendAsSender = await seedUser(); // uid sent them a request, they accepted
+    const friendAsReceiver = await seedUser(); // they sent uid a request, uid accepted
+    const notAFriend = await seedUser(); // pending request only -- must NOT appear
+    await db.collection("friend_requests").add({ senderId: uid, receiverId: friendAsSender, status: "accepted" });
+    await db.collection("friend_requests").add({ senderId: friendAsReceiver, receiverId: uid, status: "accepted" });
+    await db.collection("friend_requests").add({ senderId: uid, receiverId: notAFriend, status: "pending" });
+
+    const result = await completeChallenge.run(
+      callableRequest({ challengeId: "ch-1", visibility: "friends" }, uid)
+    );
+
+    expect(result.post.audience).toHaveLength(3);
+    expect(result.post.audience).toEqual(expect.arrayContaining([uid, friendAsSender, friendAsReceiver]));
+    expect(result.post.audience).not.toContain(notAFriend);
+  });
+
+  it("a friends-tier post from a user with no accepted friends still has audience == [author] (visible only to self, not invisible to everyone)", async () => {
+    const uid = await seedUser({
+      currentChallenge: { id: "ch-1", title: "Test", xp: 50, category: "Ogólne", completed: false },
+    });
+    const result = await completeChallenge.run(
+      callableRequest({ challengeId: "ch-1", visibility: "friends" }, uid)
+    );
+    expect(result.post.audience).toEqual([uid]);
+  });
+});

@@ -29,11 +29,37 @@ service firebase.storage {
     // audit (post-merge review finding #13): duel proof photos moved here
     // from being embedded as base64 data: URIs directly in the duels/{id}
     // Firestore document (real risk of exceeding its 1 MiB limit over a
-    // multi-day duel). Same ownership/size/type pattern as avatars/ above --
-    // read stays open to any signed-in user because BOTH duel participants
-    // need to see each other's proof photos, not just their own.
+    // multi-day duel). Same ownership/size/type pattern as avatars/ above.
+    //
+    // audit runda 10 (MEDIUM): read used to be "any signed-in user" -- wider
+    // than the "both duel participants" the comment above it actually
+    // justified. Proof photos can show more sensitive content than an
+    // avatar (home interior, the user's appearance/location), so this is
+    // narrowed to the uploader plus the specific opponent recorded as
+    // metadata at upload time (ActiveDuelScreen.tsx's uploadBytes call).
+    // duelOpponentUid can't be checked against the LIVE duels/{id} document
+    // instead: the path here has no duelId to look it up from, and Storage
+    // Rules' firestore.get()/exists() cross-service functions only ever
+    // reach the (default) Firestore database -- this project's only
+    // database is a named one (firebase-applet-config.json's
+    // firestoreDatabaseId), so that lookup would silently resolve against a
+    // database that doesn't have this data at all, denying every
+    // participant instead of just the non-participants this is meant to
+    // exclude.
+    //
+    // The "!('duelOpponentUid' in resource.metadata)" clause keeps every
+    // file uploaded before this fix shipped exactly as readable as it was
+    // (no metadata field to check against) -- without it, a duel already in
+    // progress at deploy time would have its OWN opponent's uploaded-so-far
+    // proof photos suddenly become unreadable to the other participant
+    // mid-duel, which would be a worse regression than the gap being closed
+    // here. Only newly uploaded files (which always carry the metadata) get
+    // the tighter check.
     match /duel-proofs/{userId}/{fileName} {
-      allow read: if request.auth != null;
+      allow read: if request.auth != null
+                  && (request.auth.uid == userId
+                      || request.auth.uid == resource.metadata.duelOpponentUid
+                      || !('duelOpponentUid' in resource.metadata));
       allow write: if request.auth != null && request.auth.uid == userId
                    && request.resource.size < 5 * 1024 * 1024
                    && request.resource.contentType.matches('image/(jpeg|png|webp)');
