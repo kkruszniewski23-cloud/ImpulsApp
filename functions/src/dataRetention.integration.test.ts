@@ -40,11 +40,22 @@ beforeAll(async () => {
 describe("cleanupOldOperationalData -- league_runs (task #174)", () => {
   it("deletes a league_runs doc older than the retention window, keeps a recent one", async () => {
     // league_runs doc ids are getWeekKey()'s "YYYY-MM-DD" strings -- well
-    // outside this test file's own arbitrary freshId() ids, so a real fixed
-    // old date is used here to land clearly on the "old" side of any
-    // reasonable retention window.
+    // outside this test file's own arbitrary freshId() ids, so real fixed
+    // dates are used here instead: one clearly on the "old" side of any
+    // reasonable retention window, one clearly on the "recent" side.
+    // "recentId" must NOT be today's actual date: getWeekKey() returns the
+    // Monday of the CURRENT week, so on any Monday that's exactly today's
+    // date too -- colliding with the real league_runs/{weekKey} lock doc
+    // that leagues.integration.test.ts's own processWeeklyLeagues.run()
+    // call creates for the real current week. A doc already sitting at
+    // that id makes that test's own lock-claiming create() fail with
+    // ALREADY_EXISTS, silently skipping its processing and leaving its
+    // seeded user's weeklyXp unreset -- a real, deterministic (not flaky)
+    // cross-test collision reproduced via GitHub Actions CI on a Monday.
+    // A far-future date is always "recent" under any retention window
+    // without ever colliding with a real getWeekKey() result.
     const oldId = "2000-01-01";
-    const recentId = new Date().toISOString().slice(0, 10);
+    const recentId = "2099-01-01";
 
     await db.collection("league_runs").doc(oldId).set({ startedAt: "2000-01-01T00:00:00.000Z", status: "completed" });
     await db.collection("league_runs").doc(recentId).set({ startedAt: new Date().toISOString(), status: "completed" });
