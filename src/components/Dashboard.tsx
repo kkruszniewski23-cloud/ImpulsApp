@@ -5,10 +5,11 @@ import { Challenge, UserPreferences, UserStats, Habit, RewardXpReason, RewardXpP
 import { getQuoteOfTheDay } from "../utils/quotes";
 import PomodoroTimer, { getRequiredMinutesForChallenge } from "./PomodoroTimer";
 import HabitCard from "./HabitCard";
+import HabitFormModal from "./HabitFormModal";
 import StreakCounterWidget from "./StreakCounterWidget";
 import DailyReviewModal from "./DailyReviewModal";
 import Modal from "./Modal";
-import { Flame, Zap, CheckCircle2, RefreshCw, Calendar, Quote, Sparkles, BookOpen, Clock, Heart, Users, Target, Lock, Check, Upload, Film, Image as ImageIcon, Trash2, X, Moon, Brain } from "lucide-react";
+import { Flame, Zap, CheckCircle2, RefreshCw, Calendar, Quote, Sparkles, BookOpen, Clock, Heart, Users, Target, Lock, Check, Upload, Film, Image as ImageIcon, Trash2, X, Moon, Brain, Plus } from "lucide-react";
 import { db, auth, OperationType, handleFirestoreError } from "../firebase";
 import { collection, query, where, doc, setDoc, onSnapshot, limit } from "firebase/firestore";
 
@@ -219,6 +220,20 @@ interface DashboardProps {
   onCompleteHabit?: (id: string) => void;
   onLevelUpHabit?: (id: string) => void;
   onKeepCurrentHabit?: (id: string) => void;
+  onAddHabit?: (title: string, targetValue: number, unit: string) => Promise<void>;
+  onEditHabit?: (habitId: string, title: string, targetValue: number, unit: string) => Promise<void>;
+  onDeleteHabit?: (habitId: string) => void;
+  // Real, server-backed premium status for the habit-slot limit (1 free /
+  // 10 premium) -- deliberately NOT the general premiumPlan flag, which
+  // App.tsx also forces to "premium" client-side-only during the local
+  // 3-day trial simulation (never written to Firestore). createHabit.ts
+  // always re-derives the REAL premiumPlan server-side regardless of what
+  // this shows, but showing "up to 10" during a trial while the server
+  // still enforces 1 would be the exact same preview-vs-reality mismatch
+  // already fixed once for the XP bonus preview (see hasServerPremiumBonus
+  // below, independent audit round 9, task #171) -- App.tsx passes
+  // `paymentPlan !== "none"` here, same as that prop, not premiumPlan.
+  isPremiumForHabits?: boolean;
   reflections: any[];
   onSubmitReflection: (content: string, sharedWithPartner: boolean, sharedWithCoach: boolean) => void;
   drawnChallengesThisDay?: Challenge[];
@@ -385,6 +400,10 @@ function Dashboard({
   onCompleteHabit,
   onLevelUpHabit,
   onKeepCurrentHabit,
+  onAddHabit,
+  onEditHabit,
+  onDeleteHabit,
+  isPremiumForHabits = false,
   reflections,
   onSubmitReflection,
   drawnChallengesThisDay = [],
@@ -404,6 +423,9 @@ function Dashboard({
 }: DashboardProps) {
   const [selectedCat, setSelectedCat] = useState<string>("Dowolna");
   const [isReviewOpen, setIsReviewOpen] = useState(false);
+  // Custom-habits feature: null closed, "add" for a fresh habit, or the
+  // Habit being edited (pre-fills HabitFormModal).
+  const [habitModalTarget, setHabitModalTarget] = useState<Habit | "add" | null>(null);
 
   const handleDailyReviewSubmit = async (energyLevel: number) => {
     // Add custom feedback
@@ -949,35 +971,85 @@ function Dashboard({
       })()}
 
       {/* Nawyki (Habits) with Progressive Overload Section */}
-      <div className="mb-6 space-y-4">
-        <div className="flex justify-between items-center">
-          <div className="text-left">
-            <h3 className="text-sm font-bold uppercase tracking-wider text-slate-400 font-mono flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-amber-400" />
-              <span>Moje Nawyki (Progresywne Przeładowanie)</span>
-            </h3>
-            <p className="text-[10px] text-slate-500">Utrzymuj serię 14 dni, aby odblokować propozycję wyzwania o 10% trudniejszego!</p>
-          </div>
-        </div>
+      {(() => {
+        // Custom-habits feature: limit is a UI preview only -- createHabit.ts
+        // always re-derives the real premiumPlan server-side and is the
+        // actual gate. isPremiumForHabits is the trial-excluded signal (see
+        // its prop comment) so this preview can't drift from what the
+        // server will actually allow, the same class of bug already fixed
+        // once for the XP bonus preview.
+        const habitLimit = isPremiumForHabits ? 10 : 1;
+        const activeHabitsCount = habits.filter(h => h.active !== false).length;
+        const canAddHabit = activeHabitsCount < habitLimit;
+        return (
+          <div className="mb-6 space-y-4">
+            <div className="flex justify-between items-center gap-3">
+              <div className="text-left">
+                <h3 className="text-sm font-bold uppercase tracking-wider text-slate-400 font-mono flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-amber-400" />
+                  <span>Moje Nawyki (Progresywne Przeładowanie)</span>
+                </h3>
+                <p className="text-[10px] text-slate-500">Utrzymuj serię 14 dni, aby odblokować propozycję wyzwania o 10% trudniejszego!</p>
+              </div>
+              <div className="flex flex-col items-end gap-1.5 shrink-0">
+                <span className="text-[10px] font-mono font-bold text-slate-500">{activeHabitsCount}/{habitLimit}</span>
+                <button
+                  id="add-habit-btn"
+                  onClick={() => {
+                    if (!canAddHabit) {
+                      onOpenNotifications(`Osiągnąłeś limit ${habitLimit} ${habitLimit === 1 ? "nawyku" : "nawyków"}. ${isPremiumForHabits ? "" : "Przejdź na Premium, aby dodać więcej."}`);
+                      return;
+                    }
+                    setHabitModalTarget("add");
+                  }}
+                  className={`flex items-center gap-1 px-3 py-1.5 rounded-full text-[10px] font-bold uppercase tracking-wider transition-all cursor-pointer ${
+                    canAddHabit
+                      ? "bg-white hover:bg-slate-100 text-slate-950"
+                      : "bg-slate-800 text-slate-500"
+                  }`}
+                >
+                  <Plus className="w-3 h-3 stroke-[3]" />
+                  Dodaj nawyk
+                </button>
+              </div>
+            </div>
 
-        {habits.length === 0 ? (
-          <div className="p-6 text-center rounded-2xl bg-slate-900 border border-slate-800 text-slate-500 text-xs">
-            Brak aktywnych nawyków. Zaloguj się lub odśwież stronę, aby wygenerować domyślne nawyki.
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {habits.map((habit) => (
-              <HabitCard
-                key={habit.id}
-                habit={habit}
-                onComplete={(id) => onCompleteHabit?.(id)}
-                onLevelUp={(id) => onLevelUpHabit?.(id)}
-                onKeepCurrent={(id) => onKeepCurrentHabit?.(id)}
+            {habits.length === 0 ? (
+              <div className="p-6 text-center rounded-2xl bg-slate-900 border border-slate-800 text-slate-500 text-xs">
+                Brak aktywnych nawyków. Dodaj swój pierwszy nawyk powyżej, aby zacząć budować serię!
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {habits.map((habit) => (
+                  <HabitCard
+                    key={habit.id}
+                    habit={habit}
+                    onComplete={(id) => onCompleteHabit?.(id)}
+                    onLevelUp={(id) => onLevelUpHabit?.(id)}
+                    onKeepCurrent={(id) => onKeepCurrentHabit?.(id)}
+                    onEdit={(h) => setHabitModalTarget(h)}
+                    onDelete={(id) => onDeleteHabit?.(id)}
+                  />
+                ))}
+              </div>
+            )}
+
+            {habitModalTarget && (
+              <HabitFormModal
+                habit={habitModalTarget === "add" ? undefined : habitModalTarget}
+                onClose={() => setHabitModalTarget(null)}
+                onSubmit={async (title, targetValue, unit) => {
+                  if (habitModalTarget === "add") {
+                    await onAddHabit?.(title, targetValue, unit);
+                  } else {
+                    await onEditHabit?.(habitModalTarget.id, title, targetValue, unit);
+                  }
+                }}
               />
-            ))}
+            )}
           </div>
-        )}
-      </div>
+        );
+      })()}
 
       {/* Received friend requests dashboard alert tile */}
       {receivedRequests && receivedRequests.length > 0 && (

@@ -492,18 +492,27 @@ service cloud.firestore {
     // since completeHabitAction's `levelup` action trusts habits.currentStreak
     // read from Firestore (readyForLevelUp = streak % 14 == 0) without
     // knowing how that document came to exist.
+    // Custom-habits feature (runda 10, następująca sesja): a habit is now
+    // created exclusively by createHabit.ts (Cloud Function, Admin SDK --
+    // it's the only place that can see the caller's premiumPlan and count
+    // their existing habits, the same reason createSmartGoal.ts moved goal
+    // creation server-side), so this validator is only actually invoked by
+    // `update` below, gating a direct client edit of title/targetValue/unit
+    // on an existing habit. currentStreak/level therefore can't be pinned
+    // to their create-time values (0/1) anymore -- an edit on a habit the
+    // user has been running for weeks must still pass with its real,
+    // server-advanced streak/level.
     function isValidHabit(data) {
-      // hasOnly() added (independent review, 2026-09-07) -- only used by
-      // `create` (update is `if false` below), so no shared-with-update
-      // field-set concern here.
-      return data.keys().hasAll(['userId', 'title', 'currentStreak', 'targetValue', 'unit', 'level'])
-        && data.keys().hasOnly(['userId', 'title', 'currentStreak', 'targetValue', 'unit', 'level', 'lastCompletedAt'])
+      return data.keys().hasAll(['userId', 'title', 'currentStreak', 'targetValue', 'unit', 'level', 'active', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'title', 'currentStreak', 'targetValue', 'unit', 'level', 'lastCompletedAt', 'active', 'createdAt'])
         && data.userId is string && data.userId.size() <= 128
-        && data.title is string && data.title.size() <= 200
-        && data.currentStreak == 0
-        && (data.targetValue is int || data.targetValue is float)
-        && data.unit is string && data.unit.size() <= 50
-        && data.level == 1
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 200
+        && data.currentStreak is int && data.currentStreak >= 0
+        && (data.targetValue is int || data.targetValue is float) && data.targetValue > 0
+        && data.unit is string && data.unit.size() > 0 && data.unit.size() <= 50
+        && data.level is int && data.level >= 1
+        && data.active is bool
+        && data.createdAt is string
         && (!data.keys().hasAny(['lastCompletedAt']) || data.lastCompletedAt == null || data.lastCompletedAt is string);
     }
 
@@ -1183,16 +1192,37 @@ service cloud.firestore {
     match /habits/{habitId} {
       allow get: if isSignedIn() && resource.data.userId == request.auth.uid;
       allow list: if isSignedIn() && request.query.limit <= 500 && resource.data.userId == request.auth.uid;
-      allow create: if isSignedIn() && isValidId(habitId) && request.resource.data.userId == request.auth.uid && isValidHabit(request.resource.data);
-      // currentStreak/lastCompletedAt/level/targetValue used to be
-      // client-writable here (only type-checked, not bounded) while
-      // awardRewardXp trusted them as "proof" a real completion happened --
-      // a client could fabricate any streak/date directly and claim
-      // unlimited XP for it. Moved server-side (independent review,
-      // 2026-09-07): functions/src/completeHabitAction.ts (Admin SDK,
-      // bypasses these rules) is now the only path that can advance them,
-      // so there is nothing left for a client `update` to legitimately do.
-      allow update: if false;
+      // Custom-habits feature: a direct client create could only ever be
+      // type-checked by isValidHabit, with no way to see the caller's
+      // premiumPlan or count their existing habits -- the same reason
+      // createSmartGoal.ts moved goal creation server-side (audit,
+      // independent review round 4). createHabit (Cloud Function, Admin
+      // SDK) is the only writer now: it re-derives premium status and
+      // counts the caller's own active habits before ever creating one, so
+      // the free/premium (1/10) limit can't be bypassed with a direct write.
+      allow create: if false;
+      // currentStreak/lastCompletedAt/level used to be client-writable here
+      // (only type-checked, not bounded) while awardRewardXp trusted them
+      // as "proof" a real completion happened -- a client could fabricate
+      // any streak/date directly and claim unlimited XP for it. Moved
+      // server-side (independent review, 2026-09-07):
+      // functions/src/completeHabitAction.ts (Admin SDK, bypasses these
+      // rules) is the only path that can advance them.
+      //
+      // Custom-habits feature: title/targetValue/unit ARE now directly
+      // client-editable (the whole point of a user-authored habit) --
+      // gated to exactly those three keys via diff().affectedKeys(), and
+      // only while the habit is active. A frozen habit (active == false,
+      // set by revenueCatWebhook.ts when a habit count exceeds the
+      // caller's current plan limit) is read-only: it can't be edited
+      // (only deleted, or restored to active by the same webhook when
+      // premium is regained) -- an edit is not one of the actions this
+      // feature lets a frozen habit take.
+      allow update: if isSignedIn() && isValidId(habitId)
+                    && resource.data.userId == request.auth.uid
+                    && resource.data.active == true
+                    && isValidHabit(request.resource.data)
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title', 'targetValue', 'unit']);
       allow delete: if isSignedIn() && isValidId(habitId) && resource.data.userId == request.auth.uid;
     }
 

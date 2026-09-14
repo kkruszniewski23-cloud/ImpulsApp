@@ -371,7 +371,6 @@ export default function App() {
   // User custom preferences and stats
   const [user, setUser] = useState<UserPreferences | null>(null);
   const isInitialFriendsLoaded = useRef(false);
-  const habitsSeedAttemptedRef = useRef(false);
   const [goals, setGoals] = useState<SmartGoal[]>([]);
   const [habits, setHabits] = useState<Habit[]>([]);
   const [reflections, setReflections] = useState<DailyReflection[]>([]);
@@ -1141,84 +1140,19 @@ export default function App() {
       handleFirestoreError(error, OperationType.GET, "reflections");
     });
 
+    // Custom-habits feature: habits are now entirely user-authored (via
+    // createHabit, see handleAddHabit below) -- this used to auto-seed 4
+    // fixed default habits on an empty collection (removed entirely, along
+    // with the id-field/hasOnly() bug that made every seed attempt fail
+    // silently). An empty snapshot now just means the user hasn't created
+    // any habits yet; Dashboard.tsx's empty state prompts them to add one.
     const habitsQuery = query(collection(db, "habits"), where("userId", "==", userId), limit(500));
     const unsubscribeHabits = onSnapshot(habitsQuery, (snapshot) => {
       const loadedHabits: Habit[] = [];
       snapshot.forEach((doc) => {
         loadedHabits.push({ id: doc.id, ...doc.data() } as Habit);
       });
-      if (loadedHabits.length === 0) {
-        // Guards against re-seeding: this listener callback can fire again
-        // (React 19 StrictMode double-mounts effects in dev, and a fresh
-        // empty snapshot could in principle arrive more than once) before
-        // the batch below has round-tripped back through this same
-        // onSnapshot -- without this, `loadedHabits.length === 0` would
-        // still read true on a second call and re-run the seed (audit F20).
-        if (habitsSeedAttemptedRef.current) {
-          return;
-        }
-        habitsSeedAttemptedRef.current = true;
-
-        const defaultHabits: Habit[] = [
-          {
-            id: `habit-${userId}-1`,
-            userId,
-            title: "Poranna medytacja",
-            currentStreak: 0,
-            targetValue: 15,
-            unit: "minut",
-            level: 1,
-            lastCompletedAt: null
-          },
-          {
-            id: `habit-${userId}-2`,
-            userId,
-            title: "Picie wody",
-            currentStreak: 0,
-            targetValue: 2000,
-            unit: "ml",
-            level: 1,
-            lastCompletedAt: null
-          },
-          {
-            id: `habit-${userId}-3`,
-            userId,
-            title: "Trening siłowy/bieg",
-            currentStreak: 0,
-            targetValue: 30,
-            unit: "minut",
-            level: 1,
-            lastCompletedAt: null
-          },
-          {
-            id: `habit-${userId}-4`,
-            userId,
-            title: "Czytanie książki",
-            currentStreak: 0,
-            targetValue: 20,
-            unit: "stron",
-            level: 1,
-            lastCompletedAt: null
-          }
-        ];
-        const seedBatch = writeBatch(db);
-        defaultHabits.forEach((h) => {
-          // audit runda 10 (KRYTYCZNY): the document body must match
-          // firestore.rules' isValidHabit() hasOnly() allowlist exactly --
-          // that list has no `id` field (the id lives in the document path,
-          // not its body). Writing `h` as-is here used to fail every single
-          // time with PERMISSION_DENIED, for every user, while the UI below
-          // still optimistically showed the 4 habits as if they had saved.
-          const { id, ...habitData } = h;
-          seedBatch.set(doc(db, "habits", id), habitData);
-        });
-        seedBatch.commit().catch((err) => {
-          console.error("Error seeding default habits:", err);
-        });
-        setHabits(defaultHabits);
-      } else {
-        setHabits(loadedHabits);
-      }
+      setHabits(loadedHabits);
     }, (error) => {
       console.warn("Habits sync warning:", error);
     });
@@ -4261,6 +4195,73 @@ export default function App() {
     }
   }, [habits, triggerAlert]);
 
+  // Custom-habits feature: createHabit (Cloud Function, Admin SDK) is the
+  // only writer for new habits -- firestore.rules' `habits` create rule is
+  // `if false`, the same free/premium-limit-enforcement pattern already
+  // used for handleAddGoal/createSmartGoal. Habits are realtime via the
+  // onSnapshot listener above, so a successful call needs no optimistic
+  // local insert -- the new habit appears as soon as the listener's next
+  // snapshot arrives. Rethrows on failure so the caller (the add/edit
+  // modal) can decide whether to stay open instead of closing on an error.
+  const handleAddHabit = useCallback(async (title: string, targetValue: number, unit: string) => {
+    if (!auth.currentUser) {
+      triggerAlert("Musisz być zalogowany, aby dodać nawyk.");
+      return;
+    }
+    try {
+      const callCreateHabit = httpsCallable(functions, "createHabit");
+      await callCreateHabit({ title, targetValue, unit });
+      triggerAlert(`Dodano nowy nawyk: "${title}"! 🎯`);
+    } catch (err: any) {
+      console.error("Error creating habit:", err);
+      const code = String(err?.code || "");
+      triggerAlert(
+        code.includes("resource-exhausted")
+          ? (err?.message || "Osiągnąłeś limit nawyków. Przejdź na Premium, aby dodać więcej. 🔒")
+          : (err?.message || "Nie udało się dodać nawyku. Spróbuj ponownie. ❌")
+      );
+      throw err;
+    }
+  }, [triggerAlert]);
+
+  // title/targetValue/unit are directly client-editable (firestore.rules'
+  // `habits` update rule), unlike currentStreak/level/active, which stay
+  // Cloud-Function-only. Blocked server-side (and by the rule itself) on a
+  // frozen habit -- the modal that calls this never offers editing one.
+  const handleEditHabit = useCallback(async (habitId: string, title: string, targetValue: number, unit: string) => {
+    if (!auth.currentUser) return;
+    try {
+      await updateDoc(doc(db, "habits", habitId), { title, targetValue, unit });
+      triggerAlert("Zaktualizowano nawyk. ✏️");
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `habits/${habitId}`);
+      triggerAlert("Nie udało się zaktualizować nawyku. Spróbuj ponownie. ❌");
+      throw err;
+    }
+  }, [triggerAlert]);
+
+  // Mirrors handleDeleteGoal's exact pattern: optimistic local removal
+  // (habits state is realtime via onSnapshot, but that only re-syncs on
+  // the NEXT snapshot -- a failed delete leaves stale local state without
+  // an explicit rollback) with a rollback on failure. Deleting is always
+  // allowed regardless of active state -- the documented way for a
+  // downgraded user to get back under the free limit.
+  const handleDeleteHabit = useCallback(async (habitId: string) => {
+    if (!auth.currentUser) return;
+    feedback.warning();
+    feedback.playWarning();
+    const previousHabits = habits;
+    setHabits(prev => prev.filter(h => h.id !== habitId));
+    try {
+      await deleteDoc(doc(db, "habits", habitId));
+      triggerAlert("Usunięto nawyk.");
+    } catch (err) {
+      console.error("Error deleting habit:", err);
+      setHabits(previousHabits);
+      triggerAlert("Nie udało się usunąć nawyku. Spróbuj ponownie. ❌");
+    }
+  }, [habits, triggerAlert]);
+
   // audit (post-merge review, finding #8): this used to swallow a failed
   // createPost/fanOutPostToTimelines call with only a console.error -- no
   // rollback of the optimistic setFeedPosts insert, and no way for its
@@ -5012,6 +5013,10 @@ export default function App() {
                       onCompleteHabit={handleCompleteHabit}
                       onLevelUpHabit={handleLevelUpHabit}
                       onKeepCurrentHabit={handleKeepCurrentHabit}
+                      onAddHabit={handleAddHabit}
+                      onEditHabit={handleEditHabit}
+                      onDeleteHabit={handleDeleteHabit}
+                      isPremiumForHabits={paymentPlan !== "none"}
                       reflections={reflections}
                       onSubmitReflection={handleSubmitReflection}
                       drawnChallengesThisDay={drawnChallengesThisDay}

@@ -250,3 +250,36 @@ describe("completeHabitAction -- input validation", () => {
     ).rejects.toThrow(/Nieprawidłowa akcja/);
   });
 });
+
+describe("completeHabitAction -- frozen (custom-habits feature: a habit over the caller's plan limit is read-only)", () => {
+  it("rejects 'complete' on a frozen habit", async () => {
+    const uid = await seedUser();
+    const habitId = await seedHabit(uid, { active: false });
+    await expect(
+      completeHabitAction.run(callableRequest({ habitId, action: "complete" }, uid))
+    ).rejects.toThrow(/zamrożony/);
+  });
+
+  it("rejects 'levelup' on a frozen habit", async () => {
+    const uid = await seedUser();
+    const habitId = await seedHabit(uid, { active: false, currentStreak: 14 });
+    await expect(
+      completeHabitAction.run(callableRequest({ habitId, action: "levelup" }, uid))
+    ).rejects.toThrow(/zamrożony/);
+  });
+
+  it("rejects 'keep' on a frozen habit", async () => {
+    const uid = await seedUser();
+    const habitId = await seedHabit(uid, { active: false, currentStreak: 14 });
+    await expect(
+      completeHabitAction.run(callableRequest({ habitId, action: "keep" }, uid))
+    ).rejects.toThrow(/zamrożony/);
+  });
+
+  it("still allows 'complete' on a habit with no active field at all (legacy/never-frozen)", async () => {
+    const uid = await seedUser();
+    const habitId = await seedHabit(uid);
+    const result = await completeHabitAction.run(callableRequest({ habitId, action: "complete" }, uid));
+    expect(result.xpAwarded).toBeGreaterThan(0);
+  });
+});

@@ -54,6 +54,19 @@ export const completeHabitAction = onCall(async (request) => {
     if (habit.userId !== uid) {
       throw new HttpsError("permission-denied", "Ten nawyk nie należy do Ciebie.");
     }
+    // Custom-habits feature: a habit beyond the caller's current plan limit
+    // (1 free, 10 premium) is frozen by revenueCatWebhook.ts when a
+    // subscription lapses -- read-only until premium is regained or enough
+    // habits are deleted to fit the free limit again. firestore.rules'
+    // `update` rule already blocks a direct client edit of a frozen habit,
+    // but this Cloud Function bypasses those rules (Admin SDK), so it needs
+    // its own check to keep a frozen habit from earning XP or advancing.
+    if (habit.active === false) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Ten nawyk jest zamrożony (przekroczono limit planu darmowego). Usuń nadmiarowe nawyki lub wróć do Premium, aby go odblokować."
+      );
+    }
 
     const streak = habit.currentStreak || 0;
     const readyForLevelUp = streak > 0 && streak % LEVELUP_STREAK_INTERVAL === 0;

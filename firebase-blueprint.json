@@ -540,9 +540,17 @@
         "lastCompletedAt": {
           "type": "string",
           "format": "date-time"
+        },
+        "active": {
+          "type": "boolean",
+          "description": "False when this habit is frozen (read-only) for exceeding the caller's current plan limit -- 1 habit free, 10 premium."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
         }
       },
-      "required": ["userId", "title", "currentStreak", "targetValue", "unit", "level"]
+      "required": ["userId", "title", "currentStreak", "targetValue", "unit", "level", "active", "createdAt"]
     },
     "TimelineItem": {
       "title": "TimelineItem",

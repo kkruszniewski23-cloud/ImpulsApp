@@ -215,6 +215,13 @@ export interface Habit {
   unit: string;
   level: number;
   lastCompletedAt?: string | null;
+  // Whether this habit currently counts against the caller's plan limit
+  // (1 for free, 10 for premium) and can be completed/edited. A premium
+  // user's habits beyond the free limit are frozen (active: false) if their
+  // subscription lapses -- read-only until they either delete enough of
+  // them to fit the free limit or return to premium.
+  active: boolean;
+  createdAt: string;
 }
 
 // Fixed reward reasons for the awardRewardXp Cloud Function (App.tsx's

@@ -1394,6 +1394,8 @@ async function seedHabit(id: string, data: Record<string, unknown> = {}) {
         unit: "minut",
         level: 1,
         lastCompletedAt: null,
+        active: true,
+        createdAt: new Date().toISOString(),
         ...data,
       });
   });
@@ -1405,29 +1407,30 @@ describe("audit C11 -- habits collection had no rules match block at all (always
     await assertFails(asUser(USER_B).collection("habits").doc("habit-1").get());
   });
 
-  it("allows the owner to create their own habit", async () => {
-    await assertSucceeds(
-      asUser(USER_A)
-        .collection("habits")
-        .doc("habit-1")
-        .set({ userId: USER_A, title: "Poranna medytacja", currentStreak: 0, targetValue: 15, unit: "minut", level: 1, lastCompletedAt: null })
-    );
+  // currentStreak/level were only type-checked at create (isValidHabit),
+  // not bounded to their actual starting values -- a client could `create`
+  // a habit with e.g. currentStreak: 700 directly, then immediately call
+  // completeHabitAction's "levelup" action (which trusts this same field)
+  // to claim XP without ever completing anything (independent review,
+  // 2026-09-07). Fixed at the time by capping currentStreak==0/level==1 at
+  // create; superseded by the custom-habits feature below, which closes it
+  // completely instead by moving create server-side.
+  it("blocks a non-owner from updating another user's habit", async () => {
+    await seedHabit("habit-1");
+    await assertFails(asUser(USER_B).collection("habits").doc("habit-1").update({ title: "Hijacked" }));
   });
+});
 
-  // Runda 10 audytu (KRYTYCZNY): App.tsx's default-habit seeding used to
-  // write its whole local object -- including an `id` field used only for
-  // the Firestore document path -- as the document BODY too. isValidHabit()
-  // has never allowed `id` in the body, so every first-time user's seed
-  // batch was silently rejected while the UI still showed 4 "saved" habits.
-  // This locks in the contract in both directions so neither side can
-  // regress without the other catching it: rules must keep rejecting a
-  // body with `id`, and App.tsx must keep NOT sending one.
-  it("blocks creating a habit whose document body includes an `id` field (regression: App.tsx used to send this)", async () => {
+describe("custom-habits feature -- create is Cloud-Function-only (createHabit enforces the 1 free / 10 premium limit, which rules can't count)", () => {
+  it("blocks a direct client create, even a well-formed one", async () => {
     await assertFails(
       asUser(USER_A)
         .collection("habits")
         .doc("habit-1")
-        .set({ id: "habit-1", userId: USER_A, title: "Poranna medytacja", currentStreak: 0, targetValue: 15, unit: "minut", level: 1, lastCompletedAt: null })
+        .set({
+          userId: USER_A, title: "Poranna medytacja", currentStreak: 0, targetValue: 15, unit: "minut",
+          level: 1, lastCompletedAt: null, active: true, createdAt: new Date().toISOString(),
+        })
     );
   });
 
@@ -1436,57 +1439,81 @@ describe("audit C11 -- habits collection had no rules match block at all (always
       asUser(USER_A)
         .collection("habits")
         .doc("habit-1")
-        .set({ userId: USER_B, title: "x", currentStreak: 0, targetValue: 15, unit: "minut", level: 1 })
+        .set({
+          userId: USER_B, title: "x", currentStreak: 0, targetValue: 15, unit: "minut",
+          level: 1, active: true, createdAt: new Date().toISOString(),
+        })
     );
   });
+});
 
-  // currentStreak/level were only type-checked at create (isValidHabit),
-  // not bounded to their actual starting values -- a client could `create`
-  // a habit with e.g. currentStreak: 700 directly, then immediately call
-  // completeHabitAction's "levelup" action (which trusts this same field)
-  // to claim XP without ever completing anything (independent review,
-  // 2026-09-07 -- the exploit this session's habits `update: if false`
-  // fix was meant to close, just moved to `create` instead).
-  it("blocks creating a habit with a non-zero currentStreak (independent review)", async () => {
-    await assertFails(
-      asUser(USER_A)
-        .collection("habits")
-        .doc("habit-1")
-        .set({ userId: USER_A, title: "x", currentStreak: 700, targetValue: 15, unit: "minut", level: 1 })
-    );
+describe("custom-habits feature -- title/targetValue/unit are directly client-editable while active", () => {
+  it("allows the owner to edit the title while the habit is active", async () => {
+    await seedHabit("habit-1");
+    await assertSucceeds(asUser(USER_A).collection("habits").doc("habit-1").update({ title: "Nowy tytuł" }));
   });
 
-  it("blocks creating a habit with a level other than 1", async () => {
-    await assertFails(
-      asUser(USER_A)
-        .collection("habits")
-        .doc("habit-1")
-        .set({ userId: USER_A, title: "x", currentStreak: 0, targetValue: 15, unit: "minut", level: 5 })
-    );
+  it("allows the owner to edit targetValue and unit together while active", async () => {
+    await seedHabit("habit-1");
+    await assertSucceeds(asUser(USER_A).collection("habits").doc("habit-1").update({ targetValue: 30, unit: "stron" }));
   });
 
-  // currentStreak/lastCompletedAt used to be client-writable here (audit
-  // C11) -- but they were also the only "proof" awardRewardXp checked
-  // before crediting habit-completion XP, so a client could fabricate
-  // either value directly and claim unlimited XP for it (independent
-  // review, 2026-09-07). Habit updates are now Cloud-Function-only
-  // (functions/src/completeHabitAction.ts, Admin SDK, bypasses these
-  // rules); nothing is left for a client `update` to legitimately do.
-  it("blocks the owner from updating currentStreak/lastCompletedAt directly (must go through completeHabitAction)", async () => {
+  it("blocks editing a habit whose currentStreak/level reflect real progress with an out-of-range edit (title empty)", async () => {
+    await seedHabit("habit-1", { currentStreak: 40, level: 3 });
+    await assertFails(asUser(USER_A).collection("habits").doc("habit-1").update({ title: "" }));
+  });
+
+  it("blocks editing while the habit is frozen (active: false) -- read-only until premium returns or it's deleted", async () => {
+    await seedHabit("habit-1", { active: false });
+    await assertFails(asUser(USER_A).collection("habits").doc("habit-1").update({ title: "Trying to edit a frozen habit" }));
+  });
+
+  // currentStreak/lastCompletedAt/level used to be client-writable here
+  // (audit C11) -- but they were also the only "proof" awardRewardXp
+  // checked before crediting habit-completion XP, so a client could
+  // fabricate either value directly and claim unlimited XP for it
+  // (independent review, 2026-09-07). Habit progression is Cloud-Function-
+  // only (functions/src/completeHabitAction.ts, Admin SDK, bypasses these
+  // rules) -- update only ever allows title/targetValue/unit, never these.
+  it("blocks updating currentStreak/lastCompletedAt directly, even alongside a legitimate title edit", async () => {
     await seedHabit("habit-1");
     await assertFails(
-      asUser(USER_A).collection("habits").doc("habit-1").update({ currentStreak: 1, lastCompletedAt: new Date().toISOString() })
+      asUser(USER_A).collection("habits").doc("habit-1").update({
+        title: "Renamed", currentStreak: 999, lastCompletedAt: new Date().toISOString(),
+      })
     );
   });
 
-  it("blocks the owner from renaming the habit's title via update", async () => {
-    await seedHabit("habit-1");
-    await assertFails(asUser(USER_A).collection("habits").doc("habit-1").update({ title: "Renamed" }));
+  it("blocks the owner from setting active directly (only createHabit/revenueCatWebhook, both Admin SDK, may)", async () => {
+    await seedHabit("habit-1", { active: false });
+    await assertFails(asUser(USER_A).collection("habits").doc("habit-1").update({ active: true }));
   });
 
-  it("blocks a non-owner from updating another user's habit", async () => {
+  it("blocks the owner from changing level directly", async () => {
     await seedHabit("habit-1");
-    await assertFails(asUser(USER_B).collection("habits").doc("habit-1").update({ currentStreak: 999 }));
+    await assertFails(asUser(USER_A).collection("habits").doc("habit-1").update({ level: 5 }));
+  });
+
+  it("blocks a non-owner from editing another user's habit title", async () => {
+    await seedHabit("habit-1");
+    await assertFails(asUser(USER_B).collection("habits").doc("habit-1").update({ title: "Hijacked" }));
+  });
+});
+
+describe("custom-habits feature -- delete stays owner-only, regardless of active state (the documented way to get back under the free limit)", () => {
+  it("allows the owner to delete their own active habit", async () => {
+    await seedHabit("habit-1");
+    await assertSucceeds(asUser(USER_A).collection("habits").doc("habit-1").delete());
+  });
+
+  it("allows the owner to delete a frozen habit", async () => {
+    await seedHabit("habit-1", { active: false });
+    await assertSucceeds(asUser(USER_A).collection("habits").doc("habit-1").delete());
+  });
+
+  it("blocks a non-owner from deleting another user's habit", async () => {
+    await seedHabit("habit-1");
+    await assertFails(asUser(USER_B).collection("habits").doc("habit-1").delete());
   });
 });
 

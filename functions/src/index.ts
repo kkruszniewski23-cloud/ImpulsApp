@@ -6,6 +6,7 @@ export { createDuel, resolveDuelAction, submitDuelDay, adminResolveDuel } from "
 export { awardReactionXp } from "./awardReactionXp";
 export { awardRewardXp } from "./awardRewardXp";
 export { completeHabitAction } from "./completeHabitAction";
+export { createHabit } from "./createHabit";
 export { getFriendsDuelsFeed } from "./getFriendsDuelsFeed";
 export { activateRestDay } from "./activateRestDay";
 export { awardBadgeUnlocks } from "./awardBadgeUnlocks";

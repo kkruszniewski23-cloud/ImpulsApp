@@ -3,6 +3,7 @@ import { defineSecret } from "firebase-functions/params";
 import { logger } from "firebase-functions";
 import * as crypto from "crypto";
 import { db } from "./admin";
+import { computeActiveStateChanges } from "./domain/habits";
 
 // Set once via: firebase functions:secrets:set REVENUECAT_WEBHOOK_SECRET
 // Must match the "Authorization header value" configured for this webhook
@@ -82,6 +83,16 @@ export const revenueCatWebhook = onRequest(
     const eventId: string | undefined = event.id;
     const userRef = db.collection("users").doc(uid);
     const eventRef = eventId ? db.collection("revenuecat_processed_events").doc(eventId) : null;
+    // Custom-habits feature: a tier change (premium <-> free) must freeze or
+    // unfreeze habits beyond the new tier's limit in the SAME transaction as
+    // the premiumPlan write, for the same reason the dedup record above is
+    // -- a partial write (premiumPlan flips but habits don't, or vice
+    // versa) on a genuine failure-then-retry would leave the two
+    // permanently out of sync.
+    // limit(50): a user can never legitimately have more habit docs than
+    // MAX_HABITS_PREMIUM (createHabit.ts's create-time enforcement never
+    // lets the active count exceed that) -- generous ceiling, not a real cap.
+    const habitsQuery = db.collection("habits").where("userId", "==", uid).limit(50);
 
     try {
       const outcome = await db.runTransaction(async (tx) => {
@@ -121,6 +132,23 @@ export const revenueCatWebhook = onRequest(
         const nowIso = new Date().toISOString();
         const trackingUpdate = eventTimestampMs !== undefined ? { lastRevenueCatEventAtMs: eventTimestampMs } : {};
 
+        // Custom-habits feature: Firestore transactions require every read
+        // to happen before any write, so this habits read -- needed by
+        // both the GRANTING and REVOKING branches below -- has to run here,
+        // ahead of the userRef update those branches make, rather than
+        // inline inside them.
+        const isTierChange = GRANTING_EVENT_TYPES.has(eventType) || REVOKING_EVENT_TYPES.has(eventType);
+        const habitChanges = isTierChange
+          ? computeActiveStateChanges(
+              (await tx.get(habitsQuery)).docs.map((d) => ({
+                id: d.id,
+                createdAt: typeof d.data().createdAt === "string" ? d.data().createdAt : "",
+                active: d.data().active !== false,
+              })),
+              GRANTING_EVENT_TYPES.has(eventType)
+            )
+          : [];
+
         if (GRANTING_EVENT_TYPES.has(eventType)) {
           const expirationMs = event.expiration_at_ms;
           tx.update(userRef, {
@@ -134,6 +162,13 @@ export const revenueCatWebhook = onRequest(
             updatedAt: nowIso,
             ...trackingUpdate,
           });
+          // Reactivate any habit frozen by a previous lapse -- create-time
+          // enforcement never lets a user accumulate more than
+          // MAX_HABITS_PREMIUM habits in the first place, so premium status
+          // always means every existing habit fits.
+          for (const change of habitChanges) {
+            tx.update(db.collection("habits").doc(change.id), { active: change.active });
+          }
         } else if (CANCELLING_EVENT_TYPES.has(eventType)) {
           const expirationMs = event.expiration_at_ms;
           tx.update(userRef, {
@@ -151,6 +186,16 @@ export const revenueCatWebhook = onRequest(
             updatedAt: nowIso,
             ...trackingUpdate,
           });
+          // Freeze every habit beyond the free-tier limit, keeping the
+          // oldest (by createdAt) active -- see domain/habits.ts's own
+          // comment for why oldest-first. Frozen habits stay read-only
+          // (firestore.rules' `update` requires active==true, and
+          // completeHabitAction.ts independently rejects them) until this
+          // same reactivation runs again on a future GRANTING event, or the
+          // user deletes enough of them to fit the free limit themselves.
+          for (const change of habitChanges) {
+            tx.update(db.collection("habits").doc(change.id), { active: change.active });
+          }
         }
 
         if (eventRef) {
