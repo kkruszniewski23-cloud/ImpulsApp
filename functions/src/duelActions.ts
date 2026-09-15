@@ -2,7 +2,7 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
 import { db, isAdminUser } from "./admin";
 import { applyXpDelta, toTotalXp } from "./domain/xp";
-import { initLogs, evaluateDuel, DailyLog, DuelPhase, DailyStatus } from "./domain/duel";
+import { initLogs, evaluateDuel, DailyLog, DuelPhase, DailyStatus, maxActiveDuelsForTier, isNonTerminalDuelStatus } from "./domain/duel";
 
 /**
  * Every action here runs inside a Firestore transaction and re-checks the
@@ -123,14 +123,27 @@ export const createDuel = onCall(async (request) => {
   // person who blocked them straight through this callable.
   const blockRefA = db.collection("blocked_users").doc(`block_${uid}_${opponentId}`);
   const blockRefB = db.collection("blocked_users").doc(`block_${opponentId}_${uid}`);
+  // Monetization: how many duels a caller may have open at once (any status
+  // other than "completed" -- see domain/duel.ts) differs by plan. Two
+  // separate equality queries, not one -- Firestore can't OR player1Id==uid
+  // with player2Id==uid in a single query -- mirroring deleteUserAccount.ts's
+  // own "duels involving this uid" lookup. limit(50) is a defensive bound
+  // (matches firestore.rules' own list-query cap elsewhere); the actual
+  // tier limits below are at most 5, so this comfortably covers any real
+  // account.
+  const MAX_DUELS_TO_SCAN = 50;
+  const asPlayer1Query = db.collection("duels").where("player1Id", "==", uid).limit(MAX_DUELS_TO_SCAN);
+  const asPlayer2Query = db.collection("duels").where("player2Id", "==", uid).limit(MAX_DUELS_TO_SCAN);
 
   const result = await db.runTransaction(async (tx) => {
-    const [{ ref: p1Ref, data: p1 }, { data: p2 }, limitSnap, blockSnapA, blockSnapB] = await Promise.all([
+    const [{ ref: p1Ref, data: p1 }, { data: p2 }, limitSnap, blockSnapA, blockSnapB, asPlayer1Snap, asPlayer2Snap] = await Promise.all([
       getUserOrThrow(tx, uid),
       getUserOrThrow(tx, opponentId),
       tx.get(limitRef),
       tx.get(blockRefA),
       tx.get(blockRefB),
+      tx.get(asPlayer1Query),
+      tx.get(asPlayer2Query),
     ]);
 
     if (blockSnapA.exists || blockSnapB.exists) {
@@ -140,6 +153,20 @@ export const createDuel = onCall(async (request) => {
     const lastDuelCreatedAt = limitSnap.data()?.lastDuelCreatedAt;
     if (typeof lastDuelCreatedAt === "string" && Date.now() - new Date(lastDuelCreatedAt).getTime() < MIN_DUEL_CREATION_INTERVAL_MS) {
       throw new HttpsError("resource-exhausted", "Zbyt wiele wyzwań w krótkim czasie. Odczekaj chwilę i spróbuj ponownie.");
+    }
+
+    const activeDuelCount =
+      asPlayer1Snap.docs.filter((d) => isNonTerminalDuelStatus(d.data().status)).length +
+      asPlayer2Snap.docs.filter((d) => isNonTerminalDuelStatus(d.data().status)).length;
+    const isPremium = p1.premiumPlan === "premium";
+    const activeDuelLimit = maxActiveDuelsForTier(isPremium);
+    if (activeDuelCount >= activeDuelLimit) {
+      throw new HttpsError(
+        "resource-exhausted",
+        isPremium
+          ? `Masz już ${activeDuelLimit} otwartych pojedynków jednocześnie. Zakończ jeden z nich, aby wyzwać kogoś nowego.`
+          : `Plan darmowy pozwala mieć tylko ${activeDuelLimit} otwarty pojedynek jednocześnie. Zakończ go lub przejdź na Premium, aby wyzwać kogoś nowego.`
+      );
     }
 
     if (toTotalXp(p1.level, p1.xp) < stakeXp) {

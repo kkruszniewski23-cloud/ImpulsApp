@@ -190,6 +190,67 @@ describe("createDuel", () => {
   });
 });
 
+describe("createDuel -- concurrent-duel limit by plan (free/premium monetization)", () => {
+  it("rejects a free user's 2nd open duel while they already have 1", async () => {
+    const p1 = await seedUser({ level: 50, xp: 1000, premiumPlan: "free" });
+    const p2 = await seedUser({ level: 50, xp: 1000 });
+    const other = await seedUser({ level: 50, xp: 1000 });
+    await seedDuel({ status: "active", player1Id: p1, player2Id: other });
+
+    await expect(
+      createDuel.run(callableRequest({ opponentId: p2, challengeTitle: "X", stakeXp: 10 }, p1))
+    ).rejects.toThrow(/Plan darmowy pozwala mieć tylko 1/);
+  });
+
+  it("does not count a completed duel toward a free user's limit", async () => {
+    const p1 = await seedUser({ level: 50, xp: 1000, premiumPlan: "free" });
+    const p2 = await seedUser({ level: 50, xp: 1000 });
+    const other = await seedUser({ level: 50, xp: 1000 });
+    await seedDuel({ status: "completed", player1Id: p1, player2Id: other, winnerId: other });
+
+    const result = await createDuel.run(
+      callableRequest({ opponentId: p2, challengeTitle: "X", stakeXp: 10 }, p1)
+    );
+    expect(result.duelId).toBeTruthy();
+  });
+
+  it("counts open duels where the caller is player2, not just player1", async () => {
+    const p1 = await seedUser({ level: 50, xp: 1000, premiumPlan: "free" });
+    const p2 = await seedUser({ level: 50, xp: 1000 });
+    const other = await seedUser({ level: 50, xp: 1000 });
+    await seedDuel({ status: "pending_ultimatum", player1Id: other, player2Id: p1 });
+
+    await expect(
+      createDuel.run(callableRequest({ opponentId: p2, challengeTitle: "X", stakeXp: 10 }, p1))
+    ).rejects.toThrow(/Plan darmowy pozwala mieć tylko 1/);
+  });
+
+  it("lets a premium user create their 5th open duel when they already have 4", async () => {
+    const p1 = await seedUser({ level: 50, xp: 100000, premiumPlan: "premium" });
+    for (let i = 0; i < 4; i++) {
+      const opp = await seedUser({ level: 50, xp: 1000 });
+      await seedDuel({ status: "active", player1Id: p1, player2Id: opp });
+    }
+    const fifthOpponent = await seedUser({ level: 50, xp: 1000 });
+    const result = await createDuel.run(
+      callableRequest({ opponentId: fifthOpponent, challengeTitle: "X", stakeXp: 10 }, p1)
+    );
+    expect(result.duelId).toBeTruthy();
+  });
+
+  it("rejects a premium user's 6th open duel while they already have 5", async () => {
+    const p1 = await seedUser({ level: 50, xp: 100000, premiumPlan: "premium" });
+    for (let i = 0; i < 5; i++) {
+      const opp = await seedUser({ level: 50, xp: 1000 });
+      await seedDuel({ status: "active", player1Id: p1, player2Id: opp });
+    }
+    const sixthOpponent = await seedUser({ level: 50, xp: 1000 });
+    await expect(
+      createDuel.run(callableRequest({ opponentId: sixthOpponent, challengeTitle: "X", stakeXp: 10 }, p1))
+    ).rejects.toThrow(/Masz już 5 otwartych pojedynków/);
+  });
+});
+
 describe("resolveDuelAction -- accept/decline/cancel", () => {
   it("accept_invite debits player2 and activates the duel", async () => {
     const p1 = await seedUser();

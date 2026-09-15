@@ -1,5 +1,5 @@
 import React, { useState, useEffect, memo } from "react";
-import { Users, Trophy } from "lucide-react";
+import { Users, Trophy, Crown } from "lucide-react";
 import { auth, db } from "../firebase";
 import { collection, query, where, orderBy, limit, onSnapshot, doc, getDoc, getDocs } from "firebase/firestore";
 import { CachedImage } from "./CachedImage";
@@ -18,6 +18,7 @@ interface LeaderboardUser {
   monthlyXp?: number;
   lastXpUpdateMonth?: string;
   isBanned?: boolean;
+  isPremium?: boolean;
 }
 
 interface LeaderboardProps {
@@ -405,6 +406,7 @@ function Leaderboard({ allRegisteredUsers = [], onViewUserProfile, onOpenNotific
               u.nickname.toLowerCase().trim() === leaderUser.nickname.toLowerCase().trim()
             );
             const leaderAvatarUrl = matchedRegistered?.avatarUrl || leaderUser.avatarUrl;
+            const leaderIsPremium = !!matchedRegistered?.isPremium;
 
             return (
               <div
@@ -426,7 +428,7 @@ function Leaderboard({ allRegisteredUsers = [], onViewUserProfile, onOpenNotific
                     isMe
                       ? "bg-indigo-500 text-white border-indigo-400 shadow-md shadow-indigo-500/20"
                       : "bg-slate-900 text-slate-300 border-slate-800"
-                  }`}>
+                  } ${leaderIsPremium ? "ring-2 ring-amber-400 ring-offset-1 ring-offset-slate-950" : ""}`}>
                     {leaderAvatarUrl ? (
                       <CachedImage 
                         src={leaderAvatarUrl} 
@@ -454,6 +456,11 @@ function Leaderboard({ allRegisteredUsers = [], onViewUserProfile, onOpenNotific
                     >
                       {leaderUser.name}
                     </button>
+                    {leaderIsPremium && (
+                      <span className="shrink-0" title="Użytkownik Premium (VIP)">
+                        <Crown className="w-3 h-3 text-amber-400 fill-amber-400" />
+                      </span>
+                    )}
                     {isMe && (
                       <span className="px-1.5 py-0.5 rounded text-[8px] bg-indigo-500 text-white uppercase tracking-wider font-extrabold font-mono shrink-0">
                         TY

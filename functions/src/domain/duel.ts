@@ -12,6 +12,24 @@
 export type DailyStatus = "pending" | "submitted_for_review" | "approved" | "rejected" | "missed";
 export type DuelPhase = "ONGOING" | "SUDDEN_DEATH" | "COMPLETED";
 
+// Monetization: how many duels a user may have open (not yet `completed` --
+// pending invite, pending ultimatum, active, or disputed) at once differs by
+// plan. Duels are a viral/social loop (each one invites a friend), so this
+// only caps concurrency for the most active players rather than blocking
+// dueling outright. See createDuel's own comment for the "any non-completed
+// duel counts" definition -- kept here so it's the one place both createDuel
+// and its tests agree on what "active" means for this limit.
+export const MAX_ACTIVE_DUELS_FREE = 1;
+export const MAX_ACTIVE_DUELS_PREMIUM = 5;
+
+export function maxActiveDuelsForTier(isPremium: boolean): number {
+  return isPremium ? MAX_ACTIVE_DUELS_PREMIUM : MAX_ACTIVE_DUELS_FREE;
+}
+
+export function isNonTerminalDuelStatus(status: unknown): boolean {
+  return status !== "completed";
+}
+
 export interface DailyLog {
   dayNumber: number;
   status: DailyStatus;

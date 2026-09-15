@@ -2,7 +2,7 @@ import React, { useState, useEffect, memo } from "react";
 import { collection, query, where, orderBy, limit, onSnapshot } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import { UserPreferences, UserStats } from "../types";
-import { ArrowUpCircle, ArrowDownCircle, Sparkles, HelpCircle, Clock, Users } from "lucide-react";
+import { ArrowUpCircle, ArrowDownCircle, Sparkles, HelpCircle, Clock, Users, Crown } from "lucide-react";
 import { motion } from "motion/react";
 
 interface LeagueUser {
@@ -16,6 +16,7 @@ interface LeagueUser {
   leagueTier: string;
   leagueGroupId: string;
   isBanned?: boolean;
+  isPremium?: boolean;
 }
 
 interface LeagueScreenProps {
@@ -29,6 +30,11 @@ interface LeagueScreenProps {
   // caveat: only the caller's own outgoing blocks, never the current user's
   // own row.
   blockedUserIds?: string[];
+  // Monetization: Crown badge + avatar ring for premium group members (same
+  // treatment as Leaderboard.tsx/Community.tsx). Passed separately from
+  // `user` -- premiumPlan lives in its own top-level App.tsx state, not on
+  // UserPreferences.
+  isPremium?: boolean;
 }
 
 const TIER_META: Record<string, { name: string; gradient: string; border: string; bg: string; icon: string; text: string }> = {
@@ -74,7 +80,7 @@ const TIER_META: Record<string, { name: string; gradient: string; border: string
   }
 };
 
-function LeagueScreen({ user, stats: _stats, onUpdateUserStats: _onUpdateUserStats, onOpenNotifications: _onOpenNotifications, blockedUserIds = [] }: LeagueScreenProps) {
+function LeagueScreen({ user, stats: _stats, onUpdateUserStats: _onUpdateUserStats, onOpenNotifications: _onOpenNotifications, blockedUserIds = [], isPremium: currentUserIsPremium = false }: LeagueScreenProps) {
   const [leagueUsers, setLeagueUsers] = useState<LeagueUser[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [countdownStr, setCountdownStr] = useState<string>("");
@@ -208,6 +214,7 @@ function LeagueScreen({ user, stats: _stats, onUpdateUserStats: _onUpdateUserSta
             leagueTier: data.leagueTier || myTier,
             leagueGroupId: data.leagueGroupId || myGroupId,
             isBanned: data.isBanned || false,
+            isPremium: data.premiumPlan === "premium",
           });
         });
 
@@ -232,6 +239,7 @@ function LeagueScreen({ user, stats: _stats, onUpdateUserStats: _onUpdateUserSta
             weeklyXp: myWeeklyXp,
             leagueTier: myTier,
             leagueGroupId: myGroupId,
+            isPremium: currentUserIsPremium,
           });
         }
 
@@ -275,6 +283,7 @@ function LeagueScreen({ user, stats: _stats, onUpdateUserStats: _onUpdateUserSta
                 leagueTier: data.leagueTier || myTier,
                 leagueGroupId: data.leagueGroupId || myGroupId,
                 isBanned: data.isBanned || false,
+                isPremium: data.premiumPlan === "premium",
               });
             });
             // No .slice(0, 30) here either (independent audit round 8) --
@@ -533,10 +542,10 @@ function LeagueScreen({ user, stats: _stats, onUpdateUserStats: _onUpdateUserSta
                     {/* Avatar Bubble */}
                     <div className="shrink-0 relative">
                       <div className={`w-10 h-10 rounded-full font-bold border flex items-center justify-center text-xs overflow-hidden ${
-                        isMe 
-                          ? "bg-indigo-500 text-white border-indigo-400" 
+                        isMe
+                          ? "bg-indigo-500 text-white border-indigo-400"
                           : "bg-slate-900 text-slate-400 border-slate-800"
-                      }`}>
+                      } ${leagueUser.isPremium ? "ring-2 ring-amber-400 ring-offset-1 ring-offset-slate-950" : ""}`}>
                         {avatarSource && !avatarErrors[leagueUser.id] ? (
                           <img
                             src={avatarSource}
@@ -564,6 +573,11 @@ function LeagueScreen({ user, stats: _stats, onUpdateUserStats: _onUpdateUserSta
                         <span className={`text-xs font-black truncate ${isMe ? "text-indigo-300" : "text-slate-100"}`}>
                           {leagueUser.name}
                         </span>
+                        {leagueUser.isPremium && (
+                          <span className="shrink-0" title="Użytkownik Premium (VIP)">
+                            <Crown className="w-3 h-3 text-amber-400 fill-amber-400" />
+                          </span>
+                        )}
                         {isMe && (
                           <span className="px-1.5 py-0.2 rounded text-[8px] bg-indigo-500 text-white font-mono font-extrabold uppercase shrink-0">
                             TY

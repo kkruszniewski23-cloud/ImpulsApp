@@ -128,6 +128,60 @@ describe("completeChallenge -- rest day is only cleared when actually used (inde
   });
 });
 
+describe("completeChallenge -- availableRestDays capped by plan (free/premium monetization)", () => {
+  it("caps a free user's newly earned rest day at MAX_REST_DAYS_FREE (1)", async () => {
+    const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const uid = await seedUser({
+      streak: 29,
+      lastCompletedAt: yesterday,
+      availableRestDays: 1, // already at the free cap from an earlier milestone
+      premiumPlan: "free",
+      currentChallenge: { id: "ch-1", title: "Test", xp: 50, category: "Ogólne", completed: false },
+    });
+
+    await completeChallenge.run(callableRequest({ challengeId: "ch-1" }, uid));
+
+    const after = (await db.collection("users").doc(uid).get()).data()!;
+    expect(after.streak).toBe(30); // milestone genuinely hit
+    expect(after.availableRestDays).toBe(1); // but the extra reward is capped away
+  });
+
+  it("lets a premium user's newly earned rest day grow past the free cap, up to MAX_REST_DAYS_PREMIUM (4)", async () => {
+    const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const uid = await seedUser({
+      streak: 29,
+      lastCompletedAt: yesterday,
+      availableRestDays: 1,
+      premiumPlan: "premium",
+      currentChallenge: { id: "ch-1", title: "Test", xp: 50, category: "Ogólne", completed: false },
+    });
+
+    await completeChallenge.run(callableRequest({ challengeId: "ch-1" }, uid));
+
+    const after = (await db.collection("users").doc(uid).get()).data()!;
+    expect(after.streak).toBe(30);
+    expect(after.availableRestDays).toBe(2); // grew by the earned +1, well under the premium cap
+  });
+
+  it("never claws back a stockpile already above the free cap (e.g. after a premium lapse)", async () => {
+    const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const uid = await seedUser({
+      streak: 29,
+      lastCompletedAt: yesterday,
+      availableRestDays: 4, // leftover from when this account was premium
+      premiumPlan: "free", // lapsed since
+      currentChallenge: { id: "ch-1", title: "Test", xp: 50, category: "Ogólne", completed: false },
+    });
+
+    await completeChallenge.run(callableRequest({ challengeId: "ch-1" }, uid));
+
+    const after = (await db.collection("users").doc(uid).get()).data()!;
+    expect(after.streak).toBe(30);
+    // Still capped from growing further, but the existing balance survives.
+    expect(after.availableRestDays).toBe(4);
+  });
+});
+
 describe("completeChallenge -- posts now carry `audience` (runda 10 audytu, HIGH: friends-tier posts were invisible to actual friends)", () => {
   it("sets audience to an empty array for a public post (matches App.tsx's handleAddPost)", async () => {
     const uid = await seedUser({

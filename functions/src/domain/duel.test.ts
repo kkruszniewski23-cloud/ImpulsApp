@@ -1,5 +1,13 @@
 import { describe, it, expect } from "vitest";
-import { initLogs, evaluateDuel, DailyLog } from "./duel";
+import {
+  initLogs,
+  evaluateDuel,
+  DailyLog,
+  maxActiveDuelsForTier,
+  isNonTerminalDuelStatus,
+  MAX_ACTIVE_DUELS_FREE,
+  MAX_ACTIVE_DUELS_PREMIUM,
+} from "./duel";
 
 const P1 = "player-1";
 const P2 = "player-2";
@@ -95,6 +103,26 @@ describe("evaluateDuel -- SUDDEN_DEATH phase resolution (audit F2 area)", () => 
     expect(result.isDuelFinished).toBe(false);
     expect(result.nextPhase).toBe("SUDDEN_DEATH");
     expect(result.nextCurrentDay).toBe(5);
+  });
+});
+
+describe("maxActiveDuelsForTier", () => {
+  it("returns 1 for free, 5 for premium", () => {
+    expect(maxActiveDuelsForTier(false)).toBe(MAX_ACTIVE_DUELS_FREE);
+    expect(maxActiveDuelsForTier(true)).toBe(MAX_ACTIVE_DUELS_PREMIUM);
+  });
+});
+
+describe("isNonTerminalDuelStatus", () => {
+  it("treats every status except 'completed' as still counting toward the limit", () => {
+    expect(isNonTerminalDuelStatus("pending")).toBe(true);
+    expect(isNonTerminalDuelStatus("pending_ultimatum")).toBe(true);
+    expect(isNonTerminalDuelStatus("active")).toBe(true);
+    expect(isNonTerminalDuelStatus("disputed")).toBe(true);
+  });
+
+  it("excludes 'completed'", () => {
+    expect(isNonTerminalDuelStatus("completed")).toBe(false);
   });
 });
 

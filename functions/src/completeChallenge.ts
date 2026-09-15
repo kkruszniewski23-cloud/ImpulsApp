@@ -13,6 +13,7 @@ import {
   getWarsawDayKey,
   isGoldenDayForUser,
 } from "./domain/xp";
+import { clampRestDays } from "./domain/restDays";
 
 interface CompleteChallengeRequest {
   challengeId: string;
@@ -254,10 +255,18 @@ export const completeChallenge = onCall(async (request) => {
     const weekKey = getWeekKey(now);
     const weekly = applyPeriodRollover(u.weeklyXp || 0, u.lastXpUpdateWeek, weekKey, totalAwardedXP);
 
-    // 5. Rest-day reward: +1 every 30-day streak milestone.
+    // 5. Rest-day reward: +1 every 30-day streak milestone, capped by plan
+    // (free: MAX_REST_DAYS_FREE, premium: MAX_REST_DAYS_PREMIUM -- see
+    // domain/restDays.ts). The clamp only ever holds a stockpile back from
+    // growing further; it never reduces an existing balance that's already
+    // above the cap (e.g. a premium user who lapses to free keeps what they
+    // already had until they spend it down, same "never claw back" spirit
+    // as the habits-freeze logic in revenueCatWebhook.ts).
     const currentRestDays = u.availableRestDays !== undefined ? u.availableRestDays : 1;
     const earnedRestDay = newStreak % 30 === 0 && newStreak > (u.streak || 0);
-    const newRestDays = earnedRestDay ? currentRestDays + 1 : currentRestDays;
+    const newRestDays = earnedRestDay
+      ? Math.max(currentRestDays, clampRestDays(currentRestDays + 1, isPremium))
+      : currentRestDays;
 
     const nowIso = now.toISOString();
     // Overwrite with the server-computed values so what's stored/returned
