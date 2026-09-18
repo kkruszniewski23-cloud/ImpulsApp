@@ -850,10 +850,27 @@ export const adminResolveDuel = onCall({ maxInstances: MAX_CALL_INSTANCES }, asy
         // played again -- a permanently stuck zombie duel. Only reset when
         // genuinely needed (a disputed/cancelled duel's phase was never
         // "COMPLETED" to begin with, so this is a no-op for that path).
+        //
+        // Security/perf audit (2026-09-18): a duel restored from
+        // status:"completed" (natural finish, surrender, a prior
+        // resolve_winner, or a prior cancel_with_refund) had ALREADY paid
+        // out its xpPool/stakes once -- restoring it to "active" without
+        // touching those fields let a second surrender/resolve_winner/
+        // cancel_with_refund pay the exact same amount out again, XP
+        // created from nothing. A duel restored from status:"disputed"
+        // never went through any of those payout paths (report_dispute only
+        // fires from "active"/"pending_ultimatum"), so its pool is
+        // genuinely still at stake and must NOT be touched. Zeroing the
+        // payout-capable fields only on the "was completed" branch closes
+        // the double-payout hole while still letting a previously-completed
+        // duel become playable again (the actual, tested purpose of this
+        // action) with nothing left to pay out a second time.
+        const wasCompleted = duel.status === "completed";
         tx.update(duelRef, {
           status: "active",
           updatedAt: nowIso,
           ...(duel.phase === "COMPLETED" ? { phase: "ONGOING" } : {}),
+          ...(wasCompleted ? { xpPool: 0, player1XpBet: 0, player2XpBet: 0, proposedAddedXp: 0 } : {}),
         });
         return { message: "Pojedynek został przywrócony do statusu aktywnego." };
       }

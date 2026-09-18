@@ -252,8 +252,14 @@ export const revenueCatWebhook = onRequest(
         return;
       }
       if (outcome === "unknown-user") {
-        logger.warn(`RevenueCat webhook: no users/${uid} document for event ${eventType}.`);
-        res.status(200).send("ignored: unknown user");
+        logger.warn(`RevenueCat webhook: no users/${uid} document for event ${eventType}, requesting retry.`);
+        // 503 (not 200) so RevenueCat's own retry schedule redelivers this
+        // event once profile creation has had time to finish -- see the
+        // "unknown-user" comment above for why answering 200 here silently
+        // lost a purchase that raced account creation (independent review,
+        // this exact regression was caught twice before this fix actually
+        // landed: 2026-09-18).
+        res.status(503).send("retry: user profile not yet created");
         return;
       }
       if (!GRANTING_EVENT_TYPES.has(eventType) && !CANCELLING_EVENT_TYPES.has(eventType) && !REVOKING_EVENT_TYPES.has(eventType)) {

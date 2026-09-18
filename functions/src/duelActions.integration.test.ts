@@ -1070,6 +1070,34 @@ describe("adminResolveDuel", () => {
     ).rejects.toThrow(/już aktywny/);
   });
 
+  it("security/perf audit (2026-09-18) -- restoring a duel that already paid out via resolve_winner zeroes the pool, so a second resolution can't double-pay", async () => {
+    const p1 = await seedUser({ level: 1, xp: 0 });
+    const p2 = await seedUser({ level: 1, xp: 0 });
+    const duel = await seedDuel({ status: "disputed", player1Id: p1, player1Name: "P1", player2Id: p2, player2Name: "P2", xpPool: 300 });
+
+    await adminResolveDuel.run(
+      callableRequest({ duelId: duel.id, action: "resolve_winner" as const, winnerId: p1 }, "admin-uid", ADMIN_EMAIL)
+    );
+    const p1AfterFirstPayout = (await getUser(p1))!;
+    expect(toTotalXp(p1AfterFirstPayout.level, p1AfterFirstPayout.xp)).toBe(300);
+
+    await adminResolveDuel.run(
+      callableRequest({ duelId: duel.id, action: "restore_to_active" as const }, "admin-uid", ADMIN_EMAIL)
+    );
+    const restored = await getDuel(duel.id);
+    expect(restored?.status).toBe("active");
+    expect(restored?.xpPool).toBe(0);
+
+    // A second resolution on the "restored" duel must not pay out again --
+    // before this fix, this would have credited p1 another 300 XP from a
+    // pool that was already paid out once.
+    await adminResolveDuel.run(
+      callableRequest({ duelId: duel.id, action: "resolve_winner" as const, winnerId: p1 }, "admin-uid", ADMIN_EMAIL)
+    );
+    const p1AfterSecondAttempt = (await getUser(p1))!;
+    expect(toTotalXp(p1AfterSecondAttempt.level, p1AfterSecondAttempt.xp)).toBe(300); // unchanged
+  });
+
   it("independent review, 6th audit round -- restore_to_active resets phase off COMPLETED, so a naturally-finished duel isn't a permanent zombie", async () => {
     const p1 = await seedUser({ level: 1, xp: 0 });
     const p2 = await seedUser({ level: 1, xp: 0 });

@@ -177,3 +177,21 @@ describe("revenueCatWebhook -- custom-habits unfreeze on upgrade (INITIAL_PURCHA
     expect(user.subscriptionCancelled).toBe(true);
   });
 });
+
+describe("revenueCatWebhook -- unknown-user outcome must be retryable, not silently accepted", () => {
+  // Security/perf audit (2026-09-18): a purchase whose webhook event lands
+  // before this user's Firestore profile finishes being created must NOT be
+  // answered with 2xx -- that tells RevenueCat "delivered, don't retry",
+  // permanently losing the GRANTING event (the only place premiumPlan is
+  // ever written). This exact regression was fixed as a comment-only change
+  // once already (the response code itself was left untouched) and caught
+  // again by an independent audit before landing for real -- this test
+  // exists so a third regression fails CI instead of shipping silently.
+  it("answers a non-2xx status for an event whose users/{uid} document doesn't exist yet", async () => {
+    const uid = freshId("nonexistent-user");
+    const result = await fireWebhook({
+      event: { id: freshId("evt"), type: "INITIAL_PURCHASE", app_user_id: uid, entitlement_ids: ["Impuls App Pro"], product_id: "premium_monthly" },
+    });
+    expect(result.status).toBeGreaterThanOrEqual(500);
+  });
+});
