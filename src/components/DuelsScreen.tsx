@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { db, auth, functions, OperationType, handleFirestoreError } from "../firebase";
 import { httpsCallable } from "firebase/functions";
+import { useOnlineStatus } from "../hooks/useOnlineStatus";
 import { feedback } from "../utils/feedbackUtils";
 import CreateDuelModal from "./CreateDuelModal";
 import ActiveDuelScreen from "./ActiveDuelScreen";
@@ -248,6 +249,21 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
   // arbitrary pool directly). userXp pre-checks stay as instant client-side
   // feedback; the function re-checks authoritatively regardless.
   const callDuelAction = httpsCallable(functions, "resolveDuelAction");
+  const isOnline = useOnlineStatus();
+
+  // Security/perf audit (2026-09-18, round 13): fail fast instead of letting
+  // a duel action hang for ~70s before the SDK's default timeout surfaces a
+  // generic error -- see useOnlineStatus's own comment for why this is
+  // best-effort, not authoritative. Every handler below already funnels
+  // through callDuelAction and already catches on `error?.message`, so
+  // throwing a shaped error here surfaces the right text through each
+  // existing catch block without touching them individually.
+  const callDuelActionGuarded = (data: unknown): ReturnType<typeof callDuelAction> => {
+    if (!isOnline) {
+      return Promise.reject({ message: "Brak połączenia z internetem. Sprawdź sieć i spróbuj ponownie." });
+    }
+    return callDuelAction(data);
+  };
 
   const handleRaiseStake = async (duelId: string, addedXp: number, customReward: string) => {
     if (!auth.currentUser) return;
@@ -258,7 +274,7 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
     }
 
     try {
-      const response: any = await callDuelAction({ duelId, action: "raise_stake", addedXp, customReward });
+      const response: any = await callDuelActionGuarded({ duelId, action: "raise_stake", addedXp, customReward });
       feedback.medium();
       feedback.playNotify();
       onOpenNotifications(`🚀 ${response.data?.message || "Podbiłeś stawkę!"}`);
@@ -279,7 +295,7 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
     }
 
     try {
-      const response: any = await callDuelAction({ duelId, action: "accept_ultimatum" });
+      const response: any = await callDuelActionGuarded({ duelId, action: "accept_ultimatum" });
       feedback.success();
       feedback.playSuccess();
       onOpenNotifications(`⚔️ ${response.data?.message || "Zaakceptowałeś ultimatum!"}`);
@@ -292,7 +308,7 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
     if (!auth.currentUser) return;
 
     try {
-      const response: any = await callDuelAction({ duelId, action: "surrender" });
+      const response: any = await callDuelActionGuarded({ duelId, action: "surrender" });
       feedback.warning();
       feedback.playWarning();
       onOpenNotifications(`🏳️ ${response.data?.message || "Poddałeś pojedynek."}`);
@@ -305,7 +321,7 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
     if (!auth.currentUser) return;
 
     try {
-      const response: any = await callDuelAction({ duelId, action: "report_dispute", reason });
+      const response: any = await callDuelActionGuarded({ duelId, action: "report_dispute", reason });
       feedback.warning();
       feedback.playWarning();
       onOpenNotifications(`⚖️ ${response.data?.message || "Zgłoszono spór."}`);
@@ -351,7 +367,7 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
     }
 
     try {
-      const response: any = await callDuelAction({ duelId, action: "accept_invite" });
+      const response: any = await callDuelActionGuarded({ duelId, action: "accept_invite" });
       feedback.success();
       feedback.playSuccess();
       onOpenNotifications(`⚔️ ${response.data?.message || "Zaakceptowałeś pojedynek!"}`);
@@ -364,7 +380,7 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
     if (!auth.currentUser) return;
 
     try {
-      const response: any = await callDuelAction({ duelId, action: "decline_invite" });
+      const response: any = await callDuelActionGuarded({ duelId, action: "decline_invite" });
       feedback.warning();
       feedback.playWarning();
       onOpenNotifications(`❌ ${response.data?.message || "Odrzuciłeś wyzwanie."}`);
@@ -377,7 +393,7 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
     if (!auth.currentUser) return;
 
     try {
-      const response: any = await callDuelAction({ duelId, action: "cancel" });
+      const response: any = await callDuelActionGuarded({ duelId, action: "cancel" });
       feedback.warning();
       feedback.playWarning();
       onOpenNotifications(`✅ ${response.data?.message || "Anulowano wyzwanie."}`);

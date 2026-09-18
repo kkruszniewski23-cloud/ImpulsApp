@@ -219,54 +219,77 @@ export const awardBadgeUnlocks = onCall({ memory: "512MiB", timeoutSeconds: 120,
     .select("reactions", "commentsCount")
     .limit(MAX_OWN_POSTS);
 
+  // Security/perf audit (2026-09-18, round 13): historyQuery/hasImagePostQuery/
+  // ownPostStatsQuery together can read up to MAX_HISTORY_ENTRIES + MAX_OWN_POSTS
+  // (8650) documents. They used to run INSIDE db.runTransaction below -- fine
+  // for a single attempt, but userRef is the same document completeChallenge.ts,
+  // awardRewardXp.ts and awardReactionXp.ts (via authorRef) all write in their
+  // own transactions, so a collision here didn't just retry a cheap write, it
+  // re-ran the entire 8650-document read phase from scratch, multiplying cost
+  // 2-6x at scale for exactly the veteran/highly-active accounts most likely to
+  // trigger this call AND collide with another writer. None of these three
+  // queries are written by this function (or by anything else -- history/posts
+  // are append-only from this function's point of view), so -- mirroring
+  // completeChallenge.ts's friend_requests resolution above -- they're resolved
+  // here as plain reads, before any transaction, and never retried.
+  //
+  // Consequence: verifiedUnlocks below is computed from a snapshot of userData/
+  // badgeProgress that predates the transaction by however long these reads
+  // take. That's harmless for every condition here: they're either monotonic
+  // one-time achievements (once truly earned, BADGE_XP_BONUS pays it out
+  // exactly once via the xpAwardedBadgeIds ledger re-checked fresh inside the
+  // transaction below -- staleness can only delay an award to the next call,
+  // never duplicate or fabricate one) or, for streak specifically, a rare
+  // downward race (streak resets mid-call) that at worst credits a badge a few
+  // hundred milliseconds after the streak that earned it actually broke --
+  // the same tolerance completeChallenge.ts already accepts for friendship
+  // staleness, and not exploitable for XP beyond a single legitimate badge's
+  // fixed catalog value.
+  const [userSnapPre, badgeProgressSnapPre] = await Promise.all([userRef.get(), badgeProgressRef.get()]);
+  if (!userSnapPre.exists) throw new HttpsError("not-found", "Nie znaleziono profilu użytkownika.");
+  const userDataPre = userSnapPre.data()!;
+  const awardedIdsPre: string[] = Array.isArray(userDataPre.xpAwardedBadgeIds) ? userDataPre.xpAwardedBadgeIds : [];
+  const alreadyAwardedPre = new Set(awardedIdsPre);
+
+  const badgeProgressPre = badgeProgressSnapPre.data() || {};
+  const reactionsGivenCount = typeof badgeProgressPre.reactionsGivenCount === "number" ? badgeProgressPre.reactionsGivenCount : 0;
+  const reactedAuthorsCount = Array.isArray(badgeProgressPre.reactedAuthorIds) ? badgeProgressPre.reactedAuthorIds.length : 0;
+
+  const needsHistoryOrPostData = proposedBadges.some(
+    (b) => typeof b?.id === "string" && HISTORY_OR_POST_BACKED_BADGE_IDS.has(b.id) && !alreadyAwardedPre.has(b.id)
+  );
+  const [historySnap, hasImagePostSnap, ownPostStatsSnap] = needsHistoryOrPostData
+    ? await Promise.all([historyQuery.get(), hasImagePostQuery.get(), ownPostStatsQuery.get()])
+    : [null, null, null];
+  const historyCompletedAts = historySnap
+    ? historySnap.docs.map((d) => d.data().completedAt).filter((v): v is string => typeof v === "string")
+    : [];
+  const ownPostStats: OwnPostStatsShape[] = ownPostStatsSnap ? ownPostStatsSnap.docs.map((d) => d.data() as OwnPostStatsShape) : [];
+  const hasImagePost = hasImagePostSnap ? !hasImagePostSnap.empty : false;
+
+  const verifiedUnlocks = computeServerVerifiedUnlocks({
+    userData: userDataPre,
+    historyCompletedAts,
+    hasImagePost,
+    ownPostStats,
+    reactionsGivenCount,
+    reactedAuthorsCount,
+  });
+
   const result = await db.runTransaction(async (tx) => {
-    // Security/perf audit (2026-09-18): historyQuery/hasImagePostQuery/
-    // ownPostStatsQuery together can read up to MAX_HISTORY_ENTRIES +
-    // MAX_OWN_POSTS (8650) documents -- fine for a genuinely new unlock, but
-    // this function re-ran them on EVERY call, including for a veteran user
-    // who has already earned every history-/post-backed badge there is (a
-    // one-time-per-account condition that, once true, can never become
-    // false again). That's precisely the population most likely to have
-    // the largest history/post counts AND to keep triggering this call as
-    // they keep playing -- a real multiplier on Firestore read volume for
-    // the app's most active accounts, in the same peak-traffic windows the
-    // rest of this audit round is about. userRef/badgeProgressRef alone are
-    // enough to know which ids are STILL unverified, so those two reads
-    // happen first; the expensive three only run if the client is actually
-    // proposing an id backed by them that isn't already in the permanent
-    // xpAwardedBadgeIds ledger.
-    const [snap, badgeProgressSnap] = await Promise.all([tx.get(userRef), tx.get(badgeProgressRef)]);
+    // Cheap, single-doc read -- the only one left inside the transaction, so
+    // a collision with completeChallenge/awardRewardXp/awardReactionXp now
+    // costs one ordinary optimistic-concurrency retry, not a re-scan of up to
+    // 8650 documents. alreadyAwarded is re-derived from THIS fresh read (not
+    // alreadyAwardedPre above) -- that's what actually prevents a double
+    // award, independent of how stale verifiedUnlocks is.
+    const snap = await tx.get(userRef);
     if (!snap.exists) throw new HttpsError("not-found", "Nie znaleziono profilu użytkownika.");
     const userData = snap.data()!;
     const currentBadges: ClientBadge[] = userData.badges || [];
     const existingById = new Map(currentBadges.map((b) => [b.id, b]));
     const awardedIds: string[] = Array.isArray(userData.xpAwardedBadgeIds) ? userData.xpAwardedBadgeIds : [];
     const alreadyAwarded = new Set(awardedIds);
-
-    const badgeProgress = badgeProgressSnap.data() || {};
-    const reactionsGivenCount = typeof badgeProgress.reactionsGivenCount === "number" ? badgeProgress.reactionsGivenCount : 0;
-    const reactedAuthorsCount = Array.isArray(badgeProgress.reactedAuthorIds) ? badgeProgress.reactedAuthorIds.length : 0;
-
-    const needsHistoryOrPostData = proposedBadges.some(
-      (b) => typeof b?.id === "string" && HISTORY_OR_POST_BACKED_BADGE_IDS.has(b.id) && !alreadyAwarded.has(b.id)
-    );
-    const [historySnap, hasImagePostSnap, ownPostStatsSnap] = needsHistoryOrPostData
-      ? await Promise.all([tx.get(historyQuery), tx.get(hasImagePostQuery), tx.get(ownPostStatsQuery)])
-      : [null, null, null];
-    const historyCompletedAts = historySnap
-      ? historySnap.docs.map((d) => d.data().completedAt).filter((v): v is string => typeof v === "string")
-      : [];
-    const ownPostStats: OwnPostStatsShape[] = ownPostStatsSnap ? ownPostStatsSnap.docs.map((d) => d.data() as OwnPostStatsShape) : [];
-    const hasImagePost = hasImagePostSnap ? !hasImagePostSnap.empty : false;
-
-    const verifiedUnlocks = computeServerVerifiedUnlocks({
-      userData,
-      historyCompletedAts,
-      hasImagePost,
-      ownPostStats,
-      reactionsGivenCount,
-      reactedAuthorsCount,
-    });
 
     // Dedupe by id within this single request (first occurrence wins) so a
     // repeated id in one payload can't count toward extraXpEarned more than

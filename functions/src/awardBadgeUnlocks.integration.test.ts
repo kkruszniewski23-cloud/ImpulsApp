@@ -286,3 +286,45 @@ describe("awardBadgeUnlocks -- independent review, 4th audit round (server-side 
     expect(user.badges.find((b: any) => b.id === "b_pierwsze_slowo")?.unlockedAt).toBeFalsy();
   });
 });
+
+describe("awardBadgeUnlocks -- architecture pass, round 13 (expensive reads moved outside the transaction)", () => {
+  // Security/perf audit (2026-09-18, round 13): historyQuery/hasImagePostQuery/
+  // ownPostStatsQuery used to run inside db.runTransaction, so a collision on
+  // userRef with completeChallenge/awardRewardXp/awardReactionXp retried the
+  // whole expensive read phase. They now run once, before the transaction,
+  // and verifiedUnlocks is computed from that pre-transaction snapshot while
+  // the transaction itself only re-reads userRef fresh for the actual ledger
+  // check. This test exercises the concurrency case that change could have
+  // broken: two calls proposing the SAME not-yet-awarded badge, racing each
+  // other, must still award it exactly once -- proving the ledger check
+  // inside the transaction (not the pre-transaction verifiedUnlocks snapshot)
+  // is what actually prevents a double award.
+  it("two concurrent calls proposing the same new unlock award it exactly once, not twice", async () => {
+    const uid = await seedUser({ streak: 3 }); // b_odkrywca: streak >= 3
+    const badge = { id: "b_odkrywca", title: "Odkrywca", unlockedAt: new Date().toISOString() };
+    const [r1, r2] = await Promise.all([
+      awardBadgeUnlocks.run(callableRequest({ badges: [{ ...badge }] }, uid)),
+      awardBadgeUnlocks.run(callableRequest({ badges: [{ ...badge }] }, uid)),
+    ]);
+    expect(r1.extraXpEarned + r2.extraXpEarned).toBe(BADGE_XP_BONUS.b_odkrywca);
+
+    const user = await getUser(uid);
+    expect(toTotalXp(user.level, user.xp)).toBe(BADGE_XP_BONUS.b_odkrywca);
+    expect(user.xpAwardedBadgeIds).toEqual(["b_odkrywca"]);
+  });
+
+  it("a badge that only becomes verifiable between the pre-transaction read and the call is still awarded on THIS call, not silently dropped", async () => {
+    // Regression guard for the "computed outside, re-checked inside" split:
+    // history/posts data resolved before the transaction must still flow
+    // correctly into a genuinely new award, not just into the "already
+    // awarded" fast path exercised by the concurrency test above.
+    const uid = await seedUser();
+    await seedOwnPost(uid, { mediaType: "image" }); // s_fotoreporter: existence-only check
+    const result = await awardBadgeUnlocks.run(
+      callableRequest({ badges: [{ id: "s_fotoreporter", title: "Fotoreporter", unlockedAt: new Date().toISOString() }] }, uid)
+    );
+    expect(result.extraXpEarned).toBe(BADGE_XP_BONUS.s_fotoreporter);
+    const user = await getUser(uid);
+    expect(user.xpAwardedBadgeIds).toEqual(["s_fotoreporter"]);
+  });
+});

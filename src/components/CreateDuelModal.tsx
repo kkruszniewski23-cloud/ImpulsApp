@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { db, auth, functions, OperationType, handleFirestoreError } from "../firebase";
 import { httpsCallable } from "firebase/functions";
+import { useOnlineStatus } from "../hooks/useOnlineStatus";
 import { feedback } from "../utils/feedbackUtils";
 import Modal from "./Modal";
 import DuelAvatar from "./DuelAvatar";
@@ -44,6 +45,7 @@ export default function CreateDuelModal({
   const [durationDays, setDurationDays] = useState<1 | 7 | 30>(1);
   const [verificationType, setVerificationType] = useState<'photo' | 'note' | 'honor'>('photo');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const isOnline = useOnlineStatus();
 
   // Friends and Users Search State
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -215,6 +217,16 @@ export default function CreateDuelModal({
     // Cloud Function now does both in one transaction.
     if (currentUserXp < newDuelXpStake) {
       onOpenNotifications("❌ Masz za mało XP, by założyć się o tyle punktów!");
+      return;
+    }
+
+    // Security/perf audit (2026-09-18, round 13): fail fast instead of
+    // letting the opponent lookup + createDuel call hang for ~70s before the
+    // SDK's default timeout surfaces a generic error -- see
+    // useOnlineStatus's own comment for why this is best-effort, not
+    // authoritative.
+    if (!isOnline) {
+      onOpenNotifications("Brak połączenia z internetem. Sprawdź sieć i spróbuj ponownie.");
       return;
     }
 

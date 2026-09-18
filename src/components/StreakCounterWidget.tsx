@@ -4,6 +4,7 @@ import { motion } from "motion/react";
 import { UserStats } from "../types";
 import { functions } from "../firebase";
 import { httpsCallable } from "firebase/functions";
+import { useOnlineStatus } from "../hooks/useOnlineStatus";
 
 interface StreakCounterWidgetProps {
   stats: UserStats;
@@ -21,6 +22,7 @@ export default function StreakCounterWidget({
   const availableRestDays = stats.availableRestDays !== undefined ? stats.availableRestDays : 1;
   const isRestDayActive = !!stats.isRestDayActive;
   const [isActivating, setIsActivating] = useState(false);
+  const isOnline = useOnlineStatus();
 
   // audit (post-merge review, finding #3): this used to write
   // {availableRestDays: availableRestDays - 1, isRestDayActive: true,
@@ -33,6 +35,14 @@ export default function StreakCounterWidget({
   // its authoritative result into local state via onUpdateStats.
   const handleActivateRestDay = async () => {
     if (isActivating) return;
+    // Security/perf audit (2026-09-18, round 13): this component fires its
+    // own httpsCallable but round 12's isOnline check only ever lived in
+    // App.tsx -- fail fast here too instead of letting the button spin for
+    // ~70s before the SDK's default timeout surfaces a generic error.
+    if (!isOnline) {
+      onOpenNotifications?.("Brak połączenia z internetem. Sprawdź sieć i spróbuj ponownie.");
+      return;
+    }
     setIsActivating(true);
     try {
       const callActivateRestDay = httpsCallable(functions, "activateRestDay");

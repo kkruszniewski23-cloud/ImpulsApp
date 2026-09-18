@@ -4,6 +4,7 @@ import { Challenge, SmartGoal, RewardXpReason, RewardXpProof } from "../types";
 import { feedback } from "../utils/feedbackUtils";
 import { functions } from "../firebase";
 import { httpsCallable } from "firebase/functions";
+import { useOnlineStatus } from "../hooks/useOnlineStatus";
 import FocusModeScreen from "./FocusModeScreen";
 import { 
   Play, 
@@ -111,6 +112,7 @@ export default function PomodoroTimer({
   const [isDndActive, setIsDndActive] = useState<boolean>(false);
   const [isForestActive, setIsForestActive] = useState<boolean>(false);
   const [showFocusScreen, setShowFocusScreen] = useState<boolean>(false);
+  const isOnline = useOnlineStatus();
   const [isStartingFocusSession, setIsStartingFocusSession] = useState<boolean>(false);
 
   // Server-tracked focus session for the current Forest-lock run, if any --
@@ -224,6 +226,15 @@ export default function PomodoroTimer({
       // the only case that ever unlocks a focus-gated challenge). Goal/custom
       // Forest sessions still work exactly as before, no session needed.
       if (selectedTaskType === "challenge" && currentChallenge) {
+        // Security/perf audit (2026-09-18, round 13): fail fast instead of
+        // letting the "starting session" spinner spin for ~70s before the
+        // SDK's default timeout surfaces a generic error -- see
+        // useOnlineStatus's own comment for why this is best-effort, not
+        // authoritative.
+        if (!isOnline) {
+          onOpenNotifications("Brak połączenia z internetem. Sprawdź sieć i spróbuj ponownie.");
+          return;
+        }
         setIsStartingFocusSession(true);
         try {
           const response: any = await callStartFocusSession({ challengeId: currentChallenge.id });
@@ -497,6 +508,14 @@ export default function PomodoroTimer({
         const challengeId = activeFocusChallengeIdRef.current;
         activeFocusSessionIdRef.current = null;
         activeFocusChallengeIdRef.current = null;
+        // Security/perf audit (2026-09-18, round 13): this used to be
+        // fire-and-forget with only a console.error -- a lost connection
+        // right at the end of a 25-minute session silently failed to credit
+        // focusMinutesSpent, permanently blocking any focus-gated challenge
+        // with no explanation anywhere in the UI. Still fire-and-forget (the
+        // completion celebration above already fired and shouldn't be held
+        // up by this call), but a failure now surfaces a specific, visible
+        // notification instead of vanishing into the console.
         callEndFocusSession({ sessionId })
           .then((response: any) => {
             const newSpent = response.data?.focusMinutesSpent;
@@ -506,6 +525,9 @@ export default function PomodoroTimer({
           })
           .catch((err) => {
             console.error("Failed to end focus session:", err);
+            onOpenNotifications(
+              "⚠️ Nie udało się zapisać czasu skupienia na serwerze (brak połączenia?). Wyzwania wymagające skupienia mogą nie zostać odblokowane -- spróbuj ukończyć kolejną sesję, gdy masz połączenie z internetem."
+            );
           });
       }
 

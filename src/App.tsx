@@ -36,6 +36,7 @@ import { getApiUrl, isNativeApp } from "./utils/api";
 import { revenueCatService } from "./utils/revenueCatService";
 import { isAdminUser } from "./utils/adminAccess";
 import { blockUser, unblockUser, isUserBlocked, subscribeToBlockedUserIds } from "./utils/blockService";
+import { useOnlineStatus } from "./hooks/useOnlineStatus";
 import { RevenueCatUI, PAYWALL_RESULT } from "@revenuecat/purchases-capacitor-ui";
 import { feedback } from "./utils/feedbackUtils";
 
@@ -474,17 +475,21 @@ export default function App() {
   const isPro = premiumPlan === "premium" || paymentPlan !== "none";
   const [dismissedPaywall, setDismissedPaywall] = useState<boolean>(false);
   const [trialStartDate, setTrialStartDate] = useState<string | null>(null);
-  // Security/perf audit (2026-09-18): nothing in this app previously checked
-  // connectivity at all -- an httpsCallable (completeChallenge,
-  // completeHabitAction, etc.) fired while offline just hung on the SDK's
-  // own ~70s default timeout with no feedback beyond a spinner, before
-  // finally showing a generic error. navigator.onLine/the online/offline
-  // window events aren't a perfect signal (a captive portal or a flaky
-  // connection can report "online" while requests still fail), so this is
-  // used only as a fast, honest "definitely offline" short-circuit for an
-  // immediate, specific message -- a real request is still attempted and
-  // still has its own error handling whenever the browser reports online.
-  const [isOnline, setIsOnline] = useState<boolean>(() => (typeof navigator === "undefined" ? true : navigator.onLine));
+  // Security/perf audit (2026-09-18, round 12): nothing in this app
+  // previously checked connectivity at all -- an httpsCallable
+  // (completeChallenge, completeHabitAction, etc.) fired while offline just
+  // hung on the SDK's own ~70s default timeout with no feedback beyond a
+  // spinner, before finally showing a generic error.
+  //
+  // audit (round 13): this used to be local state declared right here, with
+  // its own online/offline listener effect further down -- every other
+  // component that fires its own network-dependent httpsCallable (duel
+  // actions, focus sessions, onboarding, rest day activation) had no way to
+  // read it, so those calls kept hanging with no fast-fail message. Moved to
+  // a shared hook (src/hooks/useOnlineStatus.ts) that any component can call
+  // independently; see its own comment for why navigator.onLine is a
+  // best-effort, not authoritative, signal.
+  const isOnline = useOnlineStatus();
   // Tracked (synced from Firestore/RevenueCat, persisted to localStorage) but
   // not currently read anywhere -- kept for a future "member since" display
   // rather than removed, since the write side already does the real work.
@@ -709,21 +714,6 @@ export default function App() {
     window.addEventListener("keydown", handleEscapeKey);
     return () => window.removeEventListener("keydown", handleEscapeKey);
   }, [showNotificationsModal, showShareReflectionModal, showGoogleMockSelection, showLogin]);
-
-  // Security/perf audit (2026-09-18): tracks browser/WebView-reported
-  // connectivity so network-dependent actions can fail fast with a clear
-  // message instead of silently hanging on a ~70s SDK timeout. See isOnline's
-  // own declaration for why this is a best-effort signal, not a guarantee.
-  useEffect(() => {
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => setIsOnline(false);
-    window.addEventListener("online", handleOnline);
-    window.addEventListener("offline", handleOffline);
-    return () => {
-      window.removeEventListener("online", handleOnline);
-      window.removeEventListener("offline", handleOffline);
-    };
-  }, []);
 
   // Sync friendsList to localStorage (as a cache/backup) and Firestore
   useEffect(() => {
@@ -5042,12 +5032,16 @@ export default function App() {
         )}
 
         {/* Security/perf audit (2026-09-18): persistent offline indicator --
-            see isOnline's own comment for why this exists. Positioned below
-            the alertText toast above (different z-purpose: this is a
-            standing status, not a transient notification) so both can be
-            visible at once without overlapping. */}
+            see isOnline's own comment for why this exists.
+            audit (round 13): this used to share the alertText toast's exact
+            `top-6` position (differing only by z-index) -- whenever both
+            were visible at once, which happens exactly when an offline
+            guard's triggerAlert fires while this banner is also showing,
+            the toast completely covered the banner instead of the two being
+            visible together as the original comment intended. Moved below
+            the toast's approximate height so both stack visibly. */}
         {!isOnline && (
-          <div className="fixed top-6 left-4 right-4 mx-auto z-[9998] bg-amber-950/95 backdrop-blur-md border border-amber-500/50 text-amber-100 font-medium text-xs rounded-xl px-4 py-3 shadow-2xl flex items-center gap-3 select-none max-w-sm transition-all font-sans">
+          <div className="fixed top-24 left-4 right-4 mx-auto z-[9998] bg-amber-950/95 backdrop-blur-md border border-amber-500/50 text-amber-100 font-medium text-xs rounded-xl px-4 py-3 shadow-2xl flex items-center gap-3 select-none max-w-sm transition-all font-sans">
             <WifiOff className="w-4 h-4 text-amber-400 shrink-0" />
             <span className="flex-1 leading-snug text-left">Brak połączenia z internetem. Niektóre funkcje mogą być niedostępne.</span>
           </div>

@@ -4,6 +4,7 @@ import { UserPreferences } from "../types";
 import { Briefcase, TrendingUp, DollarSign, Dumbbell, Clock, Heart, Users, Cpu, Palette, Flame, BookOpen, ChevronRight, User, Mail, Lock, Eye, EyeOff, Loader, AlertCircle, CheckCircle2 } from "lucide-react";
 import { functions } from "../firebase";
 import { httpsCallable } from "firebase/functions";
+import { useOnlineStatus } from "../hooks/useOnlineStatus";
 
 interface OnboardingProps {
   onComplete: (prefs: UserPreferences) => void;
@@ -31,6 +32,7 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
   const [isNicknameTaken, setIsNicknameTaken] = useState(false);
   const [nicknameError, setNicknameError] = useState("");
   const [nicknameSuccess, setNicknameSuccess] = useState("");
+  const isOnline = useOnlineStatus();
 
   // Found while live-testing registration: this used to query /users
   // directly, but firestore.rules requires isSignedIn() to list that
@@ -65,6 +67,18 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
     setNicknameSuccess("");
 
     const delayDebounceFn = setTimeout(async () => {
+      // Security/perf audit (2026-09-18, round 13): fail fast instead of
+      // leaving the "sprawdzanie..." spinner running for ~70s before the
+      // SDK's default httpsCallable timeout finally surfaces a generic
+      // error -- see useOnlineStatus's own comment for why this is a
+      // best-effort, not authoritative, signal.
+      if (!isOnline) {
+        setIsCheckingNickname(false);
+        setIsNicknameTaken(false);
+        setNicknameSuccess("");
+        setNicknameError(t("onboarding.step3.nicknameCheckFailed"));
+        return;
+      }
       try {
         const isUnique = await checkNicknameUnique(normalized);
         if (!isUnique) {
@@ -89,7 +103,7 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
     }, 500);
 
     return () => clearTimeout(delayDebounceFn);
-  }, [nickname, t]);
+  }, [nickname, t, isOnline]);
 
   // Walidacja haseł w czasie rzeczywistym
   const hasMinLength = password.length >= 8;

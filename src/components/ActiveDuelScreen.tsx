@@ -19,6 +19,7 @@ import { auth, functions, storage } from "../firebase";
 import { httpsCallable } from "firebase/functions";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { feedback } from "../utils/feedbackUtils";
+import { useOnlineStatus } from "../hooks/useOnlineStatus";
 
 type VerificationType = 'PHOTO' | 'NOTE' | 'HONOR';
 type DailyStatus = 'pending' | 'submitted_for_review' | 'approved' | 'rejected' | 'missed';
@@ -187,12 +188,23 @@ function ActiveDuelScreen({ duel, onClose, onOpenNotifications }: ActiveDuelScre
   // Firestore listener refreshes player1Logs/player2Logs via the effect
   // above -- no local log bookkeeping is needed here any more.
   const callDuelDay = httpsCallable(functions, "submitDuelDay");
+  const isOnline = useOnlineStatus();
 
   const submitDayAction = async (
     action: "submit" | "approve" | "reject" | "claim_missed_self" | "claim_missed_opponent",
     dayNumber: number,
     extra?: { proofUrl?: string; proofText?: string; rejectReason?: string }
   ) => {
+    // Security/perf audit (2026-09-18, round 13): fail fast instead of
+    // letting a duel action hang for ~70s before the SDK's default timeout
+    // surfaces a generic error -- see useOnlineStatus's own comment for why
+    // this is best-effort, not authoritative. Centralized here since every
+    // duel-day action (submit/approve/reject/claim) already routes through
+    // this one helper.
+    if (!isOnline) {
+      onOpenNotifications("Brak połączenia z internetem. Sprawdź sieć i spróbuj ponownie.");
+      return false;
+    }
     try {
       const response: any = await callDuelDay({ duelId: duel.id, action, dayNumber, ...extra });
       const msg = response.data?.message;
