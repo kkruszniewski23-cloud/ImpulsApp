@@ -10,7 +10,7 @@ import dotenv from "dotenv";
 import nodemailer from "nodemailer";
 import { Resend } from "resend";
 import { initializeApp, getApps, applicationDefault, cert, App } from "firebase-admin/app";
-import { getFirestore } from "firebase-admin/firestore";
+import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { getAuth } from "firebase-admin/auth";
 
 dotenv.config();
@@ -375,6 +375,11 @@ const AI_UNAVAILABLE_MESSAGE = "Generator wyzwań AI jest obecnie niedostępny. 
 // calendar day -- must match App.tsx's own client-side check
 // (generateNewChallenge's `currentDrawnList.length >= 3`).
 const MAX_DAILY_CHALLENGE_DRAWS = 3;
+// Sentinel thrown from inside the runTransaction callback below to signal
+// "limit exceeded" specifically, distinct from a genuine Firestore error --
+// caught right next to where it's thrown, so it never reaches the outer
+// try/catch's generic 503 handling.
+const DAILY_DRAW_LIMIT_EXCEEDED = Symbol("daily-draw-limit-exceeded");
 
 app.post("/api/challenge/generate", requireAuth, async (req: AuthedRequest, res) => {
   if (!checkIpRateLimit(challengeGenerationAttemptsByUid, req.uid!, GEMINI_UID_WINDOW_MS, GEMINI_UID_MAX)) {
@@ -382,34 +387,39 @@ app.post("/api/challenge/generate", requireAuth, async (req: AuthedRequest, res)
     return res.status(429).json({ error: "Zbyt wiele wygenerowanych wyzwań. Spróbuj ponownie za kilka minut." });
   }
 
-  // Security/perf audit (2026-09-18): the "3 draws per day" limit was only
-  // ever enforced client-side (App.tsx's generateNewChallenge checks its own
-  // local currentDrawnList.length before calling this endpoint) -- a caller
-  // hitting this endpoint directly (curl/devtools with a valid idToken)
-  // could generate unlimited challenges per day, and even a genuinely
-  // honest client with divergent local state (two open app instances) could
-  // exceed it. Re-derive "how many did this user actually draw today" from
-  // Firestore's own drawnChallengesThisDay (each entry's own createdAt),
-  // not from anything the client asserts. Fails open (skips the check) if
-  // Firestore is unreachable, matching this file's other rate-limit checks'
-  // established behavior -- never let the limiter itself being down block
-  // genuine traffic.
+  // Security/perf audit (2026-09-18, round 12): re-derive "how many did this
+  // user actually draw today" from Firestore's own drawnChallengesThisDay
+  // (each entry's own createdAt), not from anything the client asserts.
+  //
+  // audit (round 13): this count used to ALSO be the entire enforcement --
+  // a plain read here, with the actual "record this draw" write happening
+  // separately, client-side, well after this response returned (App.tsx's
+  // generateNewChallenge did its own updateDoc/arrayUnion). That's a TOCTOU:
+  // nothing stopped several requests from all reading "under the limit"
+  // before any of them recorded a draw, so a scripted client firing 3+
+  // requests at once could exceed MAX_DAILY_CHALLENGE_DRAWS. This read is
+  // now only a cheap pre-check to avoid paying for a Gemini call that's
+  // already doomed -- fails open on error, same as this file's other
+  // rate-limit checks, since it's no longer the actual security boundary.
+  // The transaction further down (after Gemini responds) is that boundary.
+  const todayKey = getWarsawDayKey();
+  function countDrawnToday(userData: FirebaseFirestore.DocumentData | undefined): number {
+    const drawn = Array.isArray(userData?.drawnChallengesThisDay)
+      ? (userData!.drawnChallengesThisDay as Array<{ createdAt?: unknown }>)
+      : [];
+    return drawn.filter(
+      (c) => typeof c?.createdAt === "string" && getWarsawDayKey(new Date(c.createdAt as string)) === todayKey
+    ).length;
+  }
   const firestoreForDrawCheck = getFirestoreInstance();
   if (firestoreForDrawCheck) {
     try {
       const userSnap = await firestoreForDrawCheck.collection("users").doc(req.uid!).get();
-      const drawn = userSnap.exists && Array.isArray(userSnap.data()?.drawnChallengesThisDay)
-        ? (userSnap.data()!.drawnChallengesThisDay as Array<{ createdAt?: unknown }>)
-        : [];
-      const todayKey = getWarsawDayKey();
-      const drawnToday = drawn.filter(
-        (c) => typeof c?.createdAt === "string" && getWarsawDayKey(new Date(c.createdAt as string)) === todayKey
-      ).length;
-      if (drawnToday >= MAX_DAILY_CHALLENGE_DRAWS) {
+      if (countDrawnToday(userSnap.data()) >= MAX_DAILY_CHALLENGE_DRAWS) {
         return res.status(429).json({ error: "Wykorzystałeś już limit 3 losowań na dzisiaj!" });
       }
     } catch (err) {
-      console.error("[GEMINI] challenge/generate: failed to verify daily draw count, allowing request:", err);
+      console.error("[GEMINI] challenge/generate: failed to pre-check daily draw count, allowing request:", err);
     }
   }
 
@@ -418,7 +428,7 @@ app.post("/api/challenge/generate", requireAuth, async (req: AuthedRequest, res)
     return res.status(503).json({ error: AI_UNAVAILABLE_MESSAGE });
   }
 
-  const { interests, goals, ageRange, difficulty, streak, completedCount, history, reflections } = req.body;
+  const { interests, goals, ageRange, difficulty, streak, completedCount, history, reflections, isGolden, xpMultiplier } = req.body;
 
   const interestsList = clampStringList(interests, 15, 60).length > 0 ? clampStringList(interests, 15, 60) : ["Produktywność", "Biznes", "Fitness"];
   const goalsList = clampStringList(goals, 15, 100).length > 0 ? clampStringList(goals, 15, 100) : ["Budować lepsze codzienne nawyki"];
@@ -428,6 +438,15 @@ app.post("/api/challenge/generate", requireAuth, async (req: AuthedRequest, res)
   const safeAgeRange = clampShortString(ageRange, 20);
   const safeStreak = clampSafeInt(streak, 100000);
   const safeCompletedCount = clampSafeInt(completedCount, 1000000);
+  // Cosmetic only -- completeChallenge.ts independently re-derives Golden
+  // Day status from (uid, calendar day) before ever paying out XP, exactly
+  // like currentChallenge.isGolden/xpMultiplier already isn't trusted for
+  // anything economic (see that file's own comment). Persisted here purely
+  // so the drawn challenge still displays as golden across a reload.
+  const safeIsGolden = isGolden === true;
+  const safeXpMultiplier = safeIsGolden && typeof xpMultiplier === "number" && Number.isFinite(xpMultiplier)
+    ? Math.max(1, Math.min(10, xpMultiplier))
+    : 1;
 
   try {
     const interestsStr = interestsList.join(", ");
@@ -492,7 +511,7 @@ Zwróć odpowiedź w ścisłym formacie JSON zgodnym ze strukturą.`;
       throw new Error("Gemini zwróciło pustą odpowiedź.");
     }
     const generated = JSON.parse(responseText.trim());
-    return res.json({
+    const challenge = {
       id: `challenge-${Date.now()}`,
       title: generated.title,
       description: generated.description,
@@ -512,8 +531,49 @@ Zwróć odpowiedź w ścisłym formacie JSON zgodnym ze strukturą.`;
         : interestsList[0],
       imageTheme: generated.imageTheme || "minimalistyczny nowoczesny gradient",
       difficulty: userDiff,
-      completed: false
-    });
+      completed: false,
+      createdAt: new Date().toISOString(),
+      isGolden: safeIsGolden,
+      xpMultiplier: safeXpMultiplier,
+    };
+
+    // Security/perf audit (2026-09-18, round 13): this write (not the plain
+    // read above) is the actual "3 draws/day" enforcement -- see the long
+    // comment on the pre-check for why. Firestore serializes concurrent
+    // transactions against the same document, so two requests landing at
+    // the same instant can no longer both read "under the limit" and both
+    // be allowed through (same mechanism as checkFirestoreRateLimit further
+    // down this file). Unlike the pre-check, this does NOT fail open: a
+    // successful response is never returned without this write having
+    // actually landed, since failing open here is exactly the hole being
+    // closed. The already-spent Gemini call is a sunk cost in the rare
+    // Firestore-outage case -- an acceptable trade against silently letting
+    // the limit be bypassed.
+    const firestoreForWrite = getFirestoreInstance();
+    if (!firestoreForWrite) {
+      return res.status(503).json({ error: "Usługa jest chwilowo niedostępna." });
+    }
+    const userRef = firestoreForWrite.collection("users").doc(req.uid!);
+    try {
+      await firestoreForWrite.runTransaction(async (tx) => {
+        const userSnap = await tx.get(userRef);
+        if (countDrawnToday(userSnap.data()) >= MAX_DAILY_CHALLENGE_DRAWS) {
+          throw DAILY_DRAW_LIMIT_EXCEEDED;
+        }
+        tx.update(userRef, {
+          currentChallenge: challenge,
+          drawnChallengesThisDay: FieldValue.arrayUnion(challenge),
+          updatedAt: new Date().toISOString(),
+        });
+      });
+    } catch (txErr) {
+      if (txErr === DAILY_DRAW_LIMIT_EXCEEDED) {
+        return res.status(429).json({ error: "Wykorzystałeś już limit 3 losowań na dzisiaj!" });
+      }
+      throw txErr;
+    }
+
+    return res.json(challenge);
   } catch (err: unknown) {
     const errMsg = err instanceof Error ? err.message : String(err);
     console.error(`[GEMINI] challenge/generate failed (model: gemini-3.5-flash):`, errMsg);

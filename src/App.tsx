@@ -1969,6 +1969,21 @@ export default function App() {
       const interestsToUse = customUser.interests || [];
       const idToken = auth.currentUser ? await auth.currentUser.getIdToken() : null;
 
+      // Security/perf audit (2026-09-18, round 13): computed before the
+      // request now (used to be computed from the response afterward) so it
+      // can be sent along and persisted by the server in the SAME
+      // transaction that records this draw -- see server.ts's own comment
+      // on why the write moved there. Purely cosmetic either way (never
+      // trusted for XP -- completeChallenge.ts re-derives Golden Day itself).
+      let finalIsGolden = isGoldenDay;
+      let finalXpMultiplier = xpMultiplier;
+      if (forceIsGolden !== undefined) {
+        finalIsGolden = forceIsGolden;
+      }
+      if (forceXpMultiplier !== undefined) {
+        finalXpMultiplier = forceXpMultiplier;
+      }
+
       // Security/perf audit (2026-09-18): fetch() had no timeout at all --
       // a hung /api/challenge/generate request (server.ts now bounds its
       // own Gemini call to 20s, but that budget only starts once the
@@ -1995,7 +2010,9 @@ export default function App() {
             streak: currentStreak,
             completedCount: completedNum,
             history: historyTitles,
-            reflections: reflections.map(r => ({ content: r.content, challengeTitle: r.challengeTitle }))
+            reflections: reflections.map(r => ({ content: r.content, challengeTitle: r.challengeTitle })),
+            isGolden: finalIsGolden,
+            xpMultiplier: finalXpMultiplier
           }),
           signal: abortController.signal,
         });
@@ -2005,49 +2022,20 @@ export default function App() {
 
       const data = await res.json();
       if (res.ok && data && data.title) {
-        let finalIsGolden = isGoldenDay;
-        let finalXpMultiplier = xpMultiplier;
+        // Security/perf audit (2026-09-18, round 13): the server now writes
+        // currentChallenge/drawnChallengesThisDay itself, atomically with
+        // its "3 draws/day" check (see server.ts's own comment) -- a
+        // separate client-side updateDoc used to happen here, well after
+        // that check, which is exactly the TOCTOU window that made the
+        // limit bypassable. `data` already carries the same createdAt/
+        // isGolden/xpMultiplier this call sent and the server persisted, so
+        // local state only needs to mirror the response, never write to
+        // Firestore itself.
+        const enriched: Challenge = enrichChallengeWithRPG(data)!;
 
-        if (forceIsGolden !== undefined) {
-          finalIsGolden = forceIsGolden;
-        }
-        if (forceXpMultiplier !== undefined) {
-          finalXpMultiplier = forceXpMultiplier;
-        }
-
-        const enriched: Challenge = enrichChallengeWithRPG({
-          ...data,
-          createdAt: data.createdAt || new Date().toISOString(),
-          completed: !!data.completed,
-          isGolden: finalIsGolden,
-          xpMultiplier: finalXpMultiplier
-        })!;
-        
         const updatedDrawnList = [...currentDrawnList, enriched];
         setDrawnChallengesThisDay(updatedDrawnList);
         setCurrentChallenge(enriched);
-
-        // Sync to Firestore if logged in
-        if (auth.currentUser) {
-          try {
-            // Security/perf audit (2026-09-18): drawnChallengesThisDay used
-            // to be overwritten with this LOCAL client's own full list --
-            // if another instance of the app for the same account (a second
-            // browser tab, a split-view window on the same device) had
-            // already drawn a challenge this session that this instance's
-            // in-memory state never saw, this write silently erased it from
-            // Firestore. arrayUnion appends this one new challenge without
-            // ever depending on -- or overwriting -- whatever else is
-            // already there.
-            await updateDoc(doc(db, "users", auth.currentUser.uid), {
-              currentChallenge: enriched,
-              drawnChallengesThisDay: arrayUnion(enriched),
-              updatedAt: new Date().toISOString()
-            });
-          } catch (err) {
-            console.error("Failed to save challenge to Firestore:", err);
-          }
-        }
       } else {
         // Wyzwania generuje wyłącznie AI (Gemini) -- serwer nie ma już
         // lokalnej bazy zastępczej, więc brak internetu/AI musi być
