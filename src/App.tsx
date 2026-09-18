@@ -1897,23 +1897,39 @@ export default function App() {
       const interestsToUse = customUser.interests || [];
       const idToken = auth.currentUser ? await auth.currentUser.getIdToken() : null;
 
-      const res = await fetch(getApiUrl("/api/challenge/generate"), {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {})
-        },
-        body: JSON.stringify({
-          interests: interestsToUse,
-          goals: customUser.goals,
-          ageRange: customUser.ageRange,
-          difficulty: customUser.difficulty,
-          streak: currentStreak,
-          completedCount: completedNum,
-          history: historyTitles,
-          reflections: reflections.map(r => ({ content: r.content, challengeTitle: r.challengeTitle }))
-        }),
-      });
+      // Security/perf audit (2026-09-18): fetch() had no timeout at all --
+      // a hung /api/challenge/generate request (server.ts now bounds its
+      // own Gemini call to 20s, but that budget only starts once the
+      // request actually reaches an instance) left "generatingChallenge"
+      // spinning forever with no way out but a manual app reload. 25s gives
+      // the server's own 20s Gemini timeout room to fire and respond first;
+      // this only needs to catch the case where that never happens (a
+      // request that never reaches a healthy instance at all).
+      const abortController = new AbortController();
+      const abortTimer = setTimeout(() => abortController.abort(), 25_000);
+      let res: Response;
+      try {
+        res = await fetch(getApiUrl("/api/challenge/generate"), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(idToken ? { Authorization: `Bearer ${idToken}` } : {})
+          },
+          body: JSON.stringify({
+            interests: interestsToUse,
+            goals: customUser.goals,
+            ageRange: customUser.ageRange,
+            difficulty: customUser.difficulty,
+            streak: currentStreak,
+            completedCount: completedNum,
+            history: historyTitles,
+            reflections: reflections.map(r => ({ content: r.content, challengeTitle: r.challengeTitle }))
+          }),
+          signal: abortController.signal,
+        });
+      } finally {
+        clearTimeout(abortTimer);
+      }
 
       const data = await res.json();
       if (res.ok && data && data.title) {

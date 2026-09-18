@@ -4,7 +4,9 @@ import { FirebaseAppCheck } from "@capacitor-firebase/app-check";
 import { getAuth, GoogleAuthProvider, OAuthProvider } from "firebase/auth";
 import {
   initializeFirestore,
-  memoryLocalCache
+  memoryLocalCache,
+  persistentLocalCache,
+  persistentMultipleTabManager
 } from "firebase/firestore";
 import { getStorage } from "firebase/storage";
 import { getFunctions } from "firebase/functions";
@@ -84,17 +86,30 @@ void initAppCheck();
 // Initialize Services with robust multi-environment caching support.
 // In sandboxed frames (like shared AI Studio viewports) and private browsing tabs,
 // standard IndexedDB access is buggy or restricted, causing browser/asynchronous errors like
-// "Connection to Indexed Database server lost". We default to memoryLocalCache to
-// guarantee a flawless, high-fidelity experience across all testing environments (including Android and iOS).
+// "Connection to Indexed Database server lost". memoryLocalCache sidesteps that entirely on
+// web -- but it also means zero offline persistence there: any read/write attempted without
+// connectivity fails outright, and nothing survives a reload (audit finding, 2026-09-18).
+// The native app (Capacitor/iOS/Android) never runs inside one of those sandboxed/private
+// contexts and has stable IndexedDB, so it gets real offline support via persistentLocalCache
+// instead -- queued writes and cached reads survive a lost connection and an app restart.
 let firestoreDb;
 try {
   firestoreDb = initializeFirestore(app, {
-    localCache: memoryLocalCache({})
+    localCache: isNativeApp()
+      ? persistentLocalCache({ tabManager: persistentMultipleTabManager() })
+      : memoryLocalCache({})
   }, firebaseConfig.firestoreDatabaseId);
 } catch (e) {
-  console.error("Critical error: Failed to initialize Firestore with memory cache:", e);
-  // Legacy fallback
-  firestoreDb = initializeFirestore(app, {}, firebaseConfig.firestoreDatabaseId);
+  console.error("Critical error: Failed to initialize Firestore with preferred cache, falling back to memory cache:", e);
+  try {
+    firestoreDb = initializeFirestore(app, {
+      localCache: memoryLocalCache({})
+    }, firebaseConfig.firestoreDatabaseId);
+  } catch (e2) {
+    console.error("Critical error: Failed to initialize Firestore with memory cache:", e2);
+    // Legacy fallback
+    firestoreDb = initializeFirestore(app, {}, firebaseConfig.firestoreDatabaseId);
+  }
 }
 
 export const db = firestoreDb;

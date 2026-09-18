@@ -611,11 +611,24 @@ function ProfileView({
       // getApiUrl() -- on native (Capacitor) builds a relative path
       // resolves against capacitor://localhost, not the real API server,
       // so this always failed with a network error there.
-      const response = await fetch(getApiUrl("/api/analytics/ai-insight"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
-        body: JSON.stringify(payload)
-      });
+      //
+      // Security/perf audit (2026-09-18): no timeout -- server.ts's own
+      // Gemini call now bounds itself to 20s, but always resolves either
+      // way (real insight or the procedural fallback), so 25s here is only
+      // a backstop against the request never reaching a healthy instance.
+      const abortController = new AbortController();
+      const abortTimer = setTimeout(() => abortController.abort(), 25_000);
+      let response: Response;
+      try {
+        response = await fetch(getApiUrl("/api/analytics/ai-insight"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
+          body: JSON.stringify(payload),
+          signal: abortController.signal,
+        });
+      } finally {
+        clearTimeout(abortTimer);
+      }
 
       if (!response.ok) {
         throw new Error("Wystąpił błąd podczas odświeżania analizy.");

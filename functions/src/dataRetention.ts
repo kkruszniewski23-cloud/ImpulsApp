@@ -130,6 +130,35 @@ async function deleteExpiredOtpVerifications(): Promise<number> {
   return totalDeleted;
 }
 
+// Security/perf audit (2026-09-18): server.ts's send-code/verify-code/
+// password-reset per-IP+per-email limiters moved from in-memory Maps (which
+// leaked memory forever and didn't work across multiple server instances)
+// to documents in this collection -- see SERVER_RATE_LIMIT_COLLECTION,
+// checkFirestoreRateLimit()/checkFirestoreCooldown() in server.ts. Every
+// window/cooldown those helpers enforce is 15 minutes or less, so a doc
+// untouched for a full day is definitely done mattering; updatedAt is a
+// plain epoch-ms number (Date.now()), not a Timestamp, matching how those
+// helpers write it.
+const SERVER_RATE_LIMITS_RETENTION_MS = 24 * 60 * 60 * 1000;
+
+async function deleteExpiredServerRateLimits(): Promise<number> {
+  const cutoff = Date.now() - SERVER_RATE_LIMITS_RETENTION_MS;
+
+  let totalDeleted = 0;
+  for (let page = 0; page < MAX_PAGES_PER_RUN; page++) {
+    const snap = await db
+      .collection("server_rate_limits")
+      .where("updatedAt", "<", cutoff)
+      .limit(PAGE_SIZE)
+      .get();
+    if (snap.empty) break;
+    await deleteInBatches(snap.docs.map((d) => d.ref));
+    totalDeleted += snap.size;
+    if (snap.size < PAGE_SIZE) break;
+  }
+  return totalDeleted;
+}
+
 export const cleanupOldOperationalData = onSchedule(
   { schedule: "0 4 * * 0", timeZone: "Europe/Warsaw", memory: "512MiB", timeoutSeconds: 300 },
   async () => {
@@ -153,6 +182,13 @@ export const cleanupOldOperationalData = onSchedule(
       logger.info(`cleanupOldOperationalData: deleted ${otpDeleted} expired otp_verifications doc(s).`);
     } catch (err) {
       logger.error("cleanupOldOperationalData: failed while cleaning up otp_verifications.", err);
+    }
+
+    try {
+      const rateLimitsDeleted = await deleteExpiredServerRateLimits();
+      logger.info(`cleanupOldOperationalData: deleted ${rateLimitsDeleted} expired server_rate_limits doc(s).`);
+    } catch (err) {
+      logger.error("cleanupOldOperationalData: failed while cleaning up server_rate_limits.", err);
     }
   }
 );

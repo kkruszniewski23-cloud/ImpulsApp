@@ -303,6 +303,27 @@ const aiInsightAttemptsByUid = new Map<string, { count: number; windowStart: num
 const GEMINI_UID_WINDOW_MS = 15 * 60 * 1000;
 const GEMINI_UID_MAX = 20;
 
+// Security/perf audit (2026-09-18): neither Gemini call below had any
+// timeout -- a slow/hung upstream response (a known failure mode for LLM
+// providers, not hypothetical) left the Express handler awaiting
+// indefinitely, holding a Cloud Run concurrency slot on that instance for
+// as long as the platform's own request timeout allows (not configured
+// anywhere in this repo, so it's whatever Cloud Run's console/deploy
+// default is). At high concurrent load during a provider slowdown, that's
+// how a Gemini incident turns into an instance-exhaustion incident on our
+// side too. @google/genai's GenerateContentConfig accepts abortSignal
+// directly (see node_modules/@google/genai/dist/node/node.d.ts), so this
+// aborts client-side on a fixed budget regardless of what the platform
+// timeout is set to, and both call sites hit the existing catch block
+// (503 here, the procedural fallback for ai-insight) exactly like any
+// other Gemini failure -- no new failure path to test.
+const GEMINI_TIMEOUT_MS = 20_000;
+function withGeminiTimeout(): { signal: AbortSignal; clear: () => void } {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+  return { signal: controller.signal, clear: () => clearTimeout(timer) };
+}
+
 // 1. Generate challenge with Gemini.
 //
 // audit (2026-09-11, explicit product decision): this endpoint used to fall
@@ -367,27 +388,34 @@ Wymagania:
 
 Zwróć odpowiedź w ścisłym formacie JSON zgodnym ze strukturą.`;
 
-    const response = await ai.models.generateContent({
-      model: "gemini-3.5-flash",
-      contents: prompt,
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            title: { type: Type.STRING, description: "Super krótki i dynamiczny tytuł wyzwania w języku polskim (max 3 słowa)" },
-            description: { type: Type.STRING, description: "Minimalistyczna, banalnie prosta instrukcja realizacji wyzwania po polsku (dokładnie 1 zwięzłe zdanie, max 12 słów!)" },
-            quote: { type: Type.STRING, description: "Głęboki, powiązany z wyzwaniem cytat po polsku" },
-            quoteAuthor: { type: Type.STRING, description: "Autor tego cytatu" },
-            xp: { type: Type.INTEGER, description: "Punkty XP przyznawane za to zadanie na podstawie stopnia trudności" },
-            category: { type: Type.STRING, description: `Przypisana kategoria. MUSI być dokładnie jedną z tych wartości: ${interestsStr}` },
-            imageTheme: { type: Type.STRING, description: "Opis idealnego tła wizualnego lub ilustracji np. 'pastelowe gradienty, minimalistyczne cienie'" },
-            requiredMinutes: { type: Type.INTEGER, description: "Liczba minut wymagana do ukończenia wyzwania w trybie skupienia (np. 15, 20, 25, 30, 45). Jeśli wyzwanie nie wymaga określonego czasu skupienia, ustaw 0." }
-          },
-          required: ["title", "description", "quote", "quoteAuthor", "xp", "category", "imageTheme", "requiredMinutes"]
+    const geminiTimeout = withGeminiTimeout();
+    let response;
+    try {
+      response = await ai.models.generateContent({
+        model: "gemini-3.5-flash",
+        contents: prompt,
+        config: {
+          abortSignal: geminiTimeout.signal,
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              title: { type: Type.STRING, description: "Super krótki i dynamiczny tytuł wyzwania w języku polskim (max 3 słowa)" },
+              description: { type: Type.STRING, description: "Minimalistyczna, banalnie prosta instrukcja realizacji wyzwania po polsku (dokładnie 1 zwięzłe zdanie, max 12 słów!)" },
+              quote: { type: Type.STRING, description: "Głęboki, powiązany z wyzwaniem cytat po polsku" },
+              quoteAuthor: { type: Type.STRING, description: "Autor tego cytatu" },
+              xp: { type: Type.INTEGER, description: "Punkty XP przyznawane za to zadanie na podstawie stopnia trudności" },
+              category: { type: Type.STRING, description: `Przypisana kategoria. MUSI być dokładnie jedną z tych wartości: ${interestsStr}` },
+              imageTheme: { type: Type.STRING, description: "Opis idealnego tła wizualnego lub ilustracji np. 'pastelowe gradienty, minimalistyczne cienie'" },
+              requiredMinutes: { type: Type.INTEGER, description: "Liczba minut wymagana do ukończenia wyzwania w trybie skupienia (np. 15, 20, 25, 30, 45). Jeśli wyzwanie nie wymaga określonego czasu skupienia, ustaw 0." }
+            },
+            required: ["title", "description", "quote", "quoteAuthor", "xp", "category", "imageTheme", "requiredMinutes"]
+          }
         }
-      }
-    });
+      });
+    } finally {
+      geminiTimeout.clear();
+    }
 
     const responseText = response.text;
     if (!responseText) {
@@ -402,7 +430,16 @@ Zwróć odpowiedź w ścisłym formacie JSON zgodnym ze strukturą.`;
       quoteAuthor: generated.quoteAuthor,
       requiredMinutes: generated.requiredMinutes !== undefined ? generated.requiredMinutes : 0,
       xp: calculateXpForDifficulty(userDiff),
-      category: generated.category || interestsList[0],
+      // audit finding: the prompt instructs Gemini to only return a category
+      // from interestsList, but nothing enforced that -- a hallucinated
+      // category outside the list silently mis-attributes XP to the wrong
+      // Ciało/Umysł/Praca stat in completeChallenge.ts's
+      // mapCategoryToAttribute(). Falling back like the imageTheme/
+      // requiredMinutes fields above whenever the model's answer isn't
+      // actually one of the categories it was given.
+      category: typeof generated.category === "string" && interestsList.includes(generated.category)
+        ? generated.category
+        : interestsList[0],
       imageTheme: generated.imageTheme || "minimalistyczny nowoczesny gradient",
       difficulty: userDiff,
       completed: false
@@ -488,10 +525,17 @@ Wymagania:
       // beyond a console.warn (audit D16). Use the same model id as
       // /api/challenge/generate above, which the @google/genai SDK's type
       // definitions confirm is real.
-      const response = await ai.models.generateContent({
-        model: "gemini-3.5-flash",
-        contents: prompt,
-      });
+      const geminiTimeout = withGeminiTimeout();
+      let response;
+      try {
+        response = await ai.models.generateContent({
+          model: "gemini-3.5-flash",
+          contents: prompt,
+          config: { abortSignal: geminiTimeout.signal }
+        });
+      } finally {
+        geminiTimeout.clear();
+      }
 
       const text = response.text;
       if (text) {
@@ -618,14 +662,9 @@ function otpDocRef(db: FirebaseFirestore.Firestore, email: string) {
   return db.collection(OTP_COLLECTION).doc(email);
 }
 
-// The two per-IP counters below are still process-local Maps -- lower
-// stakes than the OTP record itself (see the comment above): if this
-// service is ever allowed to scale past one instance, a client can get a
-// somewhat larger effective attempt budget than these numbers suggest,
-// never a smaller one. Still worth keeping in mind alongside
-// README.md's "Deploying server.ts" section.
-const sendCodeAttemptsByIp = new Map<string, { count: number; windowStart: number }>();
-const verifyCodeAttemptsByIp = new Map<string, { count: number; windowStart: number }>();
+// Security/perf audit (2026-09-18): these two per-IP counters used to be
+// process-local Maps here too (see checkFirestoreRateLimit's comment above
+// for why they're not anymore -- same fix as the OTP record itself got).
 const SEND_CODE_IP_WINDOW_MS = 15 * 60 * 1000;
 const SEND_CODE_IP_MAX = 8;
 const VERIFY_CODE_IP_WINDOW_MS = 15 * 60 * 1000;
@@ -687,10 +726,75 @@ function checkIpRateLimit(store: Map<string, { count: number; windowStart: numbe
   return true;
 }
 
+// Security/perf audit (2026-09-18): send-code/verify-code/password-reset's
+// per-IP counters used to be checkIpRateLimit() above -- an in-memory Map,
+// same "no instance-affinity guarantee" problem the OTP record itself had
+// before it moved to Firestore (see the long comment above OTP_COLLECTION).
+// These three are the security-sensitive ones specifically (OTP brute-force/
+// enumeration and password-reset spam), so they get the same fix: Firestore
+// via the Admin SDK, the one store this process actually shares with every
+// other Cloud Run instance, keyed by a SHA-256 hash of the IP (not the raw
+// IP -- this collection is purely an internal counter, no need to hold PII
+// in plaintext doc ids). The per-uid Gemini generation limiters just below
+// stay on checkIpRateLimit()'s in-memory Map -- lower stakes (a caller can
+// only ever burn through their OWN Gemini quota faster on a fresh instance,
+// nothing cross-account), not worth the extra Firestore round-trip on every
+// challenge draw.
+const SERVER_RATE_LIMIT_COLLECTION = "server_rate_limits";
+
+function rateLimitDocId(kind: string, key: string): string {
+  return `${kind}_${crypto.createHash("sha256").update(key).digest("hex")}`;
+}
+
+// Firestore-backed sliding-window counter. Read-then-write happens inside
+// one transaction so two requests landing on different instances at the
+// same instant can't both read "under the limit" and both be allowed
+// through -- Firestore serializes the two transactions instead (same
+// mechanism, same reasoning, as the OTP attempts-counter transaction
+// further down this file).
+async function checkFirestoreRateLimit(kind: string, key: string, windowMs: number, max: number): Promise<boolean> {
+  const firestore = getFirestoreInstance();
+  // Fail open, matching checkIpRateLimit()'s own behavior: never let the
+  // limiter itself being unavailable block genuine traffic.
+  if (!firestore) return true;
+  const ref = firestore.collection(SERVER_RATE_LIMIT_COLLECTION).doc(rateLimitDocId(kind, key));
+  return firestore.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const data = snap.data() as { count: number; windowStart: number } | undefined;
+    const now = Date.now();
+    if (data && now - data.windowStart < windowMs) {
+      if (data.count >= max) return false;
+      tx.update(ref, { count: data.count + 1, updatedAt: now });
+      return true;
+    }
+    tx.set(ref, { count: 1, windowStart: now, updatedAt: now });
+    return true;
+  });
+}
+
+// Firestore-backed per-key cooldown (has this exact key -- an email
+// address, for the one caller below -- done the gated action within the
+// last cooldownMs?), same cross-instance reasoning as
+// checkFirestoreRateLimit above, just a bare timestamp instead of a
+// counted window.
+async function checkFirestoreCooldown(kind: string, key: string, cooldownMs: number): Promise<boolean> {
+  const firestore = getFirestoreInstance();
+  if (!firestore) return true;
+  const ref = firestore.collection(SERVER_RATE_LIMIT_COLLECTION).doc(rateLimitDocId(kind, key));
+  return firestore.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const data = snap.data() as { lastSentAt: number } | undefined;
+    const now = Date.now();
+    if (data && now - data.lastSentAt < cooldownMs) return false;
+    tx.set(ref, { lastSentAt: now, updatedAt: now });
+    return true;
+  });
+}
+
 // 8. Email OTP Verification Endpoints
 app.post("/api/send-code", async (req, res) => {
   const clientIp = req.ip || req.socket.remoteAddress || "unknown";
-  if (!checkIpRateLimit(sendCodeAttemptsByIp, clientIp, SEND_CODE_IP_WINDOW_MS, SEND_CODE_IP_MAX)) {
+  if (!(await checkFirestoreRateLimit("send-code-ip", clientIp, SEND_CODE_IP_WINDOW_MS, SEND_CODE_IP_MAX))) {
     console.warn(`[AUTH-OTP] send-code rate limit exceeded for IP ${clientIp}.`);
     return res.status(429).json({ error: "Zbyt wiele prób. Spróbuj ponownie za kilka minut." });
   }
@@ -898,7 +1002,7 @@ app.post("/api/send-code", async (req, res) => {
 
 app.post("/api/verify-code", async (req, res) => {
   const clientIp = req.ip || req.socket.remoteAddress || "unknown";
-  if (!checkIpRateLimit(verifyCodeAttemptsByIp, clientIp, VERIFY_CODE_IP_WINDOW_MS, VERIFY_CODE_IP_MAX)) {
+  if (!(await checkFirestoreRateLimit("verify-code-ip", clientIp, VERIFY_CODE_IP_WINDOW_MS, VERIFY_CODE_IP_MAX))) {
     console.warn(`[AUTH-OTP] verify-code rate limit exceeded for IP ${clientIp}.`);
     return res.status(429).json({ error: "Zbyt wiele prób. Spróbuj ponownie za kilka minut." });
   }
@@ -1061,40 +1165,30 @@ function getFirestoreInstance() {
 
 // Rate limiting for password reset: caps how many reset emails one IP can
 // trigger (blunts mass reset-link spam across the whole user base) and how
-// often the same account can be re-targeted (blunts harassment of one inbox).
-const passwordResetAttemptsByIp = new Map<string, { count: number; windowStart: number }>();
-const passwordResetLastSentByEmail = new Map<string, number>();
+// often the same account can be re-targeted (blunts harassment of one
+// inbox). Both are Firestore-backed (checkFirestoreRateLimit/
+// checkFirestoreCooldown) for the same cross-instance reason as
+// send-code/verify-code above -- these used to be process-local Maps too.
 const PASSWORD_RESET_IP_WINDOW_MS = 15 * 60 * 1000;
 const PASSWORD_RESET_IP_MAX = 5;
 const PASSWORD_RESET_EMAIL_COOLDOWN_MS = 60 * 1000;
 
-// None of the six in-memory maps above are ever deleted except on their own
-// success/expiry path inside a single request -- an attacker who just
-// varies the email address (fully attacker-controlled in the request body)
-// or IP on every call grows them forever, since nothing else ever removes
-// an entry. At high volume that's an unbounded memory leak, not just stale
-// data (audit D10/D11). Sweep periodically instead of trying to catch every
-// removal path individually.
+// None of the in-memory maps left below are ever deleted except on their
+// own success/expiry path inside a single request -- an attacker who just
+// varies the uid on every call grows them forever, since nothing else ever
+// removes an entry. At high volume that's an unbounded memory leak, not
+// just stale data (audit D10/D11). Sweep periodically instead of trying to
+// catch every removal path individually.
 function pruneExpiredMemoryState() {
   const now = Date.now();
-  // verificationCodes/emailLastSentAt used to be pruned here too -- both are
-  // now Firestore documents (see otpDocRef() above), not in-memory Maps, so
-  // there's nothing of theirs left for this in-process sweep to prune.
-  // Stale/abandoned otp_verifications docs (a user who never completes
-  // verification) are cleaned up by the scheduled cleanupOldOperationalData
-  // Cloud Function instead (functions/src/dataRetention.ts).
-  for (const [key, rec] of sendCodeAttemptsByIp) {
-    if (now - rec.windowStart > SEND_CODE_IP_WINDOW_MS) sendCodeAttemptsByIp.delete(key);
-  }
-  for (const [key, rec] of verifyCodeAttemptsByIp) {
-    if (now - rec.windowStart > VERIFY_CODE_IP_WINDOW_MS) verifyCodeAttemptsByIp.delete(key);
-  }
-  for (const [key, rec] of passwordResetAttemptsByIp) {
-    if (now - rec.windowStart > PASSWORD_RESET_IP_WINDOW_MS) passwordResetAttemptsByIp.delete(key);
-  }
-  for (const [key, ts] of passwordResetLastSentByEmail) {
-    if (now - ts > PASSWORD_RESET_EMAIL_COOLDOWN_MS) passwordResetLastSentByEmail.delete(key);
-  }
+  // verificationCodes/emailLastSentAt, and (2026-09-18) the send-code/
+  // verify-code/password-reset per-IP+per-email counters, used to be pruned
+  // here too -- all are now Firestore documents (see otpDocRef() and
+  // SERVER_RATE_LIMIT_COLLECTION above), not in-memory Maps, so there's
+  // nothing of theirs left for this in-process sweep to prune. Stale/
+  // abandoned otp_verifications and server_rate_limits docs are cleaned up
+  // by the scheduled cleanupOldOperationalData Cloud Function instead
+  // (functions/src/dataRetention.ts).
   for (const [key, rec] of challengeGenerationAttemptsByUid) {
     if (now - rec.windowStart > GEMINI_UID_WINDOW_MS) challengeGenerationAttemptsByUid.delete(key);
   }
@@ -1224,16 +1318,9 @@ app.post("/api/password-reset", async (req, res) => {
   }
 
   const clientIp = req.ip || req.socket.remoteAddress || "unknown";
-  const nowTs = Date.now();
-  const ipRecord = passwordResetAttemptsByIp.get(clientIp);
-  if (ipRecord && nowTs - ipRecord.windowStart < PASSWORD_RESET_IP_WINDOW_MS) {
-    if (ipRecord.count >= PASSWORD_RESET_IP_MAX) {
-      console.warn(`[PASSWORD-RESET] Rate limit exceeded for IP ${clientIp}.`);
-      return res.status(429).json({ error: "Zbyt wiele prób. Spróbuj ponownie za kilka minut." });
-    }
-    ipRecord.count += 1;
-  } else {
-    passwordResetAttemptsByIp.set(clientIp, { count: 1, windowStart: nowTs });
+  if (!(await checkFirestoreRateLimit("password-reset-ip", clientIp, PASSWORD_RESET_IP_WINDOW_MS, PASSWORD_RESET_IP_MAX))) {
+    console.warn(`[PASSWORD-RESET] Rate limit exceeded for IP ${clientIp}.`);
+    return res.status(429).json({ error: "Zbyt wiele prób. Spróbuj ponownie za kilka minut." });
   }
 
   const cleanEmail = email.toLowerCase().trim();
@@ -1292,8 +1379,7 @@ app.post("/api/password-reset", async (req, res) => {
     // 0-network-call-vs-2 timing oracle for "does this email+nickname pair
     // belong to a real account", easier to exploit than the original gap
     // audit finding #26 set out to close (independent review, 2026-09-07).
-    const lastSentForEmail = passwordResetLastSentByEmail.get(cleanEmail);
-    if (lastSentForEmail && nowTs - lastSentForEmail < PASSWORD_RESET_EMAIL_COOLDOWN_MS) {
+    if (!(await checkFirestoreCooldown("password-reset-email", cleanEmail, PASSWORD_RESET_EMAIL_COOLDOWN_MS))) {
       console.warn(`[PASSWORD-RESET] Cooldown active for ${cleanEmail}, not resending.`);
       return genericSuccess();
     }
@@ -1301,7 +1387,6 @@ app.post("/api/password-reset", async (req, res) => {
     // 4/5. Generating the reset link and sending the email are both real
     // network calls -- deliberately NOT awaited here (see
     // deliverPasswordResetEmail's comment above, audit finding #26).
-    passwordResetLastSentByEmail.set(cleanEmail, nowTs);
     // isRealAccountMatch (checked above) already guarantees !snapshot.empty,
     // so userData is never null here -- TS just can't follow that through a
     // separately-stored boolean.

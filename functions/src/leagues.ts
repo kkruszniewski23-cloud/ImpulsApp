@@ -190,8 +190,23 @@ export const processWeeklyLeagues = onSchedule(
           (byNewTier[member.newTier] ??= []).push(member);
         }
 
+        // Security/perf audit (2026-09-18): each full batch used to be
+        // awaited individually before starting the next one -- at real
+        // scale (tens of thousands of accounts, hundreds of batches) that
+        // serializes the whole write phase behind one round-trip latency
+        // per batch, which can blow the function's own timeoutSeconds
+        // budget well before the total data volume would. Batches never
+        // touch overlapping documents (each covers a disjoint slice of
+        // users/notifications), so there's no correctness reason to
+        // serialize them -- only commit throughput to be mindful of.
+        // BATCH_CONCURRENCY caps how many commits are ever in flight at
+        // once (a wave of BATCH_CONCURRENCY parallel round-trips, not an
+        // unbounded fire-all-at-once), which keeps the parallelism gain
+        // without risking a burst large enough to get throttled.
+        const BATCH_CONCURRENCY = 10;
         let batch = db.batch();
         let writeCount = 0;
+        const pendingCommits: Promise<unknown>[] = [];
 
         for (const tier in byNewTier) {
           const tierMembers = byNewTier[tier].sort((a, b) => b.weeklyXp - a.weeklyXp);
@@ -262,8 +277,17 @@ export const processWeeklyLeagues = onSchedule(
               writeCount++;
 
               if (writeCount >= 450) {
-                await batch.commit();
-                logger.info(`Committed batch of ${writeCount} writes.`);
+                const committing = batch;
+                const committedCount = writeCount;
+                pendingCommits.push(
+                  committing.commit().then(() => {
+                    logger.info(`Committed batch of ${committedCount} writes.`);
+                  })
+                );
+                if (pendingCommits.length >= BATCH_CONCURRENCY) {
+                  await Promise.all(pendingCommits);
+                  pendingCommits.length = 0;
+                }
                 batch = db.batch();
                 writeCount = 0;
               }
@@ -272,8 +296,15 @@ export const processWeeklyLeagues = onSchedule(
         }
 
         if (writeCount > 0) {
-          await batch.commit();
-          logger.info(`Committed remaining ${writeCount} writes.`);
+          const committedCount = writeCount;
+          pendingCommits.push(
+            batch.commit().then(() => {
+              logger.info(`Committed remaining ${committedCount} writes.`);
+            })
+          );
+        }
+        if (pendingCommits.length > 0) {
+          await Promise.all(pendingCommits);
         }
 
         await lockRef.set({ completedAt: new Date().toISOString(), status: "completed" }, { merge: true });

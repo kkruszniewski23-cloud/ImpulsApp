@@ -249,6 +249,54 @@ describe("createDuel -- concurrent-duel limit by plan (free/premium monetization
       createDuel.run(callableRequest({ opponentId: sixthOpponent, challengeTitle: "X", stakeXp: 10 }, p1))
     ).rejects.toThrow(/Masz już 5 otwartych pojedynków/);
   });
+
+  // Security/perf audit (2026-09-18): the tests above all seed the
+  // "already at the limit" state directly via seedDuel() and only ever
+  // call createDuel.run() once -- proving the limit is enforced, but never
+  // proving it holds under an actual race, where two calls both read "0
+  // active duels" before either has committed. createSmartGoal.
+  // integration.test.ts's identical-in-structure limit (count query inside
+  // db.runTransaction) has exactly this concurrent test and it passes,
+  // which is why the same pattern was trusted here without direct proof --
+  // this closes that gap for duels specifically instead of relying on
+  // analogy alone.
+  it("rejects the second of two concurrent createDuel calls for a free user starting at 0 active duels", async () => {
+    const p1 = await seedUser({ level: 50, xp: 1000, premiumPlan: "free" });
+    const [p2, p3] = await Promise.all([
+      seedUser({ level: 50, xp: 1000 }),
+      seedUser({ level: 50, xp: 1000 }),
+    ]);
+
+    const results = await Promise.allSettled([
+      createDuel.run(callableRequest({ opponentId: p2, challengeTitle: "X", stakeXp: 10 }, p1)),
+      createDuel.run(callableRequest({ opponentId: p3, challengeTitle: "X", stakeXp: 10 }, p1)),
+    ]);
+
+    const fulfilled = results.filter((r) => r.status === "fulfilled");
+    const rejected = results.filter((r) => r.status === "rejected");
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    // Whichever call loses the race gets retried by the SDK against the
+    // now-committed state of the winner -- by then it can fail on EITHER
+    // check inside the transaction (the duel-count check this test targets,
+    // or the createDuel cooldown, since the winner's commit just set
+    // lastDuelCreatedAt to "now"). Both are valid proof the transaction
+    // serialized the two calls instead of letting both through; asserting
+    // one specific message would make this test flaky on unrelated timing.
+    expect(String((rejected[0] as PromiseRejectedResult).reason)).toMatch(
+      /Plan darmowy pozwala mieć tylko 1|Zbyt wiele wyzwań w krótkim czasie/
+    );
+
+    // Firestore's transaction serialization is what's actually under test
+    // here -- confirm the final on-disk state agrees with the promise
+    // outcomes above (exactly one open duel survives), not just that one
+    // call happened to throw.
+    const [asP1, asP2] = await Promise.all([
+      db.collection("duels").where("player1Id", "==", p1).get(),
+      db.collection("duels").where("player2Id", "==", p1).get(),
+    ]);
+    expect(asP1.size + asP2.size).toBe(1);
+  });
 });
 
 describe("resolveDuelAction -- accept/decline/cancel", () => {
