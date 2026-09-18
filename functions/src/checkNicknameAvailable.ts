@@ -1,5 +1,5 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
-import { db } from "./admin";
+import { db, MAX_CALL_INSTANCES } from "./admin";
 
 // audit finding #35: this endpoint has no auth requirement by design (it
 // must work before the caller has an account), which also means it has no
@@ -81,7 +81,7 @@ function clientIpFromForwardedFor(header: unknown): string {
   return hops.length > 0 ? hops[0] : "unknown";
 }
 
-export const checkNicknameAvailable = onCall(async (request) => {
+export const checkNicknameAvailable = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (request) => {
   const ip = request.rawRequest.ip || clientIpFromForwardedFor(request.rawRequest.headers["x-forwarded-for"]);
   if (!checkIpRateLimit(ip)) {
     throw new HttpsError("resource-exhausted", "Zbyt wiele zapytań. Spróbuj ponownie za chwilę.");

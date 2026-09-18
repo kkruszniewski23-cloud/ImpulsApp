@@ -1,6 +1,6 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
-import { db } from "./admin";
+import { db, MAX_CALL_INSTANCES } from "./admin";
 import { getWarsawDayKey } from "./domain/xp";
 
 /**
@@ -21,7 +21,7 @@ import { getWarsawDayKey } from "./domain/xp";
  * day). Using getWarsawDayKey() here for both makes the comparison actually
  * work.
  */
-export const activateRestDay = onCall(async (request) => {
+export const activateRestDay = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
 
@@ -31,7 +31,22 @@ export const activateRestDay = onCall(async (request) => {
     if (!snap.exists) throw new HttpsError("not-found", "Nie znaleziono profilu użytkownika.");
     const data = snap.data()!;
 
-    if (data.isRestDayActive) {
+    const now = new Date();
+    const todayKey = getWarsawDayKey(now);
+    // Security/perf audit (2026-09-18): isRestDayActive used to only ever
+    // get cleared by a nontransactional updateDoc from App.tsx's own
+    // onSnapshot listener (a Firestore write triggered as a SIDE EFFECT of
+    // rendering, not owned by any Cloud Function) -- if that write hadn't
+    // landed yet (no open app instance, a dropped request, or simply lost a
+    // race against this very call), a genuinely expired rest day (its
+    // restDayDate is not today) permanently blocked every future activation
+    // with the error below, even though nothing about it is still "active"
+    // in any meaningful sense. Treating a stale restDayDate as already
+    // expired here -- the one place that actually owns this field -- closes
+    // that race and makes the field self-healing without depending on any
+    // client-side write ever happening.
+    const isStale = data.isRestDayActive && data.restDayDate && data.restDayDate !== todayKey;
+    if (data.isRestDayActive && !isStale) {
       throw new HttpsError("failed-precondition", "Dzień regeneracji jest już aktywny!");
     }
     const availableRestDays = data.availableRestDays ?? 1;
@@ -39,11 +54,10 @@ export const activateRestDay = onCall(async (request) => {
       throw new HttpsError("failed-precondition", "Nie masz dostępnych dni regeneracji!");
     }
 
-    const now = new Date();
     const update = {
       availableRestDays: availableRestDays - 1,
       isRestDayActive: true,
-      restDayDate: getWarsawDayKey(now),
+      restDayDate: todayKey,
       updatedAt: now.toISOString(),
     };
     tx.update(userRef, update);

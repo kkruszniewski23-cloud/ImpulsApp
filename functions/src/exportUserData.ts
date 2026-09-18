@@ -1,6 +1,6 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import type { QuerySnapshot, DocumentSnapshot } from "firebase-admin/firestore";
-import { db } from "./admin";
+import { db, MAX_CALL_INSTANCES } from "./admin";
 
 // Firestore Timestamp fields (e.g. rate_limits' serverTimestamp() writes)
 // don't round-trip cleanly through an onCall response as-is -- convert them
@@ -35,7 +35,7 @@ function mapDoc(snap: DocumentSnapshot): Record<string, unknown> | null {
  * to request.auth.uid -- there's no parameter naming which user to export,
  * so this can only ever return the caller's own data.
  */
-export const exportUserData = onCall(async (request) => {
+export const exportUserData = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) {
     throw new HttpsError("unauthenticated", "Musisz być zalogowany.");

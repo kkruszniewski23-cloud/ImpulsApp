@@ -105,36 +105,63 @@ export const sendStreakReminders = onSchedule(
       candidates.map((c) => db.collection("users").doc(c.userId).collection("private").doc("pii").get())
     );
 
-    for (let i = 0; i < candidates.length; i++) {
-      const { userId, currentStreak } = candidates[i];
-      const piiSnap = piiSnaps[i];
-      const token = piiSnap.exists ? (piiSnap.data()?.notification_token as string | undefined) : undefined;
-      if (!token) continue;
+    // Security/perf audit (2026-09-18): this used to be a single sequential
+    // `for` awaiting BOTH the FCM send and the notification_logs write per
+    // candidate, one at a time -- the same shape audit finding #27 already
+    // fixed for the PII read above (see its own comment), just one loop
+    // later. Real preferred-hour distribution is not uniform (typical peaks
+    // around 8:00/12:00/20:00/21:00 easily concentrate 20-40% of a 10k-user
+    // base into one hourly run, i.e. thousands of candidates), and at
+    // ~150-300ms per send+write pair, a few thousand candidates sequentially
+    // can exceed this function's own timeoutSeconds: 300 well before reaching
+    // the end of the list -- everyone after the cutoff silently never gets
+    // their reminder that hour, with nothing but the final summary log (which
+    // itself never runs) to show for it. Chunked with Promise.allSettled
+    // instead, mirroring leagues.ts's BATCH_CONCURRENCY pattern: bounded
+    // parallelism, not an unbounded fire-all-at-once that could overwhelm
+    // FCM/Firestore with a burst.
+    const SEND_CONCURRENCY = 50;
+    for (let start = 0; start < candidates.length; start += SEND_CONCURRENCY) {
+      const chunk = candidates.slice(start, start + SEND_CONCURRENCY);
+      const chunkPiiSnaps = piiSnaps.slice(start, start + SEND_CONCURRENCY);
 
-      const title = "🔥 Nie strać swojego streaku!";
-      const body = `Masz aktywny streak ${currentStreak} dni! Otwórz aplikację i zrealizuj dzisiejsze zadanie, aby nie przerwać serii.`;
+      const results = await Promise.allSettled(
+        chunk.map(async ({ userId, currentStreak }, idx): Promise<boolean> => {
+          const piiSnap = chunkPiiSnaps[idx];
+          const token = piiSnap.exists ? (piiSnap.data()?.notification_token as string | undefined) : undefined;
+          if (!token) return false;
 
-      try {
-        const response = await messaging.send({
-          token,
-          notification: { title, body },
-          data: { type: "streak_reminder", deep_link: "/tasks/today" },
-        });
-        sent++;
+          const title = "🔥 Nie strać swojego streaku!";
+          const body = `Masz aktywny streak ${currentStreak} dni! Otwórz aplikację i zrealizuj dzisiejsze zadanie, aby nie przerwać serii.`;
 
-        const logId = `log-streak-${userId}-${todayDate}`;
-        await db.collection("notification_logs").doc(logId).set({
-          id: logId,
-          user_id: userId,
-          notification_type: "streak_reminder",
-          title,
-          body,
-          sent_at: now.toISOString(),
-          opened: false,
-          fcm_message_id: response,
-        });
-      } catch (err) {
-        logger.warn(`sendStreakReminders: failed to send to ${userId}:`, err);
+          const response = await messaging.send({
+            token,
+            notification: { title, body },
+            data: { type: "streak_reminder", deep_link: "/tasks/today" },
+          });
+
+          const logId = `log-streak-${userId}-${todayDate}`;
+          await db.collection("notification_logs").doc(logId).set({
+            id: logId,
+            user_id: userId,
+            notification_type: "streak_reminder",
+            title,
+            body,
+            sent_at: now.toISOString(),
+            opened: false,
+            fcm_message_id: response,
+          });
+          return true;
+        })
+      );
+
+      for (let i = 0; i < results.length; i++) {
+        const result = results[i];
+        if (result.status === "fulfilled") {
+          if (result.value) sent++;
+        } else {
+          logger.warn(`sendStreakReminders: failed to send to ${chunk[i].userId}:`, result.reason);
+        }
       }
     }
 

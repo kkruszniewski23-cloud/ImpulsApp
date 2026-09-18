@@ -41,6 +41,31 @@ export const app = initializeApp(firebaseConfig);
 // repo yet) before App Attest/DeviceCheck can work there -- until then the
 // plugin's native call will fail silently into "no token", same as before
 // this change, so it's safe to ship regardless.
+// Security/perf audit (2026-09-18): FirebaseAppCheck.getToken() below is a
+// native Capacitor plugin call with no timeout of its own -- the same class
+// of "can simply never resolve" risk already fixed elsewhere this round
+// (src/utils/pushNotificationUtils.ts audit finding #42,
+// src/utils/revenueCatService.ts). Harmless today since Enforce is off (the
+// SDK just proceeds without a token on any failure/rejection here -- see
+// this file's own comment below), but this exact getToken callback is what
+// the Firebase SDK calls before EVERY Firestore/Storage/Functions request
+// once Enforce is turned on for real -- at that point a hung native bridge
+// here would freeze the entire app's networking, not just App Check.
+// Timing it out now means Enforce can be turned on later without this
+// becoming a new failure mode to discover then.
+const APP_CHECK_TOKEN_TIMEOUT_MS = 8000;
+function withAppCheckTimeout<T>(promise: Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`FirebaseAppCheck.getToken() timed out after ${APP_CHECK_TOKEN_TIMEOUT_MS}ms.`));
+    }, APP_CHECK_TOKEN_TIMEOUT_MS);
+    promise.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (error) => { clearTimeout(timer); reject(error); }
+    );
+  });
+}
+
 async function initAppCheck() {
   try {
     const recaptchaSiteKey = import.meta.env.VITE_RECAPTCHA_V3_SITE_KEY as string | undefined;
@@ -66,7 +91,7 @@ async function initAppCheck() {
     initializeAppCheck(app, {
       provider: new CustomProvider({
         getToken: async () => {
-          const result = await FirebaseAppCheck.getToken();
+          const result = await withAppCheckTimeout(FirebaseAppCheck.getToken());
           return {
             token: result.token,
             expireTimeMillis: result.expireTimeMillis ?? Date.now() + 60 * 60 * 1000

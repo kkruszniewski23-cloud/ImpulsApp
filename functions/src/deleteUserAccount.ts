@@ -2,7 +2,7 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
 import { FieldValue } from "firebase-admin/firestore";
 import type { Query } from "firebase-admin/firestore";
-import { db, authAdmin, storageBucket } from "./admin";
+import { db, authAdmin, storageBucket, MAX_CALL_INSTANCES } from "./admin";
 import { applyXpDelta } from "./domain/xp";
 
 const BATCH_LIMIT = 450;
@@ -180,7 +180,7 @@ async function deleteQuery(query: Query): Promise<void> {
  * user to retry -- never a state where Auth says "gone" but Firestore still
  * has data with no owner.
  */
-export const deleteUserAccount = onCall(async (request) => {
+export const deleteUserAccount = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) {
     throw new HttpsError("unauthenticated", "Musisz być zalogowany.");

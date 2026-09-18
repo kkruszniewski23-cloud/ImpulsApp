@@ -1,6 +1,6 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
-import { db, authAdmin, isAdminUser } from "./admin";
+import { db, authAdmin, isAdminUser, MAX_CALL_INSTANCES } from "./admin";
 
 interface BanUserRequest {
   targetUid: string;
@@ -39,7 +39,7 @@ interface BanUserRequest {
  * AdminPanel.tsx's/UserProfileModal.tsx's own display of the flag -- neither
  * of those UI-only uses needed to change.
  */
-export const banUser = onCall(async (request) => {
+export const banUser = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (request) => {
   if (!isAdminUser(request.auth)) {
     throw new HttpsError("permission-denied", "Ta operacja wymaga uprawnień administratora.");
   }

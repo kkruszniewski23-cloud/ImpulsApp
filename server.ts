@@ -220,6 +220,20 @@ function calculateXpForDifficulty(difficulty: string): number {
   return 75; // Default intermediate fallback
 }
 
+// Mirrors functions/src/domain/xp.ts's getWarsawDayKey() exactly -- this
+// file (the root Express server) is a separate TypeScript package from
+// functions/, so it can't import that one directly, and duplicating this
+// pure, ~6-line helper is simpler than wiring up a shared package for it.
+function getWarsawDayKey(date: Date = new Date()): string {
+  const formatter = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Warsaw",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  return formatter.format(date);
+}
+
 // Bounds for user-controlled arrays/strings that get interpolated into
 // Gemini prompts below. Without these, a request body can carry an
 // arbitrarily large or crafted history/reflections/habits payload -- either
@@ -324,6 +338,26 @@ function withGeminiTimeout(): { signal: AbortSignal; clear: () => void } {
   return { signal: controller.signal, clear: () => clearTimeout(timer) };
 }
 
+// Security/perf audit (2026-09-18): unlike the Gemini call above (which
+// takes an AbortSignal directly), neither the Resend SDK nor nodemailer's
+// sendMail() in the OTP-send endpoint below had ANY timeout -- a slow/hung
+// provider held the request (and its Cloud Run instance slot) open
+// indefinitely, with nothing to bound it. Promise.race here doesn't cancel
+// the underlying HTTP call (neither SDK exposes a cancellation hook this
+// generically), but it does let the request handler give up and respond
+// once EMAIL_SEND_TIMEOUT_MS elapses, freeing the instance slot -- the
+// abandoned send either completes harmlessly in the background or fails on
+// its own later, either way with nothing left waiting on it here.
+const EMAIL_SEND_TIMEOUT_MS = 15_000;
+function withEmailTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) => {
+      setTimeout(() => reject(new Error(`${label} timed out after ${EMAIL_SEND_TIMEOUT_MS}ms.`)), EMAIL_SEND_TIMEOUT_MS);
+    }),
+  ]);
+}
+
 // 1. Generate challenge with Gemini.
 //
 // audit (2026-09-11, explicit product decision): this endpoint used to fall
@@ -337,10 +371,46 @@ function withGeminiTimeout(): { signal: AbortSignal; clear: () => void } {
 // database one.
 const AI_UNAVAILABLE_MESSAGE = "Generator wyzwań AI jest obecnie niedostępny. Sprawdź połączenie z internetem i spróbuj ponownie za chwilę.";
 
+// A client can request at most this many fresh challenges per Warsaw
+// calendar day -- must match App.tsx's own client-side check
+// (generateNewChallenge's `currentDrawnList.length >= 3`).
+const MAX_DAILY_CHALLENGE_DRAWS = 3;
+
 app.post("/api/challenge/generate", requireAuth, async (req: AuthedRequest, res) => {
   if (!checkIpRateLimit(challengeGenerationAttemptsByUid, req.uid!, GEMINI_UID_WINDOW_MS, GEMINI_UID_MAX)) {
     console.warn(`[GEMINI] challenge/generate rate limit exceeded for uid ${req.uid}.`);
     return res.status(429).json({ error: "Zbyt wiele wygenerowanych wyzwań. Spróbuj ponownie za kilka minut." });
+  }
+
+  // Security/perf audit (2026-09-18): the "3 draws per day" limit was only
+  // ever enforced client-side (App.tsx's generateNewChallenge checks its own
+  // local currentDrawnList.length before calling this endpoint) -- a caller
+  // hitting this endpoint directly (curl/devtools with a valid idToken)
+  // could generate unlimited challenges per day, and even a genuinely
+  // honest client with divergent local state (two open app instances) could
+  // exceed it. Re-derive "how many did this user actually draw today" from
+  // Firestore's own drawnChallengesThisDay (each entry's own createdAt),
+  // not from anything the client asserts. Fails open (skips the check) if
+  // Firestore is unreachable, matching this file's other rate-limit checks'
+  // established behavior -- never let the limiter itself being down block
+  // genuine traffic.
+  const firestoreForDrawCheck = getFirestoreInstance();
+  if (firestoreForDrawCheck) {
+    try {
+      const userSnap = await firestoreForDrawCheck.collection("users").doc(req.uid!).get();
+      const drawn = userSnap.exists && Array.isArray(userSnap.data()?.drawnChallengesThisDay)
+        ? (userSnap.data()!.drawnChallengesThisDay as Array<{ createdAt?: unknown }>)
+        : [];
+      const todayKey = getWarsawDayKey();
+      const drawnToday = drawn.filter(
+        (c) => typeof c?.createdAt === "string" && getWarsawDayKey(new Date(c.createdAt as string)) === todayKey
+      ).length;
+      if (drawnToday >= MAX_DAILY_CHALLENGE_DRAWS) {
+        return res.status(429).json({ error: "Wykorzystałeś już limit 3 losowań na dzisiaj!" });
+      }
+    } catch (err) {
+      console.error("[GEMINI] challenge/generate: failed to verify daily draw count, allowing request:", err);
+    }
   }
 
   if (!ai) {
@@ -919,13 +989,13 @@ app.post("/api/send-code", async (req, res) => {
   if (resendKey && resendKey.trim() !== "" && resendKey !== "MY_RESEND_API_KEY") {
     try {
       const resend = new Resend(resendKey);
-      await resend.emails.send({
+      await withEmailTimeout(resend.emails.send({
         from: process.env.SMTP_SENDER || 'otp@impulsapp.pl',
         to: cleanEmail,
         subject: `Twój kod weryfikacyjny Impuls: ${code}`,
         text: `Witaj w Impuls!\n\nTwój jednorazowy kod weryfikacyjny to: ${code}\n\nKod jest ważny przez 15 minut.`,
         html: emailHtml
-      });
+      }), "Resend.emails.send()");
       return res.json({ success: true, method: "resend", message: "Kod weryfikacyjny został wysłany za pomocą usługi Resend! Sprawdź pocztę." });
     } catch (resendError: unknown) {
       console.error("Resend error while sending verification code:", resendError);
@@ -952,7 +1022,7 @@ app.post("/api/send-code", async (req, res) => {
         },
       });
 
-      await transporter.sendMail({
+      await withEmailTimeout(transporter.sendMail({
         // audit (independent review, 2026-09-07): was
         // '"Impuls Planer" <no-reply@daily.pl>' -- an apparent pre-rebrand
         // leftover (the app and its emails are "Impuls" everywhere else,
@@ -963,7 +1033,7 @@ app.post("/api/send-code", async (req, res) => {
         subject: `Twój kod weryfikacyjny Impuls: ${code}`,
         text: `Witaj w Impuls!\n\nTwój jednorazowy kod weryfikacyjny to: ${code}\n\nKod jest ważny przez 15 minut.`,
         html: emailHtml
-      });
+      }), "nodemailer.sendMail()");
       return res.json({ success: true, method: "smtp", message: "Kod weryfikacyjny został wysłany na Twój adres e-mail (SMTP)!" });
     } catch (smtpError: unknown) {
       console.error("SMTP error while sending verification code:", smtpError);

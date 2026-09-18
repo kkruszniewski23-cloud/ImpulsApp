@@ -612,8 +612,25 @@ service cloud.firestore {
                     && request.resource.data.keys().hasOnly([
                       'name', 'nickname', 'nicknameLowercase', 'interests', 'goals', 'ageRange', 'difficulty',
                       'level', 'xp', 'streak', 'completedCount', 'badges', 'avatarUrl',
-                      'paymentPlan', 'premiumPlan', 'updatedAt'
+                      'paymentPlan', 'premiumPlan', 'updatedAt', 'trialStartDate'
                     ])
+                    // Security/perf audit (2026-09-18): the 3-day free
+                    // trial's start date used to live ONLY in localStorage,
+                    // per-device -- reinstalling the app (or logging into
+                    // the same account on a new device) found no local
+                    // value, minted a brand-new "now" as trialStartDate, and
+                    // granted another fresh 3-day trial, indefinitely.
+                    // Writing it here, once, at account creation, and
+                    // leaving it out of the update hasOnly() below (so no
+                    // later write can ever touch it -- see that rule's own
+                    // comment) makes it a real, permanent, non-renewable
+                    // fact about the account instead. Only type-checked (not
+                    // pinned to request.time): the field can only ever be
+                    // set ONCE, at the same moment as every other
+                    // initial-value field on this document, and picking an
+                    // unfavorable value at that single moment is not a
+                    // repeatable exploit the way a mutable field would be.
+                    && (!request.resource.data.keys().hasAny(['trialStartDate']) || request.resource.data.trialStartDate is string)
                     && isValidUserPublic(request.resource.data)
                     && hasNoPublicPii(request.resource.data)
                     // The atomic nicknames/{nicknameLower} reservation
@@ -891,12 +908,20 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(postId)
                     && (isAdmin() || resource.data.authorId == request.auth.uid);
 
-      // Nested comments subcollection
-      match /comments/{commentId} {
-        allow read: if isSignedIn() && isValidId(commentId);
-        allow create: if isSignedIn() && isValidId(commentId) && request.resource.data.authorId == request.auth.uid;
-        allow delete: if isSignedIn() && isValidId(commentId) && resource.data.authorId == request.auth.uid;
-      }
+      // Security/perf audit (2026-09-18): removed a dead
+      // `match /comments/{commentId} { ... }` subcollection rule here --
+      // grepping the whole codebase (src/, functions/src/) confirms nothing
+      // ever writes to posts/{postId}/comments/*; the real comment
+      // mechanism is the `comments` array APPENDED directly to the post
+      // document itself (see the Tier 2 update rule above: rate-limited,
+      // size-capped, isBlocked()-checked, and gated on the post's own
+      // visibility/audience). That rule had none of those protections --
+      // any signed-in user could write an unbounded number of ~1MiB
+      // documents into ANY post's (including a private one's) subcollection,
+      // unmoderated and invisible to the post's own owner. Mirrors the
+      // already-removed dead `users/{uid}/timeline` subcollection rule
+      // (see the Users section's own comment on that removal) -- default
+      // deny (the top-level `match /{document=**}`) now covers this path.
 
       // Nested likes subcollection
       match /likes/{userId} {

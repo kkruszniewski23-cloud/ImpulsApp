@@ -1,6 +1,6 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
-import { db } from "./admin";
+import { db, MAX_CALL_INSTANCES } from "./admin";
 import { maxHabitsForTier } from "./domain/habits";
 
 const MAX_TITLE_LENGTH = 200;
@@ -36,7 +36,7 @@ interface CreateHabitRequest {
  * second of two concurrent calls is guaranteed to see the first one's new
  * habit on retry and correctly gets rejected.
  */
-export const createHabit = onCall(async (request) => {
+export const createHabit = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
 

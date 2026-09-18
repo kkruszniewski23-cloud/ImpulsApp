@@ -2267,6 +2267,56 @@ describe("audit (independent review, 2026-09-07) -- users/{uid} create now cross
   });
 });
 
+describe("security/perf audit (2026-09-18) -- trialStartDate is set-once at account creation, then permanently immutable", () => {
+  const base = { name: "x", level: 1, xp: 0, streak: 0, completedCount: 0 };
+
+  it("allows setting trialStartDate at account creation", async () => {
+    await assertSucceeds(
+      asUser(USER_A).collection("users").doc(USER_A).set({ ...base, trialStartDate: new Date().toISOString() })
+    );
+  });
+
+  it("rejects a non-string trialStartDate at account creation", async () => {
+    await assertFails(
+      asUser(USER_B).collection("users").doc(USER_B).set({ ...base, trialStartDate: 12345 })
+    );
+  });
+
+  it("blocks any later update from touching trialStartDate, even to a plausible-looking value", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("users").doc(USER_A).set({ ...base, trialStartDate: "2020-01-01T00:00:00.000Z" });
+    });
+    await assertFails(
+      asUser(USER_A).collection("users").doc(USER_A).update({ trialStartDate: new Date().toISOString() })
+    );
+  });
+});
+
+describe("security/perf audit (2026-09-18) -- dead posts/{postId}/comments/{commentId} subcollection rule removed", () => {
+  it("denies writing to the now-unruled comments subcollection (falls through to default deny)", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("posts").doc("post-1").set({
+        authorId: USER_A, content: "hi", visibility: "public", createdAt: new Date().toISOString(),
+      });
+    });
+    await assertFails(
+      asUser(USER_A).collection("posts").doc("post-1").collection("comments").doc("c1").set({ authorId: USER_A, text: "hi" })
+    );
+  });
+
+  it("denies reading the now-unruled comments subcollection too", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("posts").doc("post-2").set({
+        authorId: USER_A, content: "hi", visibility: "public", createdAt: new Date().toISOString(),
+      });
+      await ctx.firestore().collection("posts").doc("post-2").collection("comments").doc("c1").set({ authorId: USER_A, text: "hi" });
+    });
+    await assertFails(
+      asUser(USER_A).collection("posts").doc("post-2").collection("comments").doc("c1").get()
+    );
+  });
+});
+
 describe("independent review, 2026-09-07 (4th audit round) -- hasOnly() regressions from the 3rd round's fix", () => {
   it("still allows a client update on a dailyReviews doc after awardRewardXp (Admin SDK) has set xpAwarded on it", async () => {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {

@@ -1,6 +1,6 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
-import { db } from "./admin";
+import { db, MAX_CALL_INSTANCES } from "./admin";
 import { applyXpDelta, getWarsawDayKey } from "./domain/xp";
 
 // Fixed, server-defined XP amounts per reward reason -- never a
@@ -40,7 +40,7 @@ interface AwardRewardXpRequest {
   reviewDate?: string; // required for daily_review -- the "date" field of the dailyReviews doc the client already wrote
 }
 
-export const awardRewardXp = onCall(async (request) => {
+export const awardRewardXp = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
 

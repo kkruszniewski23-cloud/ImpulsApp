@@ -1,6 +1,6 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
-import { db } from "./admin";
+import { db, MAX_CALL_INSTANCES } from "./admin";
 import {
   applyMainXp,
   applyAttributeXp,
@@ -43,7 +43,7 @@ interface CompleteChallengeRequest {
  * also legitimately write them and haven't been migrated yet -- migrating
  * those, and duel XP (which shares handleAwardXp), is Milestone D.
  */
-export const completeChallenge = onCall(async (request) => {
+export const completeChallenge = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) {
     throw new HttpsError("unauthenticated", "Musisz być zalogowany.");

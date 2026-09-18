@@ -1,7 +1,7 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
 import { FieldValue } from "firebase-admin/firestore";
-import { db, isAdminUser } from "./admin";
+import { db, isAdminUser, MAX_CALL_INSTANCES } from "./admin";
 
 const PUBLIC_PII_FIELDS = ["email", "emailLowercase", "phone", "notification_token", "fcmToken", "aiInsight"] as const;
 // audit (independent review, 2026-09-07, 4th audit round): PRIVATE_PII_FIELDS
@@ -30,7 +30,7 @@ export const migratePublicUserPii = onCall(
   // function was missing the same headroom despite doing the same kind of
   // work (already paginated in 300-doc pages, but still one single
   // invocation processing every page before returning).
-  { memory: "512MiB", timeoutSeconds: 300 },
+  { memory: "512MiB", timeoutSeconds: 300, maxInstances: MAX_CALL_INSTANCES },
   async (request) => {
   if (!isAdminUser(request.auth)) {
     throw new HttpsError("permission-denied", "Ta operacja wymaga uprawnień administratora.");

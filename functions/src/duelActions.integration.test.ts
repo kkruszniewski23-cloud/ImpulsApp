@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import type { CallableRequest } from "firebase-functions/v2/https";
 import { createDuel, resolveDuelAction, submitDuelDay, adminResolveDuel } from "./duelActions";
-import { db } from "./admin";
+import { db, storageBucket } from "./admin";
 import { toTotalXp } from "./domain/xp";
 
 /**
@@ -782,11 +782,27 @@ describe("submitDuelDay -- proofUrl/proofText validation (audit finding #22)", (
     const { p1, duelId } = await seedPhotoDuel();
     const result = await submitDuelDay.run(
       callableRequest(
-        { duelId, action: "submit" as const, dayNumber: 1, proofUrl: `https://firebasestorage.googleapis.com/v0/b/x/o/duel-proofs%2F${p1}%2Fp.jpg?alt=media` },
+        { duelId, action: "submit" as const, dayNumber: 1, proofUrl: `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(storageBucket.name)}/o/duel-proofs%2F${p1}%2Fp.jpg?alt=media` },
         p1
       )
     );
     expect(result.message).toMatch(/Wysłano dowód/);
+  });
+
+  // Security/perf audit (2026-09-18): isValidProofUrl now also anchors the
+  // `{bucket}` path segment to this project's own storage bucket -- a URL
+  // that otherwise looks exactly right (right hostname, right uid prefix)
+  // but points at a DIFFERENT bucket must still be rejected.
+  it("rejects a PHOTO submission whose proofUrl points at a different Storage bucket", async () => {
+    const { p1, duelId } = await seedPhotoDuel();
+    await expect(
+      submitDuelDay.run(
+        callableRequest(
+          { duelId, action: "submit" as const, dayNumber: 1, proofUrl: `https://firebasestorage.googleapis.com/v0/b/some-other-project.appspot.com/o/duel-proofs%2F${p1}%2Fp.jpg?alt=media` },
+          p1
+        )
+      )
+    ).rejects.toThrow(/nieprawidłowy format/i);
   });
 
   // independent audit round 8: isValidProofUrl used to accept ANY https://
@@ -807,7 +823,7 @@ describe("submitDuelDay -- proofUrl/proofText validation (audit finding #22)", (
     await expect(
       submitDuelDay.run(
         callableRequest(
-          { duelId, action: "submit" as const, dayNumber: 1, proofUrl: `https://firebasestorage.googleapis.com/v0/b/x/o/duel-proofs%2F${p2}%2Fp.jpg?alt=media` },
+          { duelId, action: "submit" as const, dayNumber: 1, proofUrl: `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(storageBucket.name)}/o/duel-proofs%2F${p2}%2Fp.jpg?alt=media` },
           p1
         )
       )

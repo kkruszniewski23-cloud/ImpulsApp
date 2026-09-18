@@ -31,7 +31,7 @@ import { UserPreferences, UserStats, Challenge, FeedPost, Badge, SmartGoal, Goal
 import { checkBadgeUnlocks } from "./domain/badges";
 import { applyMainXp } from "./domain/xp";
 import { buildSessionFromUserData } from "./domain/session";
-import { Flame, Users, Shield, Award, Bell, X, Laptop, Target, Trophy, Zap, RefreshCw } from "lucide-react";
+import { Flame, Users, Shield, Award, Bell, X, Laptop, Target, Trophy, Zap, RefreshCw, WifiOff } from "lucide-react";
 import { getApiUrl, isNativeApp } from "./utils/api";
 import { revenueCatService } from "./utils/revenueCatService";
 import { isAdminUser } from "./utils/adminAccess";
@@ -248,6 +248,30 @@ function PaywallScreen({ onSuccess, onDismiss, onLogout }: PaywallScreenProps) {
   );
 }
 
+// Security/perf audit (2026-09-18): mirrors the timeout pattern already
+// established in src/utils/pushNotificationUtils.ts (audit finding #42) and
+// src/utils/revenueCatService.ts (this same audit round) for a native
+// Capacitor plugin call that can simply never resolve -- a hung bridge, a
+// dead native module -- leaving the caller's `await` (and everything
+// downstream of it, here the whole Google/Apple login screen) frozen with
+// no spinner limit or way to recover short of a full app restart. Used only
+// for the native FirebaseAuthentication.signInWith* calls below: those
+// present a quick native account picker (not an extended data-entry flow
+// like a payment sheet), so a generous-but-finite budget here matches
+// pushNotificationUtils' own precedent rather than leaving it unbounded.
+const AUTH_CALL_TIMEOUT_MS = 20000;
+function withAuthTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${AUTH_CALL_TIMEOUT_MS}ms.`));
+    }, AUTH_CALL_TIMEOUT_MS);
+    promise.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (error) => { clearTimeout(timer); reject(error); }
+    );
+  });
+}
+
 // audit C1: email/phone/notification_token/aiInsight live only in
 // users/{userId}/private/pii (owner-read-only), never on the public users
 // doc that any signed-in user can get/list. Every login/hydration path pulls
@@ -450,6 +474,17 @@ export default function App() {
   const isPro = premiumPlan === "premium" || paymentPlan !== "none";
   const [dismissedPaywall, setDismissedPaywall] = useState<boolean>(false);
   const [trialStartDate, setTrialStartDate] = useState<string | null>(null);
+  // Security/perf audit (2026-09-18): nothing in this app previously checked
+  // connectivity at all -- an httpsCallable (completeChallenge,
+  // completeHabitAction, etc.) fired while offline just hung on the SDK's
+  // own ~70s default timeout with no feedback beyond a spinner, before
+  // finally showing a generic error. navigator.onLine/the online/offline
+  // window events aren't a perfect signal (a captive portal or a flaky
+  // connection can report "online" while requests still fail), so this is
+  // used only as a fast, honest "definitely offline" short-circuit for an
+  // immediate, specific message -- a real request is still attempted and
+  // still has its own error handling whenever the browser reports online.
+  const [isOnline, setIsOnline] = useState<boolean>(() => (typeof navigator === "undefined" ? true : navigator.onLine));
   // Tracked (synced from Firestore/RevenueCat, persisted to localStorage) but
   // not currently read anywhere -- kept for a future "member since" display
   // rather than removed, since the write side already does the real work.
@@ -675,6 +710,21 @@ export default function App() {
     return () => window.removeEventListener("keydown", handleEscapeKey);
   }, [showNotificationsModal, showShareReflectionModal, showGoogleMockSelection, showLogin]);
 
+  // Security/perf audit (2026-09-18): tracks browser/WebView-reported
+  // connectivity so network-dependent actions can fail fast with a clear
+  // message instead of silently hanging on a ~70s SDK timeout. See isOnline's
+  // own declaration for why this is a best-effort signal, not a guarantee.
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, []);
+
   // Sync friendsList to localStorage (as a cache/backup) and Firestore
   useEffect(() => {
     localStorage.setItem("dc_friends", JSON.stringify(friendsList));
@@ -711,23 +761,44 @@ export default function App() {
 
         const userId = firebaseUser.uid;
 
-        // Initialize/retrieve 3-day free trial start date
-        let tStart = localStorage.getItem(`trial_start_${userId}`);
-        if (!tStart) {
-          tStart = new Date().toISOString();
-          localStorage.setItem(`trial_start_${userId}`, tStart);
-        }
-        setTrialStartDate(tStart);
-
         try {
           const userDoc = await getDoc(doc(db, "users", userId));
           if (userDoc.exists()) {
             const userData = userDoc.data();
             if (await rejectIfBanned(userData)) return;
 
+            // Security/perf audit (2026-09-18): trialStartDate now lives on
+            // the Firestore doc (set once, at account creation, permanently
+            // immutable -- see firestore.rules) instead of purely in
+            // per-device localStorage. Firestore is the source of truth
+            // whenever it's present; the localStorage fallback only serves
+            // accounts created BEFORE this field existed (which never had
+            // it written), so their already-in-progress trial isn't cut
+            // short by this change.
+            let tStart: string;
+            if (typeof userData.trialStartDate === "string") {
+              tStart = userData.trialStartDate;
+            } else {
+              const legacyStart = localStorage.getItem(`trial_start_${userId}`);
+              tStart = legacyStart || new Date().toISOString();
+              localStorage.setItem(`trial_start_${userId}`, tStart);
+            }
+            setTrialStartDate(tStart);
+
             // Check RevenueCat subscription status silently on auth load
             const loginRes = await revenueCatService.logIn(userId);
-            const rcProActive = loginRes.hasActiveEntitlement;
+            // Security/perf audit (2026-09-18): loginRes.checked distinguishes
+            // "RevenueCat confirmed no active entitlement" from "couldn't be
+            // verified at all" (offline, network error, timeout -- see
+            // revenueCatService.logIn's own comment). This used to treat
+            // both the same way and unconditionally trust
+            // hasActiveEntitlement -- a premium user opening the app offline
+            // (e.g. in a plane) briefly got downgraded to "free" locally
+            // (and had that written to localStorage), even though the
+            // Firestore doc just fetched above already has the correct,
+            // cached premiumPlan. When RevenueCat couldn't be checked, keep
+            // whatever Firestore already says instead of overwriting it.
+            const rcProActive = loginRes.checked ? loginRes.hasActiveEntitlement : userData.premiumPlan === "premium";
             // Local state mirrors RevenueCat's own answer; premiumPlan/paymentPlan
             // in Firestore are written exclusively by the RevenueCat webhook
             // (Admin SDK) now, so there's nothing for the client to sync back --
@@ -811,7 +882,11 @@ export default function App() {
             isInitialFriendsLoaded.current = true;
             setStats(hydratedStats);
 
-            // Sync local subscription status with RevenueCat results as the source of truth
+            // Re-derived from rcProActive (already reconciled with Firestore
+            // above when RevenueCat couldn't be checked) -- despite the
+            // variable names below, this is NOT a second independent read of
+            // userData.premiumPlan/paymentPlan, just the same resolved value
+            // applied to the rest of this session's local state.
             const firestorePaymentPlan = rcProActive ? "lifetime" : "none";
             const firestorePremiumPlan = rcProActive ? "premium" : "free";
             const firestoreSubStart = userData.subscriptionStartDate || null;
@@ -914,13 +989,20 @@ export default function App() {
       const todayStr = getWarsawDayKey();
       const dbIsActive = d.isRestDayActive !== undefined ? !!d.isRestDayActive : (stats.isRestDayActive ?? false);
       const dbRestDayDate = d.restDayDate || stats.restDayDate || "";
-      let resolvedIsRestDayActive = dbIsActive;
-      if (dbIsActive && dbRestDayDate && dbRestDayDate !== todayStr) {
-        resolvedIsRestDayActive = false;
-        updateDoc(ownUserRef, { isRestDayActive: false }).catch(err => {
-          console.error("Failed to automatically deactivate expired rest day in firestore:", err);
-        });
-      }
+      // Security/perf audit (2026-09-18): this used to ALSO write
+      // isRestDayActive:false straight back to Firestore here, as a side
+      // effect of this listener firing for ANY reason (not just an actual
+      // day transition -- e.g. a duel XP payout landing while a stale rest
+      // day sat unexpired). That nontransactional updateDoc could arrive
+      // AFTER a fresh, legitimate activateRestDay() call and blindly stomp
+      // it back to false -- the user's availableRestDays had already been
+      // decremented by that call's own transaction, so the rest day they
+      // just spent a limited resource on was silently voided with nothing
+      // to show for it. activateRestDay.ts now recognizes and self-heals a
+      // stale isRestDayActive on its own (see that function's own comment),
+      // so this only needs to resolve the value for LOCAL display -- it
+      // never writes anything back.
+      const resolvedIsRestDayActive = dbIsActive && (!dbRestDayDate || dbRestDayDate === todayStr);
 
       setStats(prev => ({
         ...prev,
@@ -1958,9 +2040,18 @@ export default function App() {
         // Sync to Firestore if logged in
         if (auth.currentUser) {
           try {
+            // Security/perf audit (2026-09-18): drawnChallengesThisDay used
+            // to be overwritten with this LOCAL client's own full list --
+            // if another instance of the app for the same account (a second
+            // browser tab, a split-view window on the same device) had
+            // already drawn a challenge this session that this instance's
+            // in-memory state never saw, this write silently erased it from
+            // Firestore. arrayUnion appends this one new challenge without
+            // ever depending on -- or overwriting -- whatever else is
+            // already there.
             await updateDoc(doc(db, "users", auth.currentUser.uid), {
               currentChallenge: enriched,
-              drawnChallengesThisDay: updatedDrawnList,
+              drawnChallengesThisDay: arrayUnion(enriched),
               updatedAt: new Date().toISOString()
             });
           } catch (err) {
@@ -2213,6 +2304,13 @@ export default function App() {
       triggerAlert("Musisz być zalogowany, aby ukończyć wyzwanie.");
       return false;
     }
+    // Security/perf audit (2026-09-18): fail fast instead of letting the
+    // proof-upload modal's spinner spin for ~70s before the SDK's own
+    // timeout finally surfaces a generic error -- see isOnline's comment.
+    if (!isOnline) {
+      triggerAlert("Brak połączenia z internetem. Sprawdź sieć i spróbuj ponownie.");
+      return false;
+    }
 
     try {
       const callCompleteChallenge = httpsCallable(functions, "completeChallenge");
@@ -2336,7 +2434,7 @@ export default function App() {
       // modal open (and the upload intact) so the user can just retry.
       return false;
     }
-  }, [currentChallenge, drawnChallengesThisDay, triggerAlert]);
+  }, [currentChallenge, drawnChallengesThisDay, triggerAlert, isOnline]);
 
   // Award XP helper (e.g. for focus / Pomodoro completion). Functional
   // update throughout (audit F10): this reads `stats`/`user` fresh from the
@@ -2599,6 +2697,13 @@ export default function App() {
           avatarUrl: preferences.avatarUrl || "",
           paymentPlan: "none",
           premiumPlan: "free",
+          // Security/perf audit (2026-09-18): set once, here, at account
+          // creation -- firestore.rules makes it permanently immutable
+          // afterward (absent from the owner-update allowlist), closing the
+          // reinstall-for-another-free-trial loophole a purely
+          // localStorage-only trial start date left open. See the matching
+          // rules comment on users/{userId}'s create rule.
+          trialStartDate: new Date().toISOString(),
           updatedAt: new Date().toISOString()
         };
 
@@ -2721,6 +2826,9 @@ export default function App() {
         avatarUrl: tempUser.avatarUrl || "",
         paymentPlan: "none",
         premiumPlan: "free",
+        // Security/perf audit (2026-09-18) -- see the matching comment in
+        // handleOnboardingComplete above.
+        trialStartDate: new Date().toISOString(),
         updatedAt: new Date().toISOString()
       };
 
@@ -2821,7 +2929,7 @@ export default function App() {
       let firebaseUser;
       if (isNativeApp()) {
         const { FirebaseAuthentication } = await import("@capacitor-firebase/authentication");
-        const result = await FirebaseAuthentication.signInWithGoogle({});
+        const result = await withAuthTimeout(FirebaseAuthentication.signInWithGoogle({}), "FirebaseAuthentication.signInWithGoogle()");
         if (!result.credential?.idToken) {
           throw new Error("Nie udało się pobrać tokenu autoryzacji Google w trybie natywnym.");
         }
@@ -2927,7 +3035,7 @@ export default function App() {
       let firebaseUser;
       if (isNativeApp()) {
         const { FirebaseAuthentication } = await import("@capacitor-firebase/authentication");
-        const result = await FirebaseAuthentication.signInWithApple({});
+        const result = await withAuthTimeout(FirebaseAuthentication.signInWithApple({}), "FirebaseAuthentication.signInWithApple()");
         if (!result.credential?.idToken) {
           throw new Error("Nie udało się pobrać tokenu autoryzacji Apple w trybie natywnym.");
         }
@@ -4106,19 +4214,23 @@ export default function App() {
   // instead of writing a client-guessed value directly.
   const handleCompleteHabit = useCallback(async (habitId: string) => {
     if (!auth.currentUser) return;
+    if (!isOnline) {
+      triggerAlert("Brak połączenia z internetem. Sprawdź sieć i spróbuj ponownie.");
+      return;
+    }
     const completedHabitTitle = habits.find(h => h.id === habitId)?.title ?? "";
-    const previousHabits = habits;
-    const previousStats = stats;
 
-    setHabits(prev => {
-      const updated = prev.map(h => h.id === habitId
-        ? { ...h, currentStreak: h.currentStreak + 1, lastCompletedAt: new Date().toISOString() }
-        : h);
-      localStorage.setItem("dc_habits", JSON.stringify(updated));
-      return updated;
-    });
-    triggerAlert(`Nawyk "${completedHabitTitle}" zaliczony na dziś! +15 XP ⚡`);
-
+    // Security/perf audit (2026-09-18): this used to update local state
+    // (advanced streak) AND persist it to localStorage AND show the "+15 XP"
+    // success toast all BEFORE the network call -- the exact false-success-
+    // offline bug already fixed for handleCompleteChallenge (see that
+    // function's own comment, independent audit round 8): a user completing
+    // a habit while offline saw an immediate, persisted "success" that the
+    // server never confirmed, and if the app closed before the catch block
+    // below ran (a real possibility offline -- httpsCallable has no local
+    // queue the way a direct Firestore write would), that false state simply
+    // stuck. No optimistic update happens now; completeHabitAction.ts is the
+    // only source of truth for the new streak/level.
     try {
       const callCompleteHabitAction = httpsCallable(functions, "completeHabitAction");
       const response = await callCompleteHabitAction({ habitId, action: "complete" });
@@ -4132,32 +4244,26 @@ export default function App() {
         setStats(prev => ({ ...prev, ...result.user }));
         setUser(prev => prev ? { ...prev, weeklyXp: result.user!.weeklyXp, lastXpUpdateWeek: result.user!.lastXpUpdateWeek } : null);
       }
+      triggerAlert(`Nawyk "${completedHabitTitle}" zaliczony na dziś! +15 XP ⚡`);
     } catch (err) {
       console.error("Error completing habit:", err);
-      setHabits(previousHabits);
-      localStorage.setItem("dc_habits", JSON.stringify(previousHabits));
-      setStats(previousStats);
       triggerAlert("Nie udało się zaliczyć nawyku. Spróbuj ponownie.");
     }
-  }, [habits, stats, triggerAlert]);
+  }, [habits, triggerAlert, isOnline]);
 
   const handleLevelUpHabit = useCallback(async (habitId: string) => {
     if (!auth.currentUser) return;
+    if (!isOnline) {
+      triggerAlert("Brak połączenia z internetem. Sprawdź sieć i spróbuj ponownie.");
+      return;
+    }
     const currentHabit = habits.find(h => h.id === habitId);
     const habitTitle = currentHabit?.title ?? "";
     const nextLevel = (currentHabit?.level ?? 1) + 1;
-    const previousHabits = habits;
-    const previousStats = stats;
 
-    setHabits(prev => {
-      const updated = prev.map(h => h.id === habitId
-        ? { ...h, level: nextLevel, targetValue: Math.round(h.targetValue * 1.1), currentStreak: 0 }
-        : h);
-      localStorage.setItem("dc_habits", JSON.stringify(updated));
-      return updated;
-    });
-    triggerAlert(`Gratulacje! Nawyk "${habitTitle}" wszedł na Poziom ${nextLevel}! Cel wzrósł o 10%. +50 XP bonusu! 🚀🎯`);
-
+    // Security/perf audit (2026-09-18): no optimistic local update before
+    // the network call -- same false-success-offline fix as
+    // handleCompleteHabit above.
     try {
       const callCompleteHabitAction = httpsCallable(functions, "completeHabitAction");
       const response = await callCompleteHabitAction({ habitId, action: "levelup" });
@@ -4171,29 +4277,24 @@ export default function App() {
         setStats(prev => ({ ...prev, ...result.user }));
         setUser(prev => prev ? { ...prev, weeklyXp: result.user!.weeklyXp, lastXpUpdateWeek: result.user!.lastXpUpdateWeek } : null);
       }
+      triggerAlert(`Gratulacje! Nawyk "${habitTitle}" wszedł na Poziom ${nextLevel}! Cel wzrósł o 10%. +50 XP bonusu! 🚀🎯`);
     } catch (err) {
       console.error("Error leveling up habit:", err);
-      setHabits(previousHabits);
-      localStorage.setItem("dc_habits", JSON.stringify(previousHabits));
-      setStats(previousStats);
       triggerAlert("Nie udało się przeprowadzić awansu poziomu. Spróbuj ponownie.");
     }
-  }, [habits, stats, triggerAlert]);
+  }, [habits, triggerAlert, isOnline]);
 
   const handleKeepCurrentHabit = useCallback(async (habitId: string) => {
     if (!auth.currentUser) return;
+    if (!isOnline) {
+      triggerAlert("Brak połączenia z internetem. Sprawdź sieć i spróbuj ponownie.");
+      return;
+    }
     const habitTitle = habits.find(h => h.id === habitId)?.title ?? "";
-    const previousHabits = habits;
 
-    setHabits(prev => {
-      const updated = prev.map(h => h.id === habitId
-        ? { ...h, currentStreak: h.currentStreak + 1 } // Advance streak to 15 to silence prompt and preserve progress
-        : h);
-      localStorage.setItem("dc_habits", JSON.stringify(updated));
-      return updated;
-    });
-    triggerAlert(`Wybrałeś pozostanie przy obecnej trudności dla "${habitTitle}". Kontynuuj wspaniałą serię! 💪`);
-
+    // Security/perf audit (2026-09-18): no optimistic local update before
+    // the network call -- same false-success-offline fix as
+    // handleCompleteHabit above.
     try {
       const callCompleteHabitAction = httpsCallable(functions, "completeHabitAction");
       const response = await callCompleteHabitAction({ habitId, action: "keep" });
@@ -4203,13 +4304,12 @@ export default function App() {
         localStorage.setItem("dc_habits", JSON.stringify(updated));
         return updated;
       });
+      triggerAlert(`Wybrałeś pozostanie przy obecnej trudności dla "${habitTitle}". Kontynuuj wspaniałą serię! 💪`);
     } catch (err) {
       console.error("Error keeping current habit:", err);
-      setHabits(previousHabits);
-      localStorage.setItem("dc_habits", JSON.stringify(previousHabits));
       triggerAlert("Nie udało się zapisać wyboru. Spróbuj ponownie.");
     }
-  }, [habits, triggerAlert]);
+  }, [habits, triggerAlert, isOnline]);
 
   // Custom-habits feature: createHabit (Cloud Function, Admin SDK) is the
   // only writer for new habits -- firestore.rules' `habits` create rule is
@@ -4608,7 +4708,7 @@ export default function App() {
           let credential;
           if (isNativeApp()) {
             const { FirebaseAuthentication } = await import("@capacitor-firebase/authentication");
-            const result = await FirebaseAuthentication.signInWithGoogle({});
+            const result = await withAuthTimeout(FirebaseAuthentication.signInWithGoogle({}), "FirebaseAuthentication.signInWithGoogle()");
             if (!result.credential?.idToken) {
               throw new Error("Nie udało się pobrać tokenu autoryzacji Google w trybie natywnym.");
             }
@@ -4938,6 +5038,18 @@ export default function App() {
             <button onClick={() => setAlertText(null)} className="text-gray-400 hover:text-white cursor-pointer ml-1 p-1">
               <X className="w-4 h-4" />
             </button>
+          </div>
+        )}
+
+        {/* Security/perf audit (2026-09-18): persistent offline indicator --
+            see isOnline's own comment for why this exists. Positioned below
+            the alertText toast above (different z-purpose: this is a
+            standing status, not a transient notification) so both can be
+            visible at once without overlapping. */}
+        {!isOnline && (
+          <div className="fixed top-6 left-4 right-4 mx-auto z-[9998] bg-amber-950/95 backdrop-blur-md border border-amber-500/50 text-amber-100 font-medium text-xs rounded-xl px-4 py-3 shadow-2xl flex items-center gap-3 select-none max-w-sm transition-all font-sans">
+            <WifiOff className="w-4 h-4 text-amber-400 shrink-0" />
+            <span className="flex-1 leading-snug text-left">Brak połączenia z internetem. Niektóre funkcje mogą być niedostępne.</span>
           </div>
         )}
 

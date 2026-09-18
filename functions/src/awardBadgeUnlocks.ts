@@ -1,6 +1,6 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
-import { db } from "./admin";
+import { db, MAX_CALL_INSTANCES } from "./admin";
 import { applyXpDelta, toTotalXp, getWarsawDayKey, getWarsawDayOfWeek, getWarsawHour, XpFieldUpdate } from "./domain/xp";
 import { BADGE_XP_BONUS } from "./domain/badgeCatalog";
 
@@ -17,6 +17,18 @@ interface AwardBadgeUnlocksRequest {
 const MAX_PROPOSED_BADGES = 100; // generous headroom over the real ~25-badge catalog
 const MAX_HISTORY_ENTRIES = 3650; // ~10 years of one-completion-per-day, generous headroom
 const MAX_OWN_POSTS = 5000; // generous headroom over any realistic per-user post count
+
+// Security/perf audit (2026-09-18): every badge id whose verification in
+// computeServerVerifiedUnlocks depends on historyCompletedAts/hasImagePost/
+// ownPostStats below -- i.e. the ids that actually need historyQuery/
+// hasImagePostQuery/ownPostStatsQuery to run at all. Kept as an explicit
+// list (not derived) so it stays a visible, deliberate decision next to
+// computeServerVerifiedUnlocks itself -- if a future badge condition starts
+// reading one of those three inputs, it belongs in this set too.
+const HISTORY_OR_POST_BACKED_BADGE_IDS = new Set([
+  "b_szybki_start", "b_srodek_tygodnia", "b_punktualny", "s_przed_switem", "g_nocny_cien",
+  "s_fotoreporter", "g_goracy_wpis", "p_ulubieniec_tlumow", "d_wielki_wplyw",
+]);
 
 interface OwnPostStatsShape {
   reactions?: Record<string, unknown>;
@@ -162,7 +174,7 @@ function computeServerVerifiedUnlocks(params: {
  * same order of magnitude leagues.ts/migratePii.ts/streakReminders.ts
  * already needed the same override for.
  */
-export const awardBadgeUnlocks = onCall({ memory: "512MiB", timeoutSeconds: 120 }, async (request) => {
+export const awardBadgeUnlocks = onCall({ memory: "512MiB", timeoutSeconds: 120, maxInstances: MAX_CALL_INSTANCES }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
 
@@ -208,13 +220,22 @@ export const awardBadgeUnlocks = onCall({ memory: "512MiB", timeoutSeconds: 120 
     .limit(MAX_OWN_POSTS);
 
   const result = await db.runTransaction(async (tx) => {
-    const [snap, badgeProgressSnap, historySnap, hasImagePostSnap, ownPostStatsSnap] = await Promise.all([
-      tx.get(userRef),
-      tx.get(badgeProgressRef),
-      tx.get(historyQuery),
-      tx.get(hasImagePostQuery),
-      tx.get(ownPostStatsQuery),
-    ]);
+    // Security/perf audit (2026-09-18): historyQuery/hasImagePostQuery/
+    // ownPostStatsQuery together can read up to MAX_HISTORY_ENTRIES +
+    // MAX_OWN_POSTS (8650) documents -- fine for a genuinely new unlock, but
+    // this function re-ran them on EVERY call, including for a veteran user
+    // who has already earned every history-/post-backed badge there is (a
+    // one-time-per-account condition that, once true, can never become
+    // false again). That's precisely the population most likely to have
+    // the largest history/post counts AND to keep triggering this call as
+    // they keep playing -- a real multiplier on Firestore read volume for
+    // the app's most active accounts, in the same peak-traffic windows the
+    // rest of this audit round is about. userRef/badgeProgressRef alone are
+    // enough to know which ids are STILL unverified, so those two reads
+    // happen first; the expensive three only run if the client is actually
+    // proposing an id backed by them that isn't already in the permanent
+    // xpAwardedBadgeIds ledger.
+    const [snap, badgeProgressSnap] = await Promise.all([tx.get(userRef), tx.get(badgeProgressRef)]);
     if (!snap.exists) throw new HttpsError("not-found", "Nie znaleziono profilu użytkownika.");
     const userData = snap.data()!;
     const currentBadges: ClientBadge[] = userData.badges || [];
@@ -225,15 +246,23 @@ export const awardBadgeUnlocks = onCall({ memory: "512MiB", timeoutSeconds: 120 
     const badgeProgress = badgeProgressSnap.data() || {};
     const reactionsGivenCount = typeof badgeProgress.reactionsGivenCount === "number" ? badgeProgress.reactionsGivenCount : 0;
     const reactedAuthorsCount = Array.isArray(badgeProgress.reactedAuthorIds) ? badgeProgress.reactedAuthorIds.length : 0;
-    const historyCompletedAts = historySnap.docs
-      .map((d) => d.data().completedAt)
-      .filter((v): v is string => typeof v === "string");
-    const ownPostStats: OwnPostStatsShape[] = ownPostStatsSnap.docs.map((d) => d.data() as OwnPostStatsShape);
+
+    const needsHistoryOrPostData = proposedBadges.some(
+      (b) => typeof b?.id === "string" && HISTORY_OR_POST_BACKED_BADGE_IDS.has(b.id) && !alreadyAwarded.has(b.id)
+    );
+    const [historySnap, hasImagePostSnap, ownPostStatsSnap] = needsHistoryOrPostData
+      ? await Promise.all([tx.get(historyQuery), tx.get(hasImagePostQuery), tx.get(ownPostStatsQuery)])
+      : [null, null, null];
+    const historyCompletedAts = historySnap
+      ? historySnap.docs.map((d) => d.data().completedAt).filter((v): v is string => typeof v === "string")
+      : [];
+    const ownPostStats: OwnPostStatsShape[] = ownPostStatsSnap ? ownPostStatsSnap.docs.map((d) => d.data() as OwnPostStatsShape) : [];
+    const hasImagePost = hasImagePostSnap ? !hasImagePostSnap.empty : false;
 
     const verifiedUnlocks = computeServerVerifiedUnlocks({
       userData,
       historyCompletedAts,
-      hasImagePost: !hasImagePostSnap.empty,
+      hasImagePost,
       ownPostStats,
       reactionsGivenCount,
       reactedAuthorsCount,

@@ -1,6 +1,6 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
-import { db } from "./admin";
+import { db, MAX_CALL_INSTANCES } from "./admin";
 
 const MAX_TITLE_LENGTH = 300;
 const MAX_TEXT_LENGTH = 1000;
@@ -48,7 +48,7 @@ interface CreateSmartGoalRequest {
  * guaranteed to see the first one's newly-created goal on retry (not a race
  * it can win) and correctly gets rejected.
  */
-export const createSmartGoal = onCall(async (request) => {
+export const createSmartGoal = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
 

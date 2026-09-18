@@ -13,6 +13,33 @@ function truncateId(id: string): string {
 
 const FALLBACK_TEST_API_KEY = "test_lOMjkymnjoYSuQLUapdlxDlpbLw";
 
+// Security/perf audit (2026-09-18): mirrors the timeout pattern already
+// established in src/utils/pushNotificationUtils.ts (audit finding #42) for
+// a native Capacitor plugin call that can simply never resolve (a hung
+// bridge, a dead native SDK) -- with no timeout, the caller's `await` never
+// returns either, silently freezing whatever flow depends on it (login,
+// paywall gating) with no spinner limit or way to recover but a full app
+// restart. Deliberately used only for BACKGROUND calls with no user-facing
+// native UI of their own (configure/logIn/getCustomerInfo/restorePurchases):
+// purchasePackage() and the RevenueCatUI.presentPaywall* calls present their
+// own native screen and are meant to stay open for as long as the user takes
+// to actually complete a purchase (entering payment details, 3-D Secure,
+// Face ID) -- a short app-side timeout there would abort a slow-but-working
+// purchase flow, which is worse than the hang it would be "fixing".
+const BACKGROUND_CALL_TIMEOUT_MS = 20000;
+
+function withTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`[RevenueCat] ${label} timed out after ${BACKGROUND_CALL_TIMEOUT_MS}ms.`));
+    }, BACKGROUND_CALL_TIMEOUT_MS);
+    promise.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (error) => { clearTimeout(timer); reject(error); }
+    );
+  });
+}
+
 // audit finding #41: this used to fall back to the test key unconditionally
 // and silently in every build, dev or production -- a production build
 // missing VITE_REVENUECAT_API_KEY (a misconfigured CI pipeline, a missing
@@ -52,13 +79,16 @@ export const REVENUECAT_CONFIG = {
  * `premiumPlan` field (kept current by the RevenueCat webhook) purely so a
  * browser preview reflects an account's real, mobile-purchased status.
  */
-async function checkWebPremiumStatusFromFirestore(uid: string): Promise<boolean> {
+async function checkWebPremiumStatusFromFirestore(uid: string): Promise<{ hasActiveEntitlement: boolean; checked: boolean }> {
   try {
     const userDoc = await getDoc(doc(db, "users", uid));
-    return userDoc.exists() && userDoc.data()?.premiumPlan === "premium";
+    return { hasActiveEntitlement: userDoc.exists() && userDoc.data()?.premiumPlan === "premium", checked: true };
   } catch (error) {
     console.error("[RevenueCat] Failed to read premium status from Firestore (web):", error);
-    return false;
+    // checked:false here too (audit 2026-09-18) -- a failed read is not the
+    // same as a confirmed "not premium", same distinction as the native
+    // logIn/checkPremiumStatus catches below.
+    return { hasActiveEntitlement: false, checked: false };
   }
 }
 
@@ -113,10 +143,10 @@ class RevenueCatService {
       await Purchases.setLogLevel({ level: import.meta.env.DEV ? LOG_LEVEL.DEBUG : LOG_LEVEL.ERROR });
 
       // Configure the SDK with API key and optional appUserID
-      await Purchases.configure({
+      await withTimeout(Purchases.configure({
         apiKey: REVENUECAT_CONFIG.apiKey,
         appUserID: appUserID || null,
-      });
+      }), "Purchases.configure()");
 
       this.isInitialized = true;
       console.log("[RevenueCat] Native SDK configured successfully!");
@@ -128,18 +158,17 @@ class RevenueCatService {
   /**
    * Logs in the current user with their identified appUserID in RevenueCat.
    */
-  async logIn(appUserID: string): Promise<{ hasActiveEntitlement: boolean }> {
+  async logIn(appUserID: string): Promise<{ hasActiveEntitlement: boolean; checked: boolean }> {
     await this.initialize(appUserID);
 
     console.log(`[RevenueCat] User logging in: ${truncateId(appUserID)}`);
 
     if (!isNativeApp()) {
-      const hasActive = await checkWebPremiumStatusFromFirestore(appUserID);
-      return { hasActiveEntitlement: hasActive };
+      return checkWebPremiumStatusFromFirestore(appUserID);
     }
 
     try {
-      const result = await Purchases.logIn({ appUserID });
+      const result = await withTimeout(Purchases.logIn({ appUserID }), "Purchases.logIn()");
 
       const customerInfo = (result as any).customerInfo || result;
       const entitlements = customerInfo.entitlements?.active || {};
@@ -148,10 +177,15 @@ class RevenueCatService {
       // subscriber ID and purchase/entitlement history (audit E6).
       console.log(`[RevenueCat] Logged in successfully. Active entitlement: ${hasActive}`);
 
-      return { hasActiveEntitlement: hasActive };
+      return { hasActiveEntitlement: hasActive, checked: true };
     } catch (error) {
       console.error("[RevenueCat] Error logging in user:", error);
-      return { hasActiveEntitlement: false };
+      // Security/perf audit (2026-09-18): checked:false so callers can tell
+      // "confirmed no entitlement" apart from "couldn't verify" (offline,
+      // timeout, SDK error) -- see App.tsx's auth-load sync for why this
+      // distinction matters (a premium user opening the app offline must
+      // not get silently downgraded to free from an unconfirmed check).
+      return { hasActiveEntitlement: false, checked: false };
     }
   }
 
@@ -185,11 +219,11 @@ class RevenueCatService {
 
     if (!isNativeApp()) {
       if (!appUserID) return false;
-      return checkWebPremiumStatusFromFirestore(appUserID);
+      return (await checkWebPremiumStatusFromFirestore(appUserID)).hasActiveEntitlement;
     }
 
     try {
-      const customerInfo = await Purchases.getCustomerInfo();
+      const customerInfo = await withTimeout(Purchases.getCustomerInfo(), "Purchases.getCustomerInfo()");
       const activeEntitlements = (customerInfo as any).entitlements?.active || {};
       const hasActive = REVENUECAT_CONFIG.entitlementId in activeEntitlements;
       console.log(`[RevenueCat] Entitlement check for "${REVENUECAT_CONFIG.entitlementId}": ${hasActive}`);
@@ -264,11 +298,11 @@ class RevenueCatService {
       // premiumPlan is already kept current by the RevenueCat webhook, so
       // restoring on web just means re-reading it.
       if (!appUserID) return false;
-      return checkWebPremiumStatusFromFirestore(appUserID);
+      return (await checkWebPremiumStatusFromFirestore(appUserID)).hasActiveEntitlement;
     }
 
     try {
-      const customerInfo = await Purchases.restorePurchases();
+      const customerInfo = await withTimeout(Purchases.restorePurchases(), "Purchases.restorePurchases()");
       const entitlements = (customerInfo as any).entitlements?.active || {};
       const hasActive = REVENUECAT_CONFIG.entitlementId in entitlements;
       console.log(`[RevenueCat] Restore completed. Active:`, hasActive);
@@ -291,7 +325,7 @@ class RevenueCatService {
    */
   async runAuthFlow(userId: string): Promise<boolean> {
     if (!isNativeApp()) {
-      return checkWebPremiumStatusFromFirestore(userId);
+      return (await checkWebPremiumStatusFromFirestore(userId)).hasActiveEntitlement;
     }
 
     try {

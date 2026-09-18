@@ -26,6 +26,22 @@ export const storageBucket = getStorage(app).bucket();
 const ADMIN_EMAILS = ["krzychuproplay@gmail.com", "k.kruszniewski23@gmail.com", "piotreksowul@gmail.com"];
 const ADMIN_UID = "GuPt0JwGrvVRntj5gVAVDcKQZgP2";
 
+// Security/perf audit (2026-09-18): none of this project's onCall/onRequest
+// functions set maxInstances -- Cloud Functions Gen2 scales a function with
+// no cap up toward the regional per-function ceiling (~1000 instances) on
+// its own. A sudden burst of real traffic hitting the same handful of
+// write-heavy functions (e.g. a push notification landing for a large slice
+// of the user base at once, each opening the app and completing today's
+// challenge/reacting to a post within the same minute) can otherwise spin up
+// thousands of concurrent instances, all hammering Firestore (and, for the
+// functions that touch a single shared document under contention -- see
+// awardReactionXp.ts's own comment -- making that contention worse) with no
+// upper bound on cost or blast radius. This is a shared, generous-but-finite
+// ceiling for every onCall handler in this project; onSchedule functions
+// (one deliberate invocation per run) and revenueCatWebhook (its own,
+// smaller external-traffic ceiling) are exempt.
+export const MAX_CALL_INSTANCES = 300;
+
 export function isAdminUser(
   auth: { uid: string; token?: { email?: string; email_verified?: boolean } } | undefined
 ): boolean {

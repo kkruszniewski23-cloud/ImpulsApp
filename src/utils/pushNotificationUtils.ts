@@ -54,12 +54,45 @@ export async function persistPushDenial(uid: string): Promise<void> {
   }, { merge: true });
 }
 
+// Security/perf audit (2026-09-18): checkPermissions()/requestPermissions()
+// below had no timeout, unlike the registration listener two lines further
+// down (audit finding #42) -- a hang in either of THESE two calls stalls the
+// whole flow before it ever reaches that already-protected code. Same
+// 15000ms budget as REGISTRATION_TIMEOUT_MS below: checkPermissions() is a
+// fast native query with no user interaction, and requestPermissions()
+// presents the OS permission dialog, which real users answer within a few
+// seconds -- not the minutes a payment sheet or account picker can
+// legitimately take (see revenueCatService.ts's own reasoning for why THOSE
+// don't get a short timeout).
+const PERMISSION_CALL_TIMEOUT_MS = 15000;
+function withPermissionTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`[PushNotification] ${label} timed out after ${PERMISSION_CALL_TIMEOUT_MS}ms.`));
+    }, PERMISSION_CALL_TIMEOUT_MS);
+    promise.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (error) => { clearTimeout(timer); reject(error); }
+    );
+  });
+}
+
 async function requestNativePushPermission(uid: string): Promise<PushPermissionResult> {
   const { PushNotifications } = await import("@capacitor/push-notifications");
 
-  let permStatus = await PushNotifications.checkPermissions();
-  if (permStatus.receive === "prompt" || permStatus.receive === "prompt-with-rationale") {
-    permStatus = await PushNotifications.requestPermissions();
+  let permStatus: Awaited<ReturnType<typeof PushNotifications.checkPermissions>>;
+  try {
+    permStatus = await withPermissionTimeout(PushNotifications.checkPermissions(), "checkPermissions()");
+    if (permStatus.receive === "prompt" || permStatus.receive === "prompt-with-rationale") {
+      permStatus = await withPermissionTimeout(PushNotifications.requestPermissions(), "requestPermissions()");
+    }
+  } catch (error) {
+    // PushPermissionResult is designed to always RESOLVE, even on failure
+    // (the {status:"error"} variant exists for exactly this) -- a timeout
+    // here must not become an unhandled rejection propagating out of
+    // requestPushPermission() to whatever awaits it.
+    console.error("[PushNotification] Permission check/request failed:", error);
+    return { status: "error", error };
   }
 
   if (permStatus.receive !== "granted") {

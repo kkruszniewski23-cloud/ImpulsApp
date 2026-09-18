@@ -1,6 +1,6 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
-import { db, isAdminUser } from "./admin";
+import { db, isAdminUser, storageBucket, MAX_CALL_INSTANCES } from "./admin";
 import { applyXpDelta, toTotalXp } from "./domain/xp";
 import { initLogs, evaluateDuel, DailyLog, DuelPhase, DailyStatus, maxActiveDuelsForTier, isNonTerminalDuelStatus } from "./domain/duel";
 
@@ -44,6 +44,16 @@ const MAX_PROOF_TEXT_LENGTH = 1000;
 // duel-proofs/{uid}/ prefix (see ActiveDuelScreen.tsx's upload path, and
 // storage.rules' matching owner-write scope) -- checking the host and path
 // closes off submitting an arbitrary external image as if it were proof.
+//
+// Security/perf audit (2026-09-18): only the hostname (shared by every
+// Firebase project on earth) and a loose `.includes()` on the path were
+// checked -- the `{bucket}` segment in
+// `/v0/b/{bucket}/o/duel-proofs%2F{uid}%2F...` was never verified, so a
+// URL pointing at a bucket in a DIFFERENT Firebase project a duel
+// participant controls themselves (with a matching duel-proofs/{ownUid}/
+// path inside THEIR OWN project) still passed. Anchoring the path to this
+// project's own bucket name closes that off.
+const EXPECTED_PROOF_PATH_PREFIX = `/v0/b/${encodeURIComponent(storageBucket.name)}/o/duel-proofs%2F`;
 function isValidProofUrl(value: unknown, uid: string): value is string {
   if (typeof value !== "string" || value.length === 0 || value.length > MAX_PROOF_URL_LENGTH) return false;
   if (!value.startsWith("https://")) return false;
@@ -54,7 +64,7 @@ function isValidProofUrl(value: unknown, uid: string): value is string {
     return false;
   }
   if (parsed.hostname !== "firebasestorage.googleapis.com") return false;
-  return parsed.pathname.includes(`/o/duel-proofs%2F${uid}%2F`);
+  return parsed.pathname.startsWith(`${EXPECTED_PROOF_PATH_PREFIX}${uid}%2F`);
 }
 
 function isValidProofText(value: unknown): value is string {
@@ -82,7 +92,7 @@ interface CreateDuelRequest {
  * of the real documents, and the debit + duel creation either both commit
  * or neither does.
  */
-export const createDuel = onCall(async (request) => {
+export const createDuel = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
 
@@ -236,7 +246,7 @@ interface DuelActionRequest {
   reason?: string;
 }
 
-export const resolveDuelAction = onCall(async (request) => {
+export const resolveDuelAction = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
 
@@ -476,7 +486,7 @@ interface SubmitDuelDayRequest {
  * ActiveDuelScreen.tsx's saveLogsToFirestore, which ran this whole thing
  * (including the payout) on the client with no server check at all.
  */
-export const submitDuelDay = onCall(async (request) => {
+export const submitDuelDay = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
 
@@ -702,7 +712,7 @@ interface AdminDuelActionRequest {
  * resolveDuelAction/submitDuelDay above, just gated on isAdminUser() instead
  * of duel participation.
  */
-export const adminResolveDuel = onCall(async (request) => {
+export const adminResolveDuel = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
   if (!isAdminUser(request.auth)) {

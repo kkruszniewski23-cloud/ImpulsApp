@@ -1,7 +1,7 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
 import { Timestamp } from "firebase-admin/firestore";
-import { db } from "./admin";
+import { db, MAX_CALL_INSTANCES } from "./admin";
 
 /**
  * Server-measured Pomodoro "Forest lock" focus sessions (audit B13).
@@ -19,7 +19,7 @@ interface StartFocusSessionRequest {
   challengeId: string;
 }
 
-export const startFocusSession = onCall(async (request) => {
+export const startFocusSession = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
 
@@ -73,7 +73,7 @@ interface EndFocusSessionRequest {
 // single Pomodoro/Forest-lock sitting runs anywhere near this long.
 const MAX_FOCUS_SESSION_MINUTES = 180;
 
-export const endFocusSession = onCall(async (request) => {
+export const endFocusSession = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
 

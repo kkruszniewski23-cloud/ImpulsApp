@@ -3,6 +3,13 @@ import { defineSecret } from "firebase-functions/params";
 import { logger } from "firebase-functions";
 import * as crypto from "crypto";
 import { db } from "./admin";
+
+// Security/perf audit (2026-09-18): mirrors admin.ts's MAX_CALL_INSTANCES
+// reasoning, but this is externally-triggered (RevenueCat's own servers,
+// not this app's users) -- a genuine burst here would mean RevenueCat
+// replaying a large backlog, not organic user traffic, so a much smaller
+// ceiling is appropriate.
+const MAX_WEBHOOK_INSTANCES = 20;
 import { computeActiveStateChanges } from "./domain/habits";
 
 // Set once via: firebase functions:secrets:set REVENUECAT_WEBHOOK_SECRET
@@ -41,7 +48,7 @@ function timingSafeEqual(a: string, b: string): boolean {
  * what was actually paid for, on every platform (iOS/Android/web).
  */
 export const revenueCatWebhook = onRequest(
-  { secrets: [REVENUECAT_WEBHOOK_SECRET] },
+  { secrets: [REVENUECAT_WEBHOOK_SECRET], maxInstances: MAX_WEBHOOK_INSTANCES },
   async (req, res) => {
     if (req.method !== "POST") {
       res.status(405).send("Method Not Allowed");
@@ -106,7 +113,17 @@ export const revenueCatWebhook = onRequest(
         const userSnap = await tx.get(userRef);
         if (!userSnap.exists) {
           // Can legitimately happen: purchase completed before Firestore
-          // profile creation finished, or a stale/test app_user_id.
+          // profile creation finished, or a stale/test app_user_id. This
+          // USED to answer 200 here, which told RevenueCat "delivered,
+          // don't retry" -- premiumPlan is written ONLY by this webhook
+          // (no client path ever syncs RevenueCat's own answer back to
+          // Firestore), so a purchase that raced profile creation was lost
+          // forever: the paying user stayed "free" until their NEXT
+          // billing-cycle event, weeks or months later (security/perf
+          // audit, 2026-09-18). Returning "unknown-user" now gets a
+          // retryable (5xx) response below instead, so RevenueCat's own
+          // retry schedule gives profile creation time to finish and
+          // redelivers the same event once it has.
           return "unknown-user" as const;
         }
         const u = userSnap.data()!;
@@ -124,9 +141,29 @@ export const revenueCatWebhook = onRequest(
         const eventTimestampMs: number | undefined =
           typeof event.event_timestamp_ms === "number" ? event.event_timestamp_ms : undefined;
         const lastAppliedMs = typeof u.lastRevenueCatEventAtMs === "number" ? u.lastRevenueCatEventAtMs : 0;
-        if (eventTimestampMs !== undefined && eventTimestampMs < lastAppliedMs) {
+        // Security/perf audit (2026-09-18): was a strict `<` -- an event
+        // with the EXACT SAME timestamp as the last one applied (RevenueCat
+        // resending its own dashboard-triggered redelivery, or two events
+        // stamped in the same millisecond) fell through as "new" instead of
+        // being treated as the duplicate it effectively is. `<=` closes
+        // that off; eventId-based dedup above still catches an exact
+        // repeat, this only widens the timestamp-based check to match.
+        if (eventTimestampMs !== undefined && lastAppliedMs > 0 && eventTimestampMs <= lastAppliedMs) {
           if (eventRef) tx.set(eventRef, { processedAt: new Date().toISOString(), uid, eventType, skippedAsStale: true });
           return "stale" as const;
+        }
+        if (eventTimestampMs === undefined && REVOKING_EVENT_TYPES.has(eventType)) {
+          // No event_timestamp_ms means this specific event bypasses the
+          // ordering protection above entirely -- for a REVOKING event that
+          // matters, since a delayed/out-of-order EXPIRATION is exactly
+          // what that protection exists to catch, and reverting an active
+          // subscription to free on unverifiable ordering is the risky
+          // direction (unlike GRANTING/CANCELLING, where acting on a
+          // slightly-stale event is not a security downgrade). Logged, not
+          // rejected -- RevenueCat is expected to always send this field in
+          // production, so this is a canary for a malformed/unexpected
+          // payload, not a normal code path.
+          logger.warn(`RevenueCat webhook: REVOKING event ${eventType} for uid ${uid} has no event_timestamp_ms -- ordering cannot be verified.`);
         }
 
         const nowIso = new Date().toISOString();

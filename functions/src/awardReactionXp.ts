@@ -1,7 +1,7 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
 import { FieldValue } from "firebase-admin/firestore";
-import { db } from "./admin";
+import { db, MAX_CALL_INSTANCES } from "./admin";
 import { applyXpDelta } from "./domain/xp";
 
 const XP_VALUES: Record<string, number> = { like: 1, great: 2, how: 3, exaggeration: 5 };
@@ -23,7 +23,7 @@ interface AwardReactionXpRequest {
  * (the old code used a raw `increment()` on `xp`, which never rolled a
  * level up from reactions alone).
  */
-export const awardReactionXp = onCall(async (request) => {
+export const awardReactionXp = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
 

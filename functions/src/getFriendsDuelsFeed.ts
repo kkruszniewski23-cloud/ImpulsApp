@@ -1,5 +1,5 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
-import { db } from "./admin";
+import { db, MAX_CALL_INSTANCES } from "./admin";
 
 const FEED_LIMIT = 50;
 const FIRESTORE_IN_CHUNK_SIZE = 30;
@@ -37,7 +37,7 @@ function chunk<T>(items: T[], size: number): T[][] {
  * Acceptable for a secondary "what are people I know up to" feed section;
  * the primary active/completed duel lists remain fully realtime.
  */
-export const getFriendsDuelsFeed = onCall(async (request) => {
+export const getFriendsDuelsFeed = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
 

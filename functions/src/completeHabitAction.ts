@@ -1,6 +1,6 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
-import { db } from "./admin";
+import { db, MAX_CALL_INSTANCES } from "./admin";
 import { applyXpDelta, getWarsawDayKey } from "./domain/xp";
 
 // audit (independent review, 2026-09-07): habits/{id}.currentStreak and
@@ -29,7 +29,7 @@ interface CompleteHabitActionRequest {
   action: HabitAction;
 }
 
-export const completeHabitAction = onCall(async (request) => {
+export const completeHabitAction = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
 
