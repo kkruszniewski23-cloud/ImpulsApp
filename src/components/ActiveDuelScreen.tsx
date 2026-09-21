@@ -15,7 +15,7 @@ import {
   Info,
   Lock
 } from "lucide-react";
-import { auth, functions, storage } from "../firebase";
+import { auth, functions, storage, CALLABLE_TIMEOUT_MS } from "../firebase";
 import { httpsCallable } from "firebase/functions";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { feedback } from "../utils/feedbackUtils";
@@ -187,7 +187,7 @@ function ActiveDuelScreen({ duel, onClose, onOpenNotifications }: ActiveDuelScre
   // resolves, the `duel` prop update flowing down from the parent's
   // Firestore listener refreshes player1Logs/player2Logs via the effect
   // above -- no local log bookkeeping is needed here any more.
-  const callDuelDay = httpsCallable(functions, "submitDuelDay");
+  const callDuelDay = httpsCallable(functions, "submitDuelDay", { timeout: CALLABLE_TIMEOUT_MS });
   const isOnline = useOnlineStatus();
 
   const submitDayAction = async (

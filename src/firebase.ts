@@ -141,6 +141,30 @@ export const db = firestoreDb;
 export const auth = getAuth(app);
 export const storage = getStorage(app);
 export const functions = getFunctions(app);
+
+// Security/perf audit (2026-09-18, round 13): httpsCallable's own default
+// timeout is 70s (firebase/functions' HttpsCallableOptions) -- every onCall
+// call site across the app relied on that default, so a genuinely stuck
+// request (a bad connection, an instance stuck cold-starting) left whatever
+// UI triggered it spinning for over a minute with no feedback, the same
+// class of problem round 12 already fixed for the native RevenueCat/push
+// plugin calls and the Gemini fetch (see revenueCatService.ts's withTimeout
+// and App.tsx's generateNewChallenge AbortController). httpsCallable
+// supports an explicit `timeout` option directly (no manual Promise.race
+// wrapper needed, unlike a plain fetch/plugin call) -- passed as the third
+// argument: httpsCallable(functions, "name", { timeout: CALLABLE_TIMEOUT_MS }).
+// Deliberately NOT applied to awardBadgeUnlocks: that function's own
+// onCall config raises timeoutSeconds to 120 for its worst-case history/
+// posts scan, so a shorter client timeout would abort a call that's still
+// genuinely working server-side -- the SDK's 70s default is already the
+// closest safe approximation available without risking that regression.
+export const CALLABLE_TIMEOUT_MS = 30000;
+// exportUserData/deleteUserAccount have no raised server-side timeout
+// (Cloud Functions' own 60s default), but can legitimately take close to
+// that long for a very old/active account (many collections, no per-query
+// limit yet -- see exportUserData.ts's own comment). Matches the server's
+// own budget instead of cutting a slow-but-succeeding call off early.
+export const CALLABLE_TIMEOUT_MS_LONG = 60000;
 export const googleProvider = new GoogleAuthProvider();
 export const appleProvider = new OAuthProvider("apple.com");
 

@@ -41,7 +41,7 @@ import { RevenueCatUI, PAYWALL_RESULT } from "@revenuecat/purchases-capacitor-ui
 import { feedback } from "./utils/feedbackUtils";
 
 // Firebase imports
-import { auth, db, googleProvider, appleProvider, handleFirestoreError, OperationType, functions } from "./firebase";
+import { auth, db, googleProvider, appleProvider, handleFirestoreError, OperationType, functions, CALLABLE_TIMEOUT_MS, CALLABLE_TIMEOUT_MS_LONG } from "./firebase";
 import { httpsCallable } from "firebase/functions";
 import { 
   signInWithEmailAndPassword, 
@@ -439,6 +439,10 @@ export default function App() {
   // handleRefreshCommunity) and defeating their memoization too. A ref reads
   // the latest cursors without needing to be a dependency at all.
   const feedCursorsRef = useRef<{ public: any | null; own: any | null; audience: any | null }>({ public: null, own: null, audience: null });
+  // Security/perf audit (2026-09-18, round 13): guards handleReactToPost
+  // against overlapping calls for the same post from a rapid repeated tap --
+  // see that callback's own comment.
+  const pendingReactionPostIdsRef = useRef<Set<string>>(new Set());
   const [hasMoreFeed, setHasMoreFeed] = useState<boolean>(true);
   const [isLoadingFeedMore, setIsLoadingFeedMore] = useState<boolean>(false);
   const [registeredUsers, setRegisteredUsers] = useState<{ id?: string; name: string; nickname: string; level: number; xp?: number; streak?: number; category: string; friends?: string[]; avatarUrl?: string; isBanned?: boolean; premiumPlan?: string; isPremium?: boolean }[]>([]);
@@ -1575,6 +1579,13 @@ export default function App() {
       // -- this call's `badges` list is still trusted for which ids/
       // timestamps to store, just not for how much XP that's worth).
       if (auth.currentUser) {
+        // Security/perf audit (2026-09-18, round 13): deliberately NOT given
+        // CALLABLE_TIMEOUT_MS like every other call site -- this function's
+        // own onCall config raises timeoutSeconds to 120s for its worst-case
+        // history/posts scan (see awardBadgeUnlocks.ts), so a shorter client
+        // timeout would abort a call that's still genuinely working
+        // server-side. The SDK's 70s default is the closest safe
+        // approximation available without risking that regression.
         const callAwardBadgeUnlocks = httpsCallable(functions, "awardBadgeUnlocks");
         callAwardBadgeUnlocks({ badges: finalBadges })
           .then((response) => {
@@ -2291,7 +2302,7 @@ export default function App() {
     }
 
     try {
-      const callCompleteChallenge = httpsCallable(functions, "completeChallenge");
+      const callCompleteChallenge = httpsCallable(functions, "completeChallenge", { timeout: CALLABLE_TIMEOUT_MS });
       const response = await callCompleteChallenge({
         challengeId: currentChallenge.id,
         visibility,
@@ -2495,7 +2506,7 @@ export default function App() {
     }
 
     try {
-      const callAwardRewardXp = httpsCallable(functions, "awardRewardXp");
+      const callAwardRewardXp = httpsCallable(functions, "awardRewardXp", { timeout: CALLABLE_TIMEOUT_MS });
       const response = await callAwardRewardXp({ reason, ...proof });
       const result = response.data as {
         xp: number; level: number; monthlyXp: number; lastXpUpdateMonth: string;
@@ -3541,6 +3552,18 @@ export default function App() {
     const currentUser = auth.currentUser;
     if (!currentUser) return;
 
+    // Security/perf audit (2026-09-18, round 13): no guard existed against
+    // a rapid repeated tap on the same post firing overlapping calls --
+    // each call optimistically toggles local state AND independently calls
+    // awardReactionXp, which itself toggles based on server state at call
+    // time. Two in-flight calls for the same post race both the optimistic
+    // UI and the server's own toggle order, desyncing which reaction
+    // actually ends up applied. Ignoring a new tap on a post that already
+    // has a call in flight is simpler and safer than trying to coalesce or
+    // queue overlapping toggles.
+    if (pendingReactionPostIdsRef.current.has(postId)) return;
+    pendingReactionPostIdsRef.current.add(postId);
+
     // audit (independent review, 2026-09-07): reactions are keyed on uid,
     // not nickname -- see functions/src/awardReactionXp.ts for why (a
     // mutable nickname let a user re-earn XP by renaming themselves, or
@@ -3605,6 +3628,7 @@ export default function App() {
 
     // If it's a local/temporary post during offline sync, stop here
     if (postId.startsWith("local_post_")) {
+      pendingReactionPostIdsRef.current.delete(postId);
       return;
     }
 
@@ -3616,7 +3640,7 @@ export default function App() {
     // The optimistic setFeedPosts above already gives instant feedback; the
     // call below confirms (and, if the two disagree, corrects) it.
     try {
-      const callAwardReactionXp = httpsCallable(functions, "awardReactionXp");
+      const callAwardReactionXp = httpsCallable(functions, "awardReactionXp", { timeout: CALLABLE_TIMEOUT_MS });
       await callAwardReactionXp({ postId, reactionType });
     } catch (error) {
       // audit H9-style rollback (post-merge review finding #14): this used
@@ -3629,6 +3653,8 @@ export default function App() {
         setFeedPosts(prev => prev.map(post => (post.id === postId ? previousPost : post)));
       }
       triggerAlert("❌ Nie udało się zapisać reakcji. Spróbuj ponownie.");
+    } finally {
+      pendingReactionPostIdsRef.current.delete(postId);
     }
   }, [user, feedPosts, triggerAlert]);
 
@@ -4016,7 +4042,7 @@ export default function App() {
     setGoals(prev => (prev.some(g => g.id === newGoal.id) ? prev : [...prev, newGoal]));
 
     try {
-      const callCreateSmartGoal = httpsCallable(functions, "createSmartGoal");
+      const callCreateSmartGoal = httpsCallable(functions, "createSmartGoal", { timeout: CALLABLE_TIMEOUT_MS });
       await callCreateSmartGoal({
         title: newGoal.title,
         measurable: newGoal.measurable,
@@ -4210,7 +4236,7 @@ export default function App() {
     // stuck. No optimistic update happens now; completeHabitAction.ts is the
     // only source of truth for the new streak/level.
     try {
-      const callCompleteHabitAction = httpsCallable(functions, "completeHabitAction");
+      const callCompleteHabitAction = httpsCallable(functions, "completeHabitAction", { timeout: CALLABLE_TIMEOUT_MS });
       const response = await callCompleteHabitAction({ habitId, action: "complete" });
       const result = response.data as CompleteHabitActionResult;
       setHabits(prev => {
@@ -4243,7 +4269,7 @@ export default function App() {
     // the network call -- same false-success-offline fix as
     // handleCompleteHabit above.
     try {
-      const callCompleteHabitAction = httpsCallable(functions, "completeHabitAction");
+      const callCompleteHabitAction = httpsCallable(functions, "completeHabitAction", { timeout: CALLABLE_TIMEOUT_MS });
       const response = await callCompleteHabitAction({ habitId, action: "levelup" });
       const result = response.data as CompleteHabitActionResult;
       setHabits(prev => {
@@ -4274,7 +4300,7 @@ export default function App() {
     // the network call -- same false-success-offline fix as
     // handleCompleteHabit above.
     try {
-      const callCompleteHabitAction = httpsCallable(functions, "completeHabitAction");
+      const callCompleteHabitAction = httpsCallable(functions, "completeHabitAction", { timeout: CALLABLE_TIMEOUT_MS });
       const response = await callCompleteHabitAction({ habitId, action: "keep" });
       const result = response.data as CompleteHabitActionResult;
       setHabits(prev => {
@@ -4303,7 +4329,7 @@ export default function App() {
       return;
     }
     try {
-      const callCreateHabit = httpsCallable(functions, "createHabit");
+      const callCreateHabit = httpsCallable(functions, "createHabit", { timeout: CALLABLE_TIMEOUT_MS });
       await callCreateHabit({ title, targetValue, unit });
       triggerAlert(`Dodano nowy nawyk: "${title}"! 🎯`);
     } catch (err: any) {
@@ -4649,7 +4675,7 @@ export default function App() {
       return;
     }
     try {
-      const exportFn = httpsCallable(functions, "exportUserData");
+      const exportFn = httpsCallable(functions, "exportUserData", { timeout: CALLABLE_TIMEOUT_MS_LONG });
       const result = await exportFn();
       const json = JSON.stringify(result.data, null, 2);
       const blob = new Blob([json], { type: "application/json" });
@@ -4753,7 +4779,7 @@ export default function App() {
       // functions/src/deleteUserAccount.ts) -- jeśli cokolwiek po drodze się
       // nie uda, cała operacja rzuca błąd i konto NIE znika z Auth, więc
       // użytkownik (lub ponowna próba) wciąż może ją dokończyć.
-      const deleteAccountFn = httpsCallable(functions, "deleteUserAccount");
+      const deleteAccountFn = httpsCallable(functions, "deleteUserAccount", { timeout: CALLABLE_TIMEOUT_MS_LONG });
       await deleteAccountFn();
 
       // Krok 5: Logika UI/UX, wylogowanie z sesji i reset stanu podręcznego

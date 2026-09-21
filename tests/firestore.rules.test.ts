@@ -1866,6 +1866,40 @@ describe("audit B9/B10 -- duel status/winner/pool/logs were direct client writes
     await assertSucceeds(asUser(USER_A).collection("duels").doc("duel-1").update({ player1Progress: 40 }));
   });
 
+  // Security/perf audit (2026-09-18, round 13): player1Progress/
+  // player2Progress used to have no type/range check and no rate limit at
+  // all, unlike every other client-writable field in this schema.
+  it("blocks a progress value above 100", async () => {
+    await seedDuel("duel-1");
+    await assertFails(asUser(USER_A).collection("duels").doc("duel-1").update({ player1Progress: 150 }));
+  });
+
+  it("blocks a negative progress value", async () => {
+    await seedDuel("duel-1");
+    await assertFails(asUser(USER_A).collection("duels").doc("duel-1").update({ player1Progress: -5 }));
+  });
+
+  it("blocks a non-numeric progress value", async () => {
+    await seedDuel("duel-1");
+    await assertFails(asUser(USER_A).collection("duels").doc("duel-1").update({ player1Progress: "40" }));
+  });
+
+  it("blocks a second progress update within the 3s lastDuelProgressAt cooldown", async () => {
+    await seedDuel("duel-1");
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("rate_limits").doc(USER_A).set({ lastDuelProgressAt: new Date() });
+    });
+    await assertFails(asUser(USER_A).collection("duels").doc("duel-1").update({ player1Progress: 40 }));
+  });
+
+  it("allows a progress update once the lastDuelProgressAt cooldown has passed", async () => {
+    await seedDuel("duel-1");
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("rate_limits").doc(USER_A).set({ lastDuelProgressAt: new Date(Date.now() - 10000) });
+    });
+    await assertSucceeds(asUser(USER_A).collection("duels").doc("duel-1").update({ player1Progress: 40 }));
+  });
+
   // independent review, 2026-09-07: DuelsScreen.tsx's progress slider used
   // to write `updatedAt` alongside player1Progress/player2Progress, which
   // this rule's hasOnly() doesn't allow -- every single slider update was

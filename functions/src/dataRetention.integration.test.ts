@@ -147,3 +147,34 @@ describe("cleanupOldOperationalData -- otp_verifications (independent review, 20
     expect(freshSnap.exists).toBe(true);
   });
 });
+
+describe("cleanupOldOperationalData -- notifications (security/perf audit, 2026-09-18, round 13)", () => {
+  it("deletes a notification older than the retention window, keeps a recent one", async () => {
+    const oldRef = db.collection("notifications").doc();
+    const recentRef = db.collection("notifications").doc();
+
+    // createdAt is a plain ISO-8601 string on every real writer
+    // (awardReactionXp.ts, leagues.ts, App.tsx) -- matching that shape is
+    // the point of this test.
+    await oldRef.set({
+      recipientId: freshId("recipient"),
+      senderId: freshId("sender"),
+      type: "like",
+      read: false,
+      createdAt: new Date(Date.now() - 60 * DAY_MS).toISOString(),
+    });
+    await recentRef.set({
+      recipientId: freshId("recipient"),
+      senderId: freshId("sender"),
+      type: "like",
+      read: false,
+      createdAt: new Date().toISOString(),
+    });
+
+    await cleanupOldOperationalData.run({} as any);
+
+    const [oldSnap, recentSnap] = await Promise.all([oldRef.get(), recentRef.get()]);
+    expect(oldSnap.exists).toBe(false);
+    expect(recentSnap.exists).toBe(true);
+  });
+});

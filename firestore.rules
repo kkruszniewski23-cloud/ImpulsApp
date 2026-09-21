@@ -1319,9 +1319,26 @@ service cloud.firestore {
       // payout. Deletion is Admin-SDK-only too (the `cancel` action), because
       // the old unrestricted client delete let a losing player erase an
       // active duel to dodge the loss with no refund/audit trail.
+      //
+      // Security/perf audit (2026-09-18, round 13): unlike every other
+      // client-writable field in this schema, player1Progress/
+      // player2Progress had no type/range check and no rate limit -- since
+      // they never feed a payout this was never an economy hole, but it did
+      // let a script hammer this write at unlimited frequency with an
+      // arbitrary value (any type, any size). Matches goals.progress's own
+      // 0-100 numeric bound and the 3s cooldown already used for other
+      // low-stakes, frequent, cosmetic client writes (see
+      // 'lastCommentAt' below).
       allow update: if isSignedIn() && isValidId(duelId) && (
         resource.data.player1Id == request.auth.uid || resource.data.player2Id == request.auth.uid
-      ) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['player1Progress', 'player2Progress']);
+      ) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['player1Progress', 'player2Progress'])
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['player1Progress'])
+            || ((request.resource.data.player1Progress is int || request.resource.data.player1Progress is float)
+                && request.resource.data.player1Progress >= 0 && request.resource.data.player1Progress <= 100))
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['player2Progress'])
+            || ((request.resource.data.player2Progress is int || request.resource.data.player2Progress is float)
+                && request.resource.data.player2Progress >= 0 && request.resource.data.player2Progress <= 100))
+        && passesRateLimit('lastDuelProgressAt', duration.value(3, 's'));
       allow delete: if false;
     }
 
@@ -1413,7 +1430,7 @@ service cloud.firestore {
       // request.resource.data.keys() is already correctly restrictive
       // there without needing diff() at all.
       function isValidClientRateLimitFields(data) {
-        return data.hasOnly(['lastNotificationAt', 'lastPostAt', 'lastDeletionFeedbackAt', 'lastReportAt', 'lastFriendRequestAt', 'lastCommentAt'])
+        return data.hasOnly(['lastNotificationAt', 'lastPostAt', 'lastDeletionFeedbackAt', 'lastReportAt', 'lastFriendRequestAt', 'lastCommentAt', 'lastDuelProgressAt'])
           && (!data.hasAny(['lastNotificationAt']) || request.resource.data.lastNotificationAt == request.time)
           && (!data.hasAny(['lastPostAt']) || request.resource.data.lastPostAt == request.time)
           && (!data.hasAny(['lastDeletionFeedbackAt']) || request.resource.data.lastDeletionFeedbackAt == request.time)
@@ -1425,7 +1442,11 @@ service cloud.firestore {
           // to notify), so it was the one write path in this whole schema
           // with zero throttling, letting a script append unlimited
           // comments to a single post it owns.
-          && (!data.hasAny(['lastCommentAt']) || request.resource.data.lastCommentAt == request.time);
+          && (!data.hasAny(['lastCommentAt']) || request.resource.data.lastCommentAt == request.time)
+          // Security/perf audit (2026-09-18, round 13): duels'
+          // player1Progress/player2Progress update rate limit (see that
+          // match block above).
+          && (!data.hasAny(['lastDuelProgressAt']) || request.resource.data.lastDuelProgressAt == request.time);
       }
       allow create: if isOwner(uid) && isValidClientRateLimitFields(request.resource.data.keys());
       allow update: if isOwner(uid) && isValidClientRateLimitFields(request.resource.data.diff(resource.data).affectedKeys());

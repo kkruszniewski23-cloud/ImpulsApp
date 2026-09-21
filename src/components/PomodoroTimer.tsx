@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import confetti from "canvas-confetti";
 import { Challenge, SmartGoal, RewardXpReason, RewardXpProof } from "../types";
 import { feedback } from "../utils/feedbackUtils";
-import { functions } from "../firebase";
+import { functions, CALLABLE_TIMEOUT_MS } from "../firebase";
 import { httpsCallable } from "firebase/functions";
 import { useOnlineStatus } from "../hooks/useOnlineStatus";
 import FocusModeScreen from "./FocusModeScreen";
@@ -120,8 +120,8 @@ export default function PomodoroTimer({
   // by this id, never computed or asserted by the client (audit B13).
   const activeFocusSessionIdRef = useRef<string | null>(null);
   const activeFocusChallengeIdRef = useRef<string | null>(null);
-  const callStartFocusSession = httpsCallable(functions, "startFocusSession");
-  const callEndFocusSession = httpsCallable(functions, "endFocusSession");
+  const callStartFocusSession = httpsCallable(functions, "startFocusSession", { timeout: CALLABLE_TIMEOUT_MS });
+  const callEndFocusSession = httpsCallable(functions, "endFocusSession", { timeout: CALLABLE_TIMEOUT_MS });
 
   // Audio synthesis state (Web Audio API for zero dependencies)
   const [ambientSound, setAmbientSound] = useState<"none" | "binaural" | "whitenoise">("none");

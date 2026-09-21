@@ -42,6 +42,20 @@ const ADMIN_UID = "GuPt0JwGrvVRntj5gVAVDcKQZgP2";
 // smaller external-traffic ceiling) are exempt.
 export const MAX_CALL_INSTANCES = 300;
 
+// Security/perf audit (2026-09-18, round 13): the shared MAX_CALL_INSTANCES
+// above assumes every onCall handler costs roughly the same per invocation --
+// true for the single-doc-read/write functions it was sized for, but not for
+// awardBadgeUnlocks, which can read up to MAX_HISTORY_ENTRIES + MAX_OWN_POSTS
+// (8650) documents in its worst case (a user crossing a history-/post-backed
+// badge threshold for the first time). At the shared cap of 300, a burst
+// hitting that worst case on every concurrent call is ~2.6M reads in one
+// window (~$900-950) -- disproportionate to what this one function's cost
+// profile can justify. A much lower, dedicated ceiling still comfortably
+// covers realistic concurrent usage (few users cross a badge threshold in
+// the exact same instant) while bounding the worst-case burst to ~260k
+// reads (~$90).
+export const MAX_CALL_INSTANCES_EXPENSIVE_READ = 30;
+
 export function isAdminUser(
   auth: { uid: string; token?: { email?: string; email_verified?: boolean } } | undefined
 ): boolean {

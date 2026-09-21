@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { UserPreferences } from "../types";
 import { Briefcase, TrendingUp, DollarSign, Dumbbell, Clock, Heart, Users, Cpu, Palette, Flame, BookOpen, ChevronRight, User, Mail, Lock, Eye, EyeOff, Loader, AlertCircle, CheckCircle2 } from "lucide-react";
-import { functions } from "../firebase";
+import { functions, CALLABLE_TIMEOUT_MS } from "../firebase";
 import { httpsCallable } from "firebase/functions";
 import { useOnlineStatus } from "../hooks/useOnlineStatus";
 
@@ -46,7 +46,7 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
     if (!normalizedNickname || normalizedNickname.length < 3) {
       return true;
     }
-    const callCheckNickname = httpsCallable(functions, "checkNicknameAvailable");
+    const callCheckNickname = httpsCallable(functions, "checkNicknameAvailable", { timeout: CALLABLE_TIMEOUT_MS });
     const result = await callCheckNickname({ nickname: normalizedNickname });
     return (result.data as { available: boolean }).available;
   };

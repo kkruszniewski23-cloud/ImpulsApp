@@ -15,7 +15,7 @@ import {
   Clock,
   Lock
 } from "lucide-react";
-import { db, auth, functions, OperationType, handleFirestoreError } from "../firebase";
+import { db, auth, functions, OperationType, handleFirestoreError, CALLABLE_TIMEOUT_MS } from "../firebase";
 import { httpsCallable } from "firebase/functions";
 import { useOnlineStatus } from "../hooks/useOnlineStatus";
 import { feedback } from "../utils/feedbackUtils";
@@ -29,7 +29,8 @@ import {
   or,
   onSnapshot,
   doc,
-  updateDoc,
+  writeBatch,
+  serverTimestamp,
   getDocs,
   limit,
   documentId
@@ -157,7 +158,7 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
     // server-side under the Admin SDK. Trade-off: fetch-on-demand instead
     // of realtime -- refetches on mount only, unlike the "my duels"
     // listener above.
-    const callGetFriendsDuelsFeed = httpsCallable(functions, "getFriendsDuelsFeed");
+    const callGetFriendsDuelsFeed = httpsCallable(functions, "getFriendsDuelsFeed", { timeout: CALLABLE_TIMEOUT_MS });
     callGetFriendsDuelsFeed()
       .then((response) => {
         const result = response.data as { duels: FirestoreDuel[] };
@@ -248,7 +249,7 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
   // player could previously declare themselves the winner and set an
   // arbitrary pool directly). userXp pre-checks stay as instant client-side
   // feedback; the function re-checks authoritatively regardless.
-  const callDuelAction = httpsCallable(functions, "resolveDuelAction");
+  const callDuelAction = httpsCallable(functions, "resolveDuelAction", { timeout: CALLABLE_TIMEOUT_MS });
   const isOnline = useOnlineStatus();
 
   // Security/perf audit (2026-09-18, round 13): fail fast instead of letting
@@ -333,28 +334,56 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
     }
   };
 
-  const handleUpdateProgress = async (duelId: string, progress: number) => {
+  // Security/perf audit (2026-09-18, round 13): firestore.rules now rate-
+  // limits this write to once per 3s (see that rule's own comment) --
+  // dragging the range input below fires onChange on every step, so writing
+  // on every single event would mostly hit permission-denied (harmless,
+  // just console noise -- see handleFirestoreError) but could also drop the
+  // LAST value of a fast drag entirely if it landed inside the cooldown
+  // window right after an earlier step's write. Debouncing the actual write
+  // coalesces a drag into one write of the final value, comfortably inside
+  // the rate limit for any realistic interaction.
+  const progressDebounceTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  useEffect(() => {
+    const timers = progressDebounceTimers.current;
+    return () => {
+      Object.values(timers).forEach(clearTimeout);
+    };
+  }, []);
+  const handleUpdateProgress = (duelId: string, progress: number) => {
     if (!auth.currentUser) return;
     const duel = activeDuels.find(d => d.id === duelId);
     if (!duel) return;
 
-    try {
-      const isPlayer1 = duel.player1Id === auth.currentUser.uid;
-      const duelRef = doc(db, "duels", duelId);
-      // audit (independent review, 2026-09-07): firestore.rules' update rule
-      // for duels intentionally allows ONLY player1Progress/player2Progress
-      // (a cosmetic legacy slider) -- writing `updatedAt` alongside it here
-      // made every single progress update fail with permission-denied,
-      // since diff().affectedKeys() then included a key outside hasOnly().
-      await updateDoc(duelRef, {
-        [isPlayer1 ? "player1Progress" : "player2Progress"]: progress
-      });
-
-      feedback.light();
-      feedback.playTap();
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `duels/${duelId}`);
+    if (progressDebounceTimers.current[duelId]) {
+      clearTimeout(progressDebounceTimers.current[duelId]);
     }
+    progressDebounceTimers.current[duelId] = setTimeout(async () => {
+      if (!auth.currentUser) return;
+      try {
+        const isPlayer1 = duel.player1Id === auth.currentUser.uid;
+        const duelRef = doc(db, "duels", duelId);
+        // audit (independent review, 2026-09-07): firestore.rules' update rule
+        // for duels intentionally allows ONLY player1Progress/player2Progress
+        // (a cosmetic legacy slider) -- writing `updatedAt` alongside it here
+        // made every single progress update fail with permission-denied,
+        // since diff().affectedKeys() then included a key outside hasOnly().
+        //
+        // Batched with the rate_limits/{uid}.lastDuelProgressAt stamp (round
+        // 13), same pattern as posts/comments/notifications above.
+        const progressBatch = writeBatch(db);
+        progressBatch.update(duelRef, {
+          [isPlayer1 ? "player1Progress" : "player2Progress"]: progress
+        });
+        progressBatch.set(doc(db, "rate_limits", auth.currentUser.uid), { lastDuelProgressAt: serverTimestamp() }, { merge: true });
+        await progressBatch.commit();
+
+        feedback.light();
+        feedback.playTap();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `duels/${duelId}`);
+      }
+    }, 500);
   };
 
   const handleAcceptInvite = async (duelId: string) => {

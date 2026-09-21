@@ -13,7 +13,7 @@ import {
   getDoc,
   documentId
 } from "firebase/firestore";
-import { db, auth, functions, handleFirestoreError, OperationType } from "../firebase";
+import { db, auth, functions, handleFirestoreError, OperationType, CALLABLE_TIMEOUT_MS } from "../firebase";
 import { isAdminUser } from "../utils/adminAccess";
 import { httpsCallable } from "firebase/functions";
 import { Report } from "../types";
@@ -78,7 +78,7 @@ function AdminPanel({ onOpenNotifications }: AdminPanelProps) {
   const handleMigratePublicUserPii = async () => {
     setIsMigratingPii(true);
     try {
-      const callMigrate = httpsCallable(functions, "migratePublicUserPii");
+      const callMigrate = httpsCallable(functions, "migratePublicUserPii", { timeout: CALLABLE_TIMEOUT_MS });
       const result = await callMigrate();
       const data = result.data as { scanned: number; migrated: number };
       onOpenNotifications(
@@ -297,7 +297,7 @@ function PostsManager({ onOpenNotifications }: { onOpenNotifications: (msg: stri
       // success, so the post/report are only deleted once the ban has
       // genuinely taken effect (called first, and awaited, for that reason).
       if (realAuthorId) {
-        const callBanUser = httpsCallable(functions, "banUser");
+        const callBanUser = httpsCallable(functions, "banUser", { timeout: CALLABLE_TIMEOUT_MS });
         await callBanUser({ targetUid: realAuthorId });
       }
 
@@ -574,7 +574,7 @@ function DuelsManager({ onOpenNotifications }: { onOpenNotifications: (msg: stri
   // firestore.rules has no isAdmin() bypass on /duels (unlike /users), so a
   // direct client updateDoc() here always failed with permission-denied;
   // this is the server-side counterpart that actually works.
-  const callAdminResolveDuel = httpsCallable(functions, "adminResolveDuel");
+  const callAdminResolveDuel = httpsCallable(functions, "adminResolveDuel", { timeout: CALLABLE_TIMEOUT_MS });
 
   const handleResolveDuelWinner = async (duel: FirestoreDuel, winnerId: string, winnerName: string) => {
     setActionInProgress(duel.id);

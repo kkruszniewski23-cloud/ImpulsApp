@@ -27,6 +27,17 @@ import { db } from "./admin";
 const LEAGUE_RUNS_RETENTION_DAYS = 120;
 // Comfortably longer than any normal RODO export request turnaround.
 const FOCUS_SESSIONS_RETENTION_DAYS = 90;
+// Security/perf audit (2026-09-18, round 13): notifications was excluded
+// from this cleanup entirely despite being the fastest-growing collection --
+// every reaction (awardReactionXp.ts) and every weekly league result
+// (leagues.ts) writes one per recipient, with nothing else ever removing
+// old rows (exportUserData.ts/deleteUserAccount.ts only ever query it, per-
+// user, on RODO export/deletion). A read/react/like notification has no
+// realistic value to a user weeks after the fact, and App.tsx's own
+// notifications listener already caps itself at the most recent 200 --
+// comfortably shorter than this window, so trimming older rows changes
+// nothing about what's actually shown.
+const NOTIFICATIONS_RETENTION_DAYS = 45;
 
 const BATCH_LIMIT = 450;
 const PAGE_SIZE = 500;
@@ -90,6 +101,29 @@ async function deleteOldFocusSessions(): Promise<number> {
     const snap = await db
       .collectionGroup("focusSessions")
       .where("endedAt", "<", cutoff)
+      .limit(PAGE_SIZE)
+      .get();
+    if (snap.empty) break;
+    await deleteInBatches(snap.docs.map((d) => d.ref));
+    totalDeleted += snap.size;
+    if (snap.size < PAGE_SIZE) break;
+  }
+  return totalDeleted;
+}
+
+async function deleteOldNotifications(): Promise<number> {
+  // createdAt is a plain ISO-8601 string (new Date().toISOString()) on every
+  // writer (awardReactionXp.ts, leagues.ts, App.tsx's client-side comment/
+  // friend-request notifications) -- lexicographic string comparison sorts
+  // identically to chronological order for that fixed format, same
+  // reasoning as deleteOldLeagueRuns' documentId() range query above.
+  const cutoffIso = new Date(Date.now() - NOTIFICATIONS_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString();
+
+  let totalDeleted = 0;
+  for (let page = 0; page < MAX_PAGES_PER_RUN; page++) {
+    const snap = await db
+      .collection("notifications")
+      .where("createdAt", "<", cutoffIso)
       .limit(PAGE_SIZE)
       .get();
     if (snap.empty) break;
@@ -175,6 +209,13 @@ export const cleanupOldOperationalData = onSchedule(
       logger.info(`cleanupOldOperationalData: deleted ${focusSessionsDeleted} focusSessions doc(s) older than ${FOCUS_SESSIONS_RETENTION_DAYS} days.`);
     } catch (err) {
       logger.error("cleanupOldOperationalData: failed while cleaning up focusSessions.", err);
+    }
+
+    try {
+      const notificationsDeleted = await deleteOldNotifications();
+      logger.info(`cleanupOldOperationalData: deleted ${notificationsDeleted} notifications doc(s) older than ${NOTIFICATIONS_RETENTION_DAYS} days.`);
+    } catch (err) {
+      logger.error("cleanupOldOperationalData: failed while cleaning up notifications.", err);
     }
 
     try {

@@ -1,6 +1,6 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
-import { db, MAX_CALL_INSTANCES } from "./admin";
+import { db, MAX_CALL_INSTANCES_EXPENSIVE_READ } from "./admin";
 import { applyXpDelta, toTotalXp, getWarsawDayKey, getWarsawDayOfWeek, getWarsawHour, XpFieldUpdate } from "./domain/xp";
 import { BADGE_XP_BONUS } from "./domain/badgeCatalog";
 
@@ -174,7 +174,7 @@ function computeServerVerifiedUnlocks(params: {
  * same order of magnitude leagues.ts/migratePii.ts/streakReminders.ts
  * already needed the same override for.
  */
-export const awardBadgeUnlocks = onCall({ memory: "512MiB", timeoutSeconds: 120, maxInstances: MAX_CALL_INSTANCES }, async (request) => {
+export const awardBadgeUnlocks = onCall({ memory: "512MiB", timeoutSeconds: 120, maxInstances: MAX_CALL_INSTANCES_EXPENSIVE_READ }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
 

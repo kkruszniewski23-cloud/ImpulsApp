@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { Flame, Battery, BatteryCharging, ShieldAlert } from "lucide-react";
 import { motion } from "motion/react";
 import { UserStats } from "../types";
-import { functions } from "../firebase";
+import { functions, CALLABLE_TIMEOUT_MS } from "../firebase";
 import { httpsCallable } from "firebase/functions";
 import { useOnlineStatus } from "../hooks/useOnlineStatus";
 
@@ -45,7 +45,7 @@ export default function StreakCounterWidget({
     }
     setIsActivating(true);
     try {
-      const callActivateRestDay = httpsCallable(functions, "activateRestDay");
+      const callActivateRestDay = httpsCallable(functions, "activateRestDay", { timeout: CALLABLE_TIMEOUT_MS });
       const response = await callActivateRestDay();
       const result = response.data as { availableRestDays: number; isRestDayActive: boolean; restDayDate: string };
       onUpdateStats(result);

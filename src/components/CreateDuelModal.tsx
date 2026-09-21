@@ -6,7 +6,7 @@ import {
   Search, 
   Trophy 
 } from "lucide-react";
-import { db, auth, functions, OperationType, handleFirestoreError } from "../firebase";
+import { db, auth, functions, OperationType, handleFirestoreError, CALLABLE_TIMEOUT_MS } from "../firebase";
 import { httpsCallable } from "firebase/functions";
 import { useOnlineStatus } from "../hooks/useOnlineStatus";
 import { feedback } from "../utils/feedbackUtils";
@@ -194,7 +194,7 @@ export default function CreateDuelModal({
     return "Rozwój";
   };
 
-  const callCreateDuel = httpsCallable(functions, "createDuel");
+  const callCreateDuel = httpsCallable(functions, "createDuel", { timeout: CALLABLE_TIMEOUT_MS });
 
   const handleCreateDuel = async (e: React.FormEvent) => {
     e.preventDefault();
