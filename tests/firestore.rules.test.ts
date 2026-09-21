@@ -2522,3 +2522,25 @@ describe("independent review, 4th audit round -- goals create is server-only now
     await assertSucceeds(asUser(USER_A).collection("goals").doc("goal-3").delete());
   });
 });
+
+describe("security/perf audit (2026-09-18, round 13) -- trial_starts is Admin-SDK-only (claimTrialStartDate.ts)", () => {
+  it("blocks a signed-in get", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("trial_starts").doc("hash-1").set({ trialStartDate: new Date().toISOString() });
+    });
+    await assertFails(asUser(USER_A).collection("trial_starts").doc("hash-1").get());
+  });
+
+  it("blocks a signed-in list", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("trial_starts").doc("hash-1").set({ trialStartDate: new Date().toISOString() });
+    });
+    await assertFails(asUser(USER_A).collection("trial_starts").get());
+  });
+
+  it("blocks a client from writing (or resetting) its own trial marker directly", async () => {
+    await assertFails(
+      asUser(USER_A).collection("trial_starts").doc("hash-2").set({ trialStartDate: new Date().toISOString() })
+    );
+  });
+});

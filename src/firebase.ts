@@ -223,3 +223,26 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
   };
   console.error("Firestore Error: ", JSON.stringify(errInfo));
 }
+
+/**
+ * Security/perf audit (2026-09-18, round 13): persistentLocalCache queues a
+ * write made while offline and resolves/rejects its Promise only once the
+ * write is actually acknowledged by the backend -- for a write gated by
+ * passesRateLimit() (comments, posts, reports, friend requests), that
+ * acknowledgment can arrive well after the original tap, once connectivity
+ * returns, and be a rejection: the rule compares against request.time (the
+ * actual commit time), not when the user was offline and tapped the button.
+ * Every one of those write paths already had a catch block and a generic
+ * "spróbuj ponownie" message -- this only replaces that message for the one
+ * error code (permission-denied) a rate-limit/rules rejection actually
+ * surfaces as, so the user gets an explanation that points at the real
+ * cause instead of a generic "try again" that doesn't explain why a normal-
+ * looking action just failed.
+ */
+export function describeWriteFailure(error: unknown, fallback: string): string {
+  const code = (error as { code?: string } | null)?.code;
+  if (code === "permission-denied") {
+    return "❌ Ten zapis został odrzucony (możliwe zbyt częste zmiany, np. po powrocie z trybu offline). Odczekaj chwilę i spróbuj ponownie.";
+  }
+  return fallback;
+}

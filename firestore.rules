@@ -1364,6 +1364,18 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // N3. Trial-start markers (security/perf audit, 2026-09-18, round 13).
+    // Written and read exclusively by claimTrialStartDate.ts via the Admin
+    // SDK, doc id sha256(lowercased email) -- deny-all defense-in-depth,
+    // same reasoning as otp_verifications above. A client that could read
+    // this would learn whether a given email has already used its trial
+    // before even registering; a client that could write it could reset or
+    // fabricate its own trialStartDate, defeating the whole point of moving
+    // this off the (deletable) users/{uid} doc in the first place.
+    match /trial_starts/{emailHash} {
+      allow read, write: if false;
+    }
+
     // O. Rate limit markers (audit C16). One doc per user; each field is a
     // timestamp checked by passesRateLimit() above and written as
     // serverTimestamp() by the client alongside the create it's gating

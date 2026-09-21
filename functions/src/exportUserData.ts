@@ -29,13 +29,45 @@ function mapDoc(snap: DocumentSnapshot): Record<string, unknown> | null {
   return snap.exists ? (serialize(snap.data()) as Record<string, unknown>) : null;
 }
 
+// Security/perf audit (2026-09-18, round 13): every query in this function
+// used to run with no .limit() at all, unlike awardBadgeUnlocks.ts's own
+// reads of these same unbounded-growth sources (history, posts). For a
+// very old/highly-active account (years of daily completions, thousands of
+// reactions/comments across the app) this function's combined result set
+// could realistically approach or exceed this handler's memory budget,
+// especially with no raised `memory` setting either (see the onCall config
+// below). Capped at the same MAX_HISTORY_ENTRIES/MAX_OWN_POSTS
+// awardBadgeUnlocks.ts already uses for the two sources shared with it,
+// and comparably generous caps for the others that share the same
+// unbounded-growth shape (one row added per notification/comment/reaction
+// over the life of the account, never pruned by anything but the retention
+// job in dataRetention.ts). Unlike a silent truncation, each capped section
+// below reports whether it was actually cut off -- RODO Art. 20 is a right
+// to receive the data, not a promise this export can hold literally
+// everything for an account active long enough; a truncated flag at least
+// tells the requester it happened instead of silently looking complete.
+const MAX_HISTORY_ENTRIES = 3650;
+const MAX_OWN_POSTS = 5000;
+const MAX_NOTIFICATIONS = 5000;
+const MAX_NOTIFICATION_LOGS = 5000;
+const MAX_ELSEWHERE_POSTS = 2000;
+const MAX_REACTED_POSTS = 5000;
+
+function truncatedFlag(snap: QuerySnapshot, cap: number): boolean {
+  return snap.size >= cap;
+}
+
 /**
  * Returns every piece of data Impuls holds about the calling user, in one
  * JSON document (audit E1 / RODO Art. 20 data portability). Always scoped
  * to request.auth.uid -- there's no parameter naming which user to export,
  * so this can only ever return the caller's own data.
+ *
+ * memory/timeoutSeconds raised (round 13), matching awardBadgeUnlocks.ts's
+ * own reasoning: even capped, this reads from ~10 collections/subcollections
+ * in parallel for accounts that legitimately have a lot of history.
  */
-export const exportUserData = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (request) => {
+export const exportUserData = onCall({ memory: "512MiB", timeoutSeconds: 120, maxInstances: MAX_CALL_INSTANCES }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) {
     throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
@@ -71,21 +103,31 @@ export const exportUserData = onCall({ maxInstances: MAX_CALL_INSTANCES }, async
     db.collection("goals").where("userId", "==", uid).get(),
     db.collection("reflections").where("userId", "==", uid).get(),
     db.collection("habits").where("userId", "==", uid).get(),
-    db.collection("posts").where("authorId", "==", uid).get(),
+    // Capped (round 13) -- see MAX_OWN_POSTS's own comment above. No
+    // orderBy added alongside .limit(): this equality-only query already
+    // runs today on just the automatic single-field index Firestore creates
+    // for `authorId`, and pairing an orderBy on a different field would
+    // need a composite index this project doesn't currently declare --
+    // safer to accept an arbitrary (rather than most-recent) slice when
+    // capped than to risk a runtime "missing index" failure in production.
+    // Same tradeoff applies to every other capped query below.
+    db.collection("posts").where("authorId", "==", uid).limit(MAX_OWN_POSTS).get(),
     db.collection("daily_tasks").where("user_id", "==", uid).get(),
     db.collection("dailyReviews").where("userId", "==", uid).get(),
-    db.collection("notification_logs").where("user_id", "==", uid).get(),
+    db.collection("notification_logs").where("user_id", "==", uid).limit(MAX_NOTIFICATION_LOGS).get(),
     // audit (post-merge review, finding #15): notifications/friend_requests
     // were missing entirely from this export despite deleteUserAccount
     // treating both as belonging to the user (it deletes them on account
     // removal) -- this function's own doc comment claims "every piece of
     // data Impuls holds about the calling user", which wasn't quite true.
-    db.collection("notifications").where("recipientId", "==", uid).get(),
+    db.collection("notifications").where("recipientId", "==", uid).limit(MAX_NOTIFICATIONS).get(),
     db.collection("friend_requests").where("senderId", "==", uid).get(),
     db.collection("friend_requests").where("receiverId", "==", uid).get(),
     // audit finding #24: duels (contains proofUrl/proofText -- personal data
     // about task completion) and users/{uid}/focusSessions were both missing
-    // from this export too, for the same reason as #15 above.
+    // from this export too, for the same reason as #15 above. Not capped:
+    // bounded by tier limits elsewhere (concurrent-duel caps), never grows
+    // the way history/posts/notifications do.
     db.collection("duels").where("player1Id", "==", uid).get(),
     db.collection("duels").where("player2Id", "==", uid).get(),
     db.collection("users").doc(uid).collection("focusSessions").get(),
@@ -94,16 +136,20 @@ export const exportUserData = onCall({ maxInstances: MAX_CALL_INSTANCES }, async
     // as findings #15/#24 above, for the two subcollections the last two
     // rounds introduced -- history (completeChallenge.ts's per-completion
     // timestamps) and private/badgeProgress (awardReactionXp.ts's reaction
-    // counters) were never added here.
-    db.collection("users").doc(uid).collection("history").get(),
+    // counters) were never added here. history capped at MAX_HISTORY_ENTRIES
+    // (round 13), same cap awardBadgeUnlocks.ts already uses for this exact
+    // subcollection.
+    db.collection("users").doc(uid).collection("history").limit(MAX_HISTORY_ENTRIES).get(),
     db.collection("users").doc(uid).collection("private").doc("badgeProgress").get(),
     // audit (independent review, 6th audit round): reactedPosts (the
     // per-post marker docs awardReactionXp.ts writes to prevent farming --
     // see its own comment) and rate_limits/{uid} (this user's own rate-limit
     // timestamps/counters) are both deleted by deleteUserAccount.ts but were
     // still missing from this export, same gap as history/badgeProgress
-    // before them.
-    db.collection("users").doc(uid).collection("private").doc("badgeProgress").collection("reactedPosts").get(),
+    // before them. Capped at MAX_REACTED_POSTS (round 13) -- one marker doc
+    // per distinct post ever reacted to, unbounded over an active account's
+    // lifetime.
+    db.collection("users").doc(uid).collection("private").doc("badgeProgress").collection("reactedPosts").limit(MAX_REACTED_POSTS).get(),
     db.collection("rate_limits").doc(uid).get(),
     // App Store release readiness review (independent audit round 7):
     // blocked_users (the user-blocking feature added last round) is
@@ -125,8 +171,11 @@ export const exportUserData = onCall({ maxInstances: MAX_CALL_INSTANCES }, async
     // this user (what they wrote, what they reacted to). commentAuthorIds/
     // reactorIds (see firestore.rules' isValidCommentAuthorIds and
     // awardReactionXp.ts) index which posts to even look at.
-    db.collection("posts").where("commentAuthorIds", "array-contains", uid).get(),
-    db.collection("posts").where("reactorIds", "array-contains", uid).get(),
+    // Capped at MAX_ELSEWHERE_POSTS (round 13) -- unbounded for a heavily
+    // social account (potentially every public post the user ever commented
+    // on or reacted to across the whole app, not just their own).
+    db.collection("posts").where("commentAuthorIds", "array-contains", uid).limit(MAX_ELSEWHERE_POSTS).get(),
+    db.collection("posts").where("reactorIds", "array-contains", uid).limit(MAX_ELSEWHERE_POSTS).get(),
   ]);
 
   // A duel the user's on either side of should appear once, not duplicated
@@ -159,8 +208,23 @@ export const exportUserData = onCall({ maxInstances: MAX_CALL_INSTANCES }, async
         .map((reactionType) => ({ postId: d.id, reactionType }));
     });
 
+  // Security/perf audit (2026-09-18, round 13): tells the requester which
+  // sections actually hit their cap above, rather than silently looking
+  // like a complete export -- see the caps' own comment for why a cap
+  // exists here at all. Omitted entirely (not just empty) when nothing was
+  // actually truncated, so the common case's JSON stays uncluttered.
+  const truncated: Record<string, true> = {};
+  if (truncatedFlag(postsSnap, MAX_OWN_POSTS)) truncated.posts = true;
+  if (truncatedFlag(notificationLogsSnap, MAX_NOTIFICATION_LOGS)) truncated.notificationLogs = true;
+  if (truncatedFlag(notificationsSnap, MAX_NOTIFICATIONS)) truncated.notifications = true;
+  if (truncatedFlag(historySnap, MAX_HISTORY_ENTRIES)) truncated.history = true;
+  if (truncatedFlag(reactedPostsSnap, MAX_REACTED_POSTS)) truncated.reactedPosts = true;
+  if (truncatedFlag(commentedElsewhereSnap, MAX_ELSEWHERE_POSTS)) truncated.commentsOnOtherPosts = true;
+  if (truncatedFlag(reactedElsewhereSnap, MAX_ELSEWHERE_POSTS)) truncated.reactionsOnOtherPosts = true;
+
   return {
     exportedAt: new Date().toISOString(),
+    ...(Object.keys(truncated).length > 0 ? { truncated } : {}),
     profile: profileSnap.exists ? { id: profileSnap.id, ...(mapDoc(profileSnap) as Record<string, unknown>) } : null,
     private: mapDoc(piiSnap),
     goals: mapDocs(goalsSnap),

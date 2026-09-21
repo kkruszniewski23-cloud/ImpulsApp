@@ -41,7 +41,7 @@ import { RevenueCatUI, PAYWALL_RESULT } from "@revenuecat/purchases-capacitor-ui
 import { feedback } from "./utils/feedbackUtils";
 
 // Firebase imports
-import { auth, db, googleProvider, appleProvider, handleFirestoreError, OperationType, functions, CALLABLE_TIMEOUT_MS, CALLABLE_TIMEOUT_MS_LONG } from "./firebase";
+import { auth, db, googleProvider, appleProvider, handleFirestoreError, describeWriteFailure, OperationType, functions, CALLABLE_TIMEOUT_MS, CALLABLE_TIMEOUT_MS_LONG } from "./firebase";
 import { httpsCallable } from "firebase/functions";
 import { 
   signInWithEmailAndPassword, 
@@ -2670,6 +2670,17 @@ export default function App() {
       const userId = auth.currentUser.uid;
       try {
         if (!(await reserveNickname(preferences.nickname || ""))) return;
+        // Security/perf audit (2026-09-18, round 13): trialStartDate used to
+        // be set to `new Date().toISOString()` right here -- immutable once
+        // written (round 12), but that only stops reusing the SAME account
+        // for another trial. Deleting the account and registering again with
+        // the same email got a brand-new uid and a brand-new trial. This
+        // call is server-authoritative on the caller's own verified email
+        // (never a client-supplied string) and returns the ORIGINAL trial
+        // date for that email if one was ever claimed before, surviving
+        // account deletion by design -- see claimTrialStartDate.ts.
+        const callClaimTrialStartDate = httpsCallable(functions, "claimTrialStartDate", { timeout: CALLABLE_TIMEOUT_MS });
+        const trialClaim = (await callClaimTrialStartDate()).data as { trialStartDate: string };
         const newPublicProfile = {
           name: preferences.name,
           nickname: preferences.nickname || "",
@@ -2692,7 +2703,11 @@ export default function App() {
           // reinstall-for-another-free-trial loophole a purely
           // localStorage-only trial start date left open. See the matching
           // rules comment on users/{userId}'s create rule.
-          trialStartDate: new Date().toISOString(),
+          //
+          // audit (round 13): the value itself now comes from
+          // claimTrialStartDate above, not a fresh timestamp -- see its own
+          // comment for why (surviving account deletion).
+          trialStartDate: trialClaim.trialStartDate,
           updatedAt: new Date().toISOString()
         };
 
@@ -2799,6 +2814,11 @@ export default function App() {
         throw new Error("NICKNAME_UNAVAILABLE");
       }
 
+      // Security/perf audit (2026-09-18, round 13) -- see the matching
+      // comment in handleOnboardingComplete above.
+      const callClaimTrialStartDate = httpsCallable(functions, "claimTrialStartDate", { timeout: CALLABLE_TIMEOUT_MS });
+      const trialClaim = (await callClaimTrialStartDate()).data as { trialStartDate: string };
+
       const newPublicProfile = {
         name: tempUser.name,
         nickname: tempUser.nickname || "",
@@ -2817,7 +2837,9 @@ export default function App() {
         premiumPlan: "free",
         // Security/perf audit (2026-09-18) -- see the matching comment in
         // handleOnboardingComplete above.
-        trialStartDate: new Date().toISOString(),
+        //
+        // audit (round 13): value now comes from claimTrialStartDate above.
+        trialStartDate: trialClaim.trialStartDate,
         updatedAt: new Date().toISOString()
       };
 
@@ -3272,7 +3294,13 @@ export default function App() {
 
         triggerAlert(`Wysłano zaproszenie do znajomych do @${foundUser.nickname}! ✨`);
       } catch (error) {
+        // Security/perf audit (2026-09-18, round 13): this used to only log
+        // via handleFirestoreError, with no user-facing message at all on
+        // failure -- the sender saw the same silence whether the invite
+        // went through or was rejected (offline-queue rate-limit replay
+        // included).
         handleFirestoreError(error, OperationType.WRITE, `friend_requests/${reqId}`);
+        triggerAlert(describeWriteFailure(error, "❌ Nie udało się wysłać zaproszenia. Spróbuj ponownie."));
       }
     } else {
       // No real user was found under that nickname -- this used to silently
@@ -3747,7 +3775,7 @@ export default function App() {
       if (previousPost) {
         setFeedPosts(prev => prev.map(post => (post.id === postId ? previousPost : post)));
       }
-      triggerAlert("❌ Nie udało się zapisać komentarza. Spróbuj ponownie.");
+      triggerAlert(describeWriteFailure(err, "❌ Nie udało się zapisać komentarza. Spróbuj ponownie."));
       return;
     }
 
@@ -3873,7 +3901,7 @@ export default function App() {
       // back the optimistic insert and say so.
       console.error("Failed storing custom post to DB:", err);
       setFeedPosts(prev => prev.filter(p => p.id !== localPostId));
-      triggerAlert("❌ Nie udało się zapisać wpisu. Spróbuj ponownie.");
+      triggerAlert(describeWriteFailure(err, "❌ Nie udało się zapisać wpisu. Spróbuj ponownie."));
     }
   }, [user, stats.level, resolveFriendUserIds, createPost, triggerAlert]);
 
@@ -3918,7 +3946,7 @@ export default function App() {
       if (previousPost) {
         setFeedPosts(prev => prev.map(post => (post.id === postId ? previousPost : post)));
       }
-      triggerAlert("Wystąpił błąd podczas zapisywania widoczności w bazie danych.");
+      triggerAlert(describeWriteFailure(err, "Wystąpił błąd podczas zapisywania widoczności w bazie danych."));
     }
   }, [feedPosts, resolveFriendUserIds, triggerAlert]);
 
@@ -3980,7 +4008,7 @@ export default function App() {
       return true;
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, "reports");
-      triggerAlert("❌ Nie udało się przesłać zgłoszenia. Spróbuj ponownie.");
+      triggerAlert(describeWriteFailure(err, "❌ Nie udało się przesłać zgłoszenia. Spróbuj ponownie."));
       return false;
     }
   }, [user, triggerAlert]);

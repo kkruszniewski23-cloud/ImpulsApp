@@ -209,3 +209,18 @@ describe("RODO fix, independent audit round 8 -- comments/reactions left on OTHE
     expect(result.reactionsOnOtherPosts).toEqual([]);
   });
 });
+
+describe("exportUserData -- caps on unbounded-growth sources (security/perf audit, 2026-09-18, round 13)", () => {
+  it("a normal account well under every cap gets no `truncated` flag at all", async () => {
+    const uid = freshId("user");
+    await db.collection("users").doc(uid).set({ name: "Test User", level: 1, xp: 0 });
+    await db.collection("users").doc(uid).collection("history").doc().set({ completedAt: new Date().toISOString() });
+    await db.collection("posts").add({ authorId: uid, content: "post", comments: [], reactions: {} });
+
+    const result = await exportUserData.run(callableRequest(uid));
+
+    expect(result.truncated).toBeUndefined();
+    expect(result.history).toHaveLength(1);
+    expect(result.posts).toHaveLength(1);
+  });
+});
