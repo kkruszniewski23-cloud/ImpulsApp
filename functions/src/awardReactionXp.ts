@@ -62,170 +62,217 @@ export const awardReactionXp = onCall({ maxInstances: MAX_CALL_INSTANCES }, asyn
   // meaningful size, without needing its own subcollection.
   const MAX_TRACKED_REACTED_AUTHORS = 200;
 
-  const result = await db.runTransaction(async (tx) => {
-    const [postSnap, reactorSnap, badgeProgressSnap, reactedPostMarkerSnap] = await Promise.all([
-      tx.get(postRef),
-      tx.get(reactorRef),
-      tx.get(badgeProgressRef),
-      tx.get(reactedPostMarkerRef),
-    ]);
-    if (!postSnap.exists) throw new HttpsError("not-found", "Nie znaleziono wpisu.");
-    const post = postSnap.data()!;
-    const reactor = reactorSnap.data() || {};
-    const badgeProgress = badgeProgressSnap.data() || {};
-    const alreadyReactedToThisPostBefore = reactedPostMarkerSnap.exists;
-    const reactedAuthorIds: string[] = Array.isArray(badgeProgress.reactedAuthorIds) ? badgeProgress.reactedAuthorIds : [];
+  // Perf/architecture fix (security/perf audit, deferred item #1): the post
+  // document is the one genuinely hot document in this flow -- an
+  // arbitrarily popular post can get many concurrent reactions from
+  // different users, all contending for this exact doc inside a
+  // transaction. Everything below used to live in that SAME transaction:
+  // the reactor's own nickname, the author's XP balance (a SEPARATE
+  // document that can itself be hot if the author is popular), badge
+  // bookkeeping, and the notification. That meant every retry Firestore
+  // forced due to post contention also re-read/re-wrote all of those
+  // unrelated documents, and a conflict on the AUTHOR's doc alone could
+  // make the whole reaction fail even though the reactor did nothing wrong.
+  // The transaction below is now pared down to the minimum that actually
+  // needs to be atomic with the post write: reading+recomputing the post's
+  // reaction fields, and the blocked_users check (cheap, keyed per
+  // blocker/blockee pair, essentially never contended -- but it must
+  // complete before the write commits, so it stays inside). Everything
+  // else that doesn't need read-modify-write consistency WITH the post
+  // write happens afterwards, decoupled, and is best-effort: a failure
+  // there is logged, never surfaced to the reactor, since the reaction
+  // itself has already committed by that point.
+  const [reactionResult, reactorSnap] = await Promise.all([
+    db.runTransaction(async (tx) => {
+      const postSnap = await tx.get(postRef);
+      if (!postSnap.exists) throw new HttpsError("not-found", "Nie znaleziono wpisu.");
+      const post = postSnap.data()!;
 
-    // audit (independent review, 2026-09-07): "already reacted" used to be
-    // keyed on `reactor.nickname`/`name` -- a mutable, non-unique field a
-    // user can freely change via a client update. That let the same person
-    // re-earn XP for the "same" reaction by changing their nickname between
-    // reactions, and caused two users who both fell back to the default
-    // "uzytkownik" string to collide (the second one's reaction silently
-    // erased the first's and could apply a negative xpChange to an author
-    // who did nothing wrong). `uid` is stable and unique per account, so it
-    // closes both holes. `activeNick` is kept only for the notification's
-    // display text below, never for identity/dedup.
-    const activeNick = String(reactor.nickname || reactor.name || "uzytkownik").trim().toLowerCase();
-
-    const rawReactions = post.reactions || {};
-    const newReactions: Record<string, string[]> = {};
-    for (const key of Object.keys(rawReactions)) {
-      newReactions[key] = Array.isArray(rawReactions[key]) ? rawReactions[key] : [];
-    }
-    if (!newReactions[reactionType]) newReactions[reactionType] = [];
-
-    const hasReacted = newReactions[reactionType].includes(uid);
-    let previousReactionType: string | null = null;
-    for (const type of Object.keys(newReactions)) {
-      if (type !== reactionType && newReactions[type].includes(uid)) {
-        previousReactionType = type;
+      const rawReactions = post.reactions || {};
+      const newReactions: Record<string, string[]> = {};
+      for (const key of Object.keys(rawReactions)) {
+        newReactions[key] = Array.isArray(rawReactions[key]) ? rawReactions[key] : [];
       }
-    }
+      if (!newReactions[reactionType]) newReactions[reactionType] = [];
 
-    if (hasReacted) {
-      newReactions[reactionType] = newReactions[reactionType].filter((n) => n !== uid);
-    } else {
-      newReactions[reactionType] = [...newReactions[reactionType].filter((n) => n !== uid), uid];
-      if (previousReactionType) {
-        newReactions[previousReactionType] = newReactions[previousReactionType].filter((n) => n !== uid);
+      // audit (independent review, 2026-09-07): dedup/toggle is keyed on the
+      // stable, unique `uid` (never a mutable nickname -- see the historical
+      // note this comment used to carry, still true, just no longer local to
+      // this function since `activeNick` moved out to the notification step).
+      const wasAlreadyReacted = newReactions[reactionType].includes(uid);
+      let previousReactionType: string | null = null;
+      for (const type of Object.keys(newReactions)) {
+        if (type !== reactionType && newReactions[type].includes(uid)) {
+          previousReactionType = type;
+        }
       }
-    }
 
-    const likes = Object.values(newReactions).reduce((acc, arr) => acc + arr.length, 0);
+      if (wasAlreadyReacted) {
+        newReactions[reactionType] = newReactions[reactionType].filter((n) => n !== uid);
+      } else {
+        newReactions[reactionType] = [...newReactions[reactionType].filter((n) => n !== uid), uid];
+        if (previousReactionType) {
+          newReactions[previousReactionType] = newReactions[previousReactionType].filter((n) => n !== uid);
+        }
+      }
 
-    let xpChange = 0;
-    if (hasReacted) {
-      xpChange = -XP_VALUES[reactionType];
-    } else {
-      xpChange = XP_VALUES[reactionType];
-      if (previousReactionType) xpChange -= XP_VALUES[previousReactionType];
-    }
+      const likes = Object.values(newReactions).reduce((acc, arr) => acc + arr.length, 0);
 
-    const authorId: string | undefined = post.authorId;
+      let xpChange = 0;
+      if (wasAlreadyReacted) {
+        xpChange = -XP_VALUES[reactionType];
+      } else {
+        xpChange = XP_VALUES[reactionType];
+        if (previousReactionType) xpChange -= XP_VALUES[previousReactionType];
+      }
 
-    // Independent audit round 8: this Admin-SDK call bypasses
-    // firestore.rules' own visibility check (the `get`/`list` rules gate
-    // reads to public/author/audience-member, but nothing here re-checked
-    // that before allowing a reaction) -- a caller with a cached postId
-    // from before being removed from a "friends"-tier post's audience (or
-    // before it was toggled private) could still react to, and thereby
-    // award XP + a notification to, a post they can no longer legitimately
-    // see. Gated on `!hasReacted` for the same reason as the block check
-    // below: withdrawing an existing reaction is never new contact.
-    const audience: string[] = Array.isArray(post.audience) ? post.audience : [];
-    const canSeePost = post.visibility === "public" || authorId === uid || audience.includes(uid);
-    if (!hasReacted && !canSeePost) {
-      throw new HttpsError("permission-denied", "Nie możesz zareagować na ten wpis.");
-    }
+      const authorId: string | undefined = post.authorId;
 
-    // App Store release readiness review (independent audit round 7): this
-    // Admin-SDK call bypasses firestore.rules' own isBlocked() check (only
-    // wired into the client-facing comment-append/friend_requests/
-    // notifications create rules), so without this, a blocked user could
-    // still react to -- and thereby award XP and send a notification to --
-    // the blocker's post, or vice versa. Gated on `!hasReacted` (this call
-    // is adding a new reaction, not removing an existing one) so a user who
-    // reacted before a block can still withdraw that reaction afterwards --
-    // only NEW contact is what blocking is meant to stop.
-    if (!hasReacted && authorId && authorId !== uid) {
-      const [blockSnapA, blockSnapB] = await Promise.all([
-        tx.get(db.collection("blocked_users").doc(`block_${uid}_${authorId}`)),
-        tx.get(db.collection("blocked_users").doc(`block_${authorId}_${uid}`)),
-      ]);
-      if (blockSnapA.exists || blockSnapB.exists) {
+      // Independent audit round 8: this Admin-SDK call bypasses
+      // firestore.rules' own visibility check (the `get`/`list` rules gate
+      // reads to public/author/audience-member, but nothing here re-checked
+      // that before allowing a reaction) -- a caller with a cached postId
+      // from before being removed from a "friends"-tier post's audience (or
+      // before it was toggled private) could still react to, and thereby
+      // award XP + a notification to, a post they can no longer legitimately
+      // see. Gated on "adding a reaction" for the same reason as the block
+      // check below: withdrawing an existing reaction is never new contact.
+      const audience: string[] = Array.isArray(post.audience) ? post.audience : [];
+      const canSeePost = post.visibility === "public" || authorId === uid || audience.includes(uid);
+      if (!wasAlreadyReacted && !canSeePost) {
         throw new HttpsError("permission-denied", "Nie możesz zareagować na ten wpis.");
       }
-    }
 
-    const shouldAwardAuthor = !!authorId && authorId !== uid && xpChange !== 0;
-    const authorRef = shouldAwardAuthor ? db.collection("users").doc(authorId!) : null;
-    const authorSnap = authorRef ? await tx.get(authorRef) : null;
-
-    // RODO fix (independent audit round 8): reactorIds tracks every uid
-    // CURRENTLY present in any reaction-type array on this post, so
-    // deleteUserAccount.ts/exportUserData.ts can find (and scrub, or
-    // export) this user's own reactions left on someone ELSE's post --
-    // previously only posts the user themselves AUTHORED were covered by
-    // either flow. Recomputed fresh from newReactions on every call (not an
-    // ever-growing arrayUnion) so it stays an accurate reflection of who
-    // currently has an active reaction, self-correcting whenever one is
-    // withdrawn by the toggle-off branch above.
-    const reactorIds = Array.from(new Set(Object.values(newReactions).flat()));
-
-    tx.update(postRef, { reactions: newReactions, likes, reactorIds });
-
-    // `!hasReacted` here means "was NOT reacted before this call, so this
-    // call is adding one" (see the toggle branch above). Gated on the
-    // reactedPosts marker doc so re-reacting to a post after having
-    // un-reacted from it -- or switching reaction type on a post already
-    // reacted to -- never counts again: without that gate, toggling one
-    // reaction on/off repeatedly against a single post would let a client
-    // farm reactionsGivenCount/reactedAuthorIds arbitrarily, defeating the
-    // whole point of using them as a badge-unlock signal.
-    if (!hasReacted && authorId && authorId !== uid && !alreadyReactedToThisPostBefore) {
-      tx.set(reactedPostMarkerRef, { reactedAt: new Date().toISOString() });
-      tx.set(
-        badgeProgressRef,
-        {
-          reactionsGivenCount: FieldValue.increment(1),
-          ...(reactedAuthorIds.length < MAX_TRACKED_REACTED_AUTHORS
-            ? { reactedAuthorIds: FieldValue.arrayUnion(authorId) }
-            : {}),
-        },
-        { merge: true }
-      );
-    }
-
-    if (authorRef && authorSnap?.exists) {
-      tx.update(authorRef, applyXpDelta(authorSnap.data()!, xpChange, new Date()));
-
-      if (!hasReacted) {
-        const notifRef = db.collection("notifications").doc();
-        const labelMap: Record<string, string> = {
-          like: "Polubienie (❤️)",
-          great: "Świetnie! (🔥)",
-          how: "Ale jak? (🤔)",
-          exaggeration: "Przesada (🤯)",
-        };
-        const content = String(post.content || "");
-        tx.set(notifRef, {
-          recipientId: authorId,
-          senderId: uid,
-          senderName: activeNick,
-          type: "like",
-          postId,
-          postContentSnippet: content.length > 40 ? content.substring(0, 40) + "..." : content,
-          read: false,
-          createdAt: new Date().toISOString(),
-          commentText: `Reakcja: ${labelMap[reactionType] || reactionType} (${xpChange > 0 ? "+" : ""}${xpChange} XP)`,
-        });
+      // App Store release readiness review (independent audit round 7): this
+      // Admin-SDK call bypasses firestore.rules' own isBlocked() check (only
+      // wired into the client-facing comment-append/friend_requests/
+      // notifications create rules), so without this, a blocked user could
+      // still react to -- and thereby award XP and send a notification to --
+      // the blocker's post, or vice versa. Gated on "adding a reaction" (not
+      // removing one) so a user who reacted before a block can still
+      // withdraw that reaction afterwards -- only NEW contact is what
+      // blocking is meant to stop. These two docs are keyed per
+      // (blocker,blockee) pair, so unlike postRef they're never a
+      // contention risk -- they stay in this transaction purely because the
+      // check has to happen before the write commits, not for perf reasons.
+      if (!wasAlreadyReacted && authorId && authorId !== uid) {
+        const [blockSnapA, blockSnapB] = await Promise.all([
+          tx.get(db.collection("blocked_users").doc(`block_${uid}_${authorId}`)),
+          tx.get(db.collection("blocked_users").doc(`block_${authorId}_${uid}`)),
+        ]);
+        if (blockSnapA.exists || blockSnapB.exists) {
+          throw new HttpsError("permission-denied", "Nie możesz zareagować na ten wpis.");
+        }
       }
-    }
 
-    return { hasReacted: !hasReacted, likes, xpChange: shouldAwardAuthor ? xpChange : 0 };
-  });
+      // RODO fix (independent audit round 8): reactorIds tracks every uid
+      // CURRENTLY present in any reaction-type array on this post, so
+      // deleteUserAccount.ts/exportUserData.ts can find (and scrub, or
+      // export) this user's own reactions left on someone ELSE's post --
+      // previously only posts the user themselves AUTHORED were covered by
+      // either flow. Recomputed fresh from newReactions on every call (not an
+      // ever-growing arrayUnion) so it stays an accurate reflection of who
+      // currently has an active reaction, self-correcting whenever one is
+      // withdrawn by the toggle-off branch above.
+      const reactorIds = Array.from(new Set(Object.values(newReactions).flat()));
+
+      tx.update(postRef, { reactions: newReactions, likes, reactorIds });
+
+      return {
+        hasReacted: !wasAlreadyReacted,
+        likes,
+        xpChange,
+        authorId,
+        postContent: String(post.content || ""),
+      };
+    }),
+    reactorRef.get(),
+  ]);
+
+  const { hasReacted, likes, xpChange, authorId, postContent } = reactionResult;
+  const isNewReaction = hasReacted; // final state true == this call just added a reaction (see toggle logic above)
+  const shouldAwardAuthor = !!authorId && authorId !== uid && xpChange !== 0;
+
+  // From here on, the reaction itself has already committed -- every step
+  // below is best-effort and must never turn into a failure the reactor
+  // sees, so each is caught and logged independently instead of letting one
+  // failure take the others (or the whole call) down with it.
+  let authorDocExists = false;
+  if (shouldAwardAuthor && authorId) {
+    const authorRef = db.collection("users").doc(authorId);
+    try {
+      authorDocExists = await db.runTransaction(async (tx) => {
+        const authorSnap = await tx.get(authorRef);
+        if (!authorSnap.exists) return false;
+        tx.update(authorRef, applyXpDelta(authorSnap.data()!, xpChange, new Date()));
+        return true;
+      });
+    } catch (err) {
+      logger.error(`awardReactionXp: failed to award ${xpChange} XP to author ${authorId} for post ${postId}.`, err);
+    }
+  }
+
+  // `isNewReaction` here means "this call just added a reaction" (see the
+  // toggle logic above). Gated on the reactedPosts marker doc, re-checked
+  // fresh inside this small transaction, so re-reacting to a post after
+  // having un-reacted from it -- or switching reaction type on a post
+  // already reacted to -- never counts again: without that gate, toggling
+  // one reaction on/off repeatedly against a single post would let a client
+  // farm reactionsGivenCount/reactedAuthorIds arbitrarily, defeating the
+  // whole point of using them as a badge-unlock signal. reactedPostMarkerRef/
+  // badgeProgressRef are keyed per reactor, not per post, so unlike postRef
+  // they're not a contention risk -- this is split out purely to keep them
+  // off the hot post document's transaction.
+  if (isNewReaction && authorId && authorId !== uid) {
+    try {
+      await db.runTransaction(async (tx) => {
+        const [markerSnap, badgeProgressSnap] = await Promise.all([tx.get(reactedPostMarkerRef), tx.get(badgeProgressRef)]);
+        if (markerSnap.exists) return;
+        const badgeProgress = badgeProgressSnap.data() || {};
+        const reactedAuthorIds: string[] = Array.isArray(badgeProgress.reactedAuthorIds) ? badgeProgress.reactedAuthorIds : [];
+        tx.set(reactedPostMarkerRef, { reactedAt: new Date().toISOString() });
+        tx.set(
+          badgeProgressRef,
+          {
+            reactionsGivenCount: FieldValue.increment(1),
+            ...(reactedAuthorIds.length < MAX_TRACKED_REACTED_AUTHORS
+              ? { reactedAuthorIds: FieldValue.arrayUnion(authorId) }
+              : {}),
+          },
+          { merge: true }
+        );
+      });
+    } catch (err) {
+      logger.error(`awardReactionXp: failed to record badge progress for ${uid} reacting to post ${postId}.`, err);
+    }
+  }
+
+  if (isNewReaction && authorDocExists && authorId) {
+    try {
+      const reactor = reactorSnap.data() || {};
+      const activeNick = String(reactor.nickname || reactor.name || "uzytkownik").trim().toLowerCase();
+      const labelMap: Record<string, string> = {
+        like: "Polubienie (❤️)",
+        great: "Świetnie! (🔥)",
+        how: "Ale jak? (🤔)",
+        exaggeration: "Przesada (🤯)",
+      };
+      await db.collection("notifications").doc().set({
+        recipientId: authorId,
+        senderId: uid,
+        senderName: activeNick,
+        type: "like",
+        postId,
+        postContentSnippet: postContent.length > 40 ? postContent.substring(0, 40) + "..." : postContent,
+        read: false,
+        createdAt: new Date().toISOString(),
+        commentText: `Reakcja: ${labelMap[reactionType] || reactionType} (${xpChange > 0 ? "+" : ""}${xpChange} XP)`,
+      });
+    } catch (err) {
+      logger.error(`awardReactionXp: failed to create notification for author ${authorId} (post ${postId}).`, err);
+    }
+  }
 
   logger.info(`awardReactionXp: ${uid} reacted ${reactionType} to post ${postId}.`);
-  return result;
+  return { hasReacted, likes, xpChange: shouldAwardAuthor ? xpChange : 0 };
 });

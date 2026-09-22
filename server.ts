@@ -888,18 +888,42 @@ async function checkFirestoreRateLimit(kind: string, key: string, windowMs: numb
   // limiter itself being unavailable block genuine traffic.
   if (!firestore) return true;
   const ref = firestore.collection(SERVER_RATE_LIMIT_COLLECTION).doc(rateLimitDocId(kind, key));
-  return firestore.runTransaction(async (tx) => {
-    const snap = await tx.get(ref);
-    const data = snap.data() as { count: number; windowStart: number } | undefined;
-    const now = Date.now();
-    if (data && now - data.windowStart < windowMs) {
-      if (data.count >= max) return false;
-      tx.update(ref, { count: data.count + 1, updatedAt: now });
+  try {
+    return await firestore.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      const data = snap.data() as { count: number; windowStart: number } | undefined;
+      const now = Date.now();
+      if (data && now - data.windowStart < windowMs) {
+        if (data.count >= max) return false;
+        tx.update(ref, { count: data.count + 1, updatedAt: now });
+        return true;
+      }
+      tx.set(ref, { count: 1, windowStart: now, updatedAt: now });
       return true;
-    }
-    tx.set(ref, { count: 1, windowStart: now, updatedAt: now });
+    });
+  } catch (err) {
+    // Security/perf audit (deferred item #2): none of this function's
+    // callers wrap it in their own try/catch (the OTP-storage transaction
+    // right below in send-code does, this doesn't) -- and this file's own
+    // process-level unhandledRejection handler treats an uncaught rejection
+    // from inside an async route handler as fatal (process.exit(1), see the
+    // comment above /api/password-reset). Before this fix, a single
+    // Firestore transaction failure here -- exactly what a genuine abuse
+    // burst against ONE key (the one scenario that could make this
+    // single-document-per-key design transiently contended) would risk
+    // triggering -- crashed the whole server for every user, not just the
+    // one abusive caller. Failing open here, the same as the "Firestore
+    // unavailable" branch above, closes that: a transient contention/error
+    // degrades to "rate limit not enforced for this one request" instead of
+    // taking the process down. Sharding this document was considered and
+    // rejected -- the write volume to any one key is inherently capped by
+    // `max` itself (a handful of writes per window), nowhere near
+    // Firestore's per-document throughput ceiling, so there's no real
+    // volume problem to shard away, and an eventually-consistent sharded
+    // counter would only weaken the strict atomicity a rate limit needs.
+    console.error(`[RATE-LIMIT] Firestore transaction failed for ${kind}:`, err);
     return true;
-  });
+  }
 }
 
 // Firestore-backed per-key cooldown (has this exact key -- an email
@@ -911,14 +935,20 @@ async function checkFirestoreCooldown(kind: string, key: string, cooldownMs: num
   const firestore = getFirestoreInstance();
   if (!firestore) return true;
   const ref = firestore.collection(SERVER_RATE_LIMIT_COLLECTION).doc(rateLimitDocId(kind, key));
-  return firestore.runTransaction(async (tx) => {
-    const snap = await tx.get(ref);
-    const data = snap.data() as { lastSentAt: number } | undefined;
-    const now = Date.now();
-    if (data && now - data.lastSentAt < cooldownMs) return false;
-    tx.set(ref, { lastSentAt: now, updatedAt: now });
+  try {
+    return await firestore.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      const data = snap.data() as { lastSentAt: number } | undefined;
+      const now = Date.now();
+      if (data && now - data.lastSentAt < cooldownMs) return false;
+      tx.set(ref, { lastSentAt: now, updatedAt: now });
+      return true;
+    });
+  } catch (err) {
+    // Same fail-open rationale as checkFirestoreRateLimit above.
+    console.error(`[RATE-LIMIT] Firestore transaction failed for ${kind}:`, err);
     return true;
-  });
+  }
 }
 
 // 8. Email OTP Verification Endpoints
