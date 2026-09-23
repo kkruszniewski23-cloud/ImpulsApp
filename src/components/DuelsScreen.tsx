@@ -288,6 +288,7 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
 
   const handleAcceptUltimatum = async (duelId: string) => {
     if (!auth.currentUser) return;
+    if (pendingDuelActionIdsRef.current.has(duelId)) return;
 
     const duel = activeDuels.find(d => d.id === duelId);
     if (duel && userXp < (duel.proposedAddedXp || 0)) {
@@ -295,6 +296,7 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
       return;
     }
 
+    pendingDuelActionIdsRef.current.add(duelId);
     try {
       const response: any = await callDuelActionGuarded({ duelId, action: "accept_ultimatum" });
       feedback.success();
@@ -302,12 +304,16 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
       onOpenNotifications(`⚔️ ${response.data?.message || "Zaakceptowałeś ultimatum!"}`);
     } catch (error: any) {
       onOpenNotifications(`❌ ${error?.message || "Nie udało się zaakceptować ultimatum."}`);
+    } finally {
+      pendingDuelActionIdsRef.current.delete(duelId);
     }
   };
 
   const handleSurrender = async (duelId: string) => {
     if (!auth.currentUser) return;
+    if (pendingDuelActionIdsRef.current.has(duelId)) return;
 
+    pendingDuelActionIdsRef.current.add(duelId);
     try {
       const response: any = await callDuelActionGuarded({ duelId, action: "surrender" });
       feedback.warning();
@@ -315,12 +321,16 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
       onOpenNotifications(`🏳️ ${response.data?.message || "Poddałeś pojedynek."}`);
     } catch (error: any) {
       onOpenNotifications(`❌ ${error?.message || "Nie udało się poddać pojedynku."}`);
+    } finally {
+      pendingDuelActionIdsRef.current.delete(duelId);
     }
   };
 
   const handleReportDispute = async (duelId: string, reason: string) => {
     if (!auth.currentUser) return;
+    if (pendingDuelActionIdsRef.current.has(duelId)) return;
 
+    pendingDuelActionIdsRef.current.add(duelId);
     try {
       const response: any = await callDuelActionGuarded({ duelId, action: "report_dispute", reason });
       feedback.warning();
@@ -331,6 +341,8 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
       setDisputeReasonInput("");
     } catch (error: any) {
       onOpenNotifications(`❌ ${error?.message || "Nie udało się zgłosić sporu."}`);
+    } finally {
+      pendingDuelActionIdsRef.current.delete(duelId);
     }
   };
 
@@ -343,6 +355,24 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
   // window right after an earlier step's write. Debouncing the actual write
   // coalesces a drag into one write of the final value, comfortably inside
   // the rate limit for any realistic interaction.
+  // Security/perf audit round 14 (MEDIUM): handleAcceptInvite/
+  // handleDeclineInvite/handleCancelChallenge/handleAcceptUltimatum/
+  // handleSurrender/handleReportDispute had no in-flight guard, unlike
+  // App.tsx's handleReactToPost (pendingReactionPostIdsRef) or AdminPanel's
+  // actionInProgress -- their buttons weren't disabled while a call was
+  // pending either. duelActions.ts (Cloud Function) is already transaction-
+  // safe against this (it re-checks duel.status inside the transaction, so
+  // a rapid double-tap can't double-process -- no double payout, no double
+  // status transition), so this is UX polish only: without it, a fast
+  // second tap on an already-in-flight action gets rejected with a
+  // failed-precondition error toast ("Ten pojedynek nie oczekuje już na
+  // akceptację" etc.) for an action that, in fact, already succeeded via
+  // the first call. Mirrors pendingReactionPostIdsRef's exact shape: a
+  // Set of duelIds with an in-flight action, since at most one of these
+  // six mutually-exclusive actions can sensibly apply to a given duel at
+  // a time.
+  const pendingDuelActionIdsRef = useRef<Set<string>>(new Set());
+
   const progressDebounceTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   useEffect(() => {
     const timers = progressDebounceTimers.current;
@@ -388,6 +418,7 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
 
   const handleAcceptInvite = async (duelId: string) => {
     if (!auth.currentUser) return;
+    if (pendingDuelActionIdsRef.current.has(duelId)) return;
 
     const duel = activeDuels.find(d => d.id === duelId);
     if (duel && userXp < duel.player2XpBet) {
@@ -395,6 +426,7 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
       return;
     }
 
+    pendingDuelActionIdsRef.current.add(duelId);
     try {
       const response: any = await callDuelActionGuarded({ duelId, action: "accept_invite" });
       feedback.success();
@@ -402,12 +434,16 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
       onOpenNotifications(`⚔️ ${response.data?.message || "Zaakceptowałeś pojedynek!"}`);
     } catch (error: any) {
       onOpenNotifications(`❌ ${error?.message || "Nie udało się zaakceptować pojedynku."}`);
+    } finally {
+      pendingDuelActionIdsRef.current.delete(duelId);
     }
   };
 
   const handleDeclineInvite = async (duelId: string) => {
     if (!auth.currentUser) return;
+    if (pendingDuelActionIdsRef.current.has(duelId)) return;
 
+    pendingDuelActionIdsRef.current.add(duelId);
     try {
       const response: any = await callDuelActionGuarded({ duelId, action: "decline_invite" });
       feedback.warning();
@@ -415,12 +451,16 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
       onOpenNotifications(`❌ ${response.data?.message || "Odrzuciłeś wyzwanie."}`);
     } catch (error: any) {
       onOpenNotifications(`❌ ${error?.message || "Nie udało się odrzucić wyzwania."}`);
+    } finally {
+      pendingDuelActionIdsRef.current.delete(duelId);
     }
   };
 
   const handleCancelChallenge = async (duelId: string) => {
     if (!auth.currentUser) return;
+    if (pendingDuelActionIdsRef.current.has(duelId)) return;
 
+    pendingDuelActionIdsRef.current.add(duelId);
     try {
       const response: any = await callDuelActionGuarded({ duelId, action: "cancel" });
       feedback.warning();
@@ -428,6 +468,8 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
       onOpenNotifications(`✅ ${response.data?.message || "Anulowano wyzwanie."}`);
     } catch (error: any) {
       onOpenNotifications(`❌ ${error?.message || "Nie udało się anulować wyzwania."}`);
+    } finally {
+      pendingDuelActionIdsRef.current.delete(duelId);
     }
   };
 
