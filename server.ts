@@ -541,14 +541,26 @@ Zwróć odpowiedź w ścisłym formacie JSON zgodnym ze strukturą.`;
       description: generated.description,
       quote: generated.quote,
       quoteAuthor: generated.quoteAuthor,
-      requiredMinutes: generated.requiredMinutes !== undefined ? generated.requiredMinutes : 0,
+      // MEDIUM fix (security/perf audit round 15): this was written as
+      // 'requiredMinutes', but every consumer -- functions/src/
+      // completeChallenge.ts's own focus-time completion gate (audit B13),
+      // PomodoroTimer.tsx's getRequiredMinutesForChallenge(), and
+      // Dashboard.tsx's hasRequiredFocus -- reads 'requiredFocusMinutes'.
+      // Different field name, same concept: whatever focus-time requirement
+      // Gemini generated was silently discarded, so AI-drawn daily
+      // challenges never actually showed or enforced a focus-lock
+      // requirement even when the model asked for one. Renamed to match
+      // every real reader; the Gemini response schema's own JSON key
+      // above (a separate thing -- what we ask the MODEL to call it in its
+      // own output) is left as 'requiredMinutes', unrelated to this.
+      requiredFocusMinutes: generated.requiredMinutes !== undefined ? generated.requiredMinutes : 0,
       xp: calculateXpForDifficulty(userDiff),
       // audit finding: the prompt instructs Gemini to only return a category
       // from interestsList, but nothing enforced that -- a hallucinated
       // category outside the list silently mis-attributes XP to the wrong
       // Ciało/Umysł/Praca stat in completeChallenge.ts's
       // mapCategoryToAttribute(). Falling back like the imageTheme/
-      // requiredMinutes fields above whenever the model's answer isn't
+      // requiredFocusMinutes fields above whenever the model's answer isn't
       // actually one of the categories it was given.
       category: typeof generated.category === "string" && interestsList.includes(generated.category)
         ? generated.category

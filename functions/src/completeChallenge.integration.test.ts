@@ -233,3 +233,46 @@ describe("completeChallenge -- posts now carry `audience` (runda 10 audytu, HIGH
     expect(result.post.audience).toEqual([uid]);
   });
 });
+
+// Security/perf audit round 15 (audit B13's own focus-time gate had zero
+// test coverage until now): server.ts used to write the Gemini-generated
+// focus-time requirement as 'requiredMinutes', while this gate has always
+// read 'requiredFocusMinutes' -- a field-name mismatch that silently
+// disabled the gate for every AI-drawn challenge (see server.ts's own fix
+// comment). These prove the READ side actually enforces it once the field
+// is present under its real name, closing the loop on that fix.
+describe("completeChallenge -- focus-time-gated challenges (audit B13, regression-tested in round 15)", () => {
+  it("rejects completion when requiredFocusMinutes is set but focusMinutesSpent falls short", async () => {
+    const uid = await seedUser({
+      currentChallenge: {
+        id: "ch-1", title: "Test", xp: 50, category: "Ogólne", completed: false,
+        requiredFocusMinutes: 25, focusMinutesSpent: 10,
+      },
+    });
+    await expect(
+      completeChallenge.run(callableRequest({ challengeId: "ch-1" }, uid))
+    ).rejects.toThrow(/wymaga co najmniej 25 minut/);
+
+    const after = (await db.collection("users").doc(uid).get()).data()!;
+    expect(after.currentChallenge.completed).toBe(false); // never completed
+  });
+
+  it("allows completion once focusMinutesSpent meets requiredFocusMinutes", async () => {
+    const uid = await seedUser({
+      currentChallenge: {
+        id: "ch-1", title: "Test", xp: 50, category: "Ogólne", completed: false,
+        requiredFocusMinutes: 25, focusMinutesSpent: 25,
+      },
+    });
+    const result = await completeChallenge.run(callableRequest({ challengeId: "ch-1" }, uid));
+    expect(result.post).toBeTruthy();
+  });
+
+  it("allows completion with no focus time at all when requiredFocusMinutes is absent (a normal, non-focus-gated challenge)", async () => {
+    const uid = await seedUser({
+      currentChallenge: { id: "ch-1", title: "Test", xp: 50, category: "Ogólne", completed: false },
+    });
+    const result = await completeChallenge.run(callableRequest({ challengeId: "ch-1" }, uid));
+    expect(result.post).toBeTruthy();
+  });
+});

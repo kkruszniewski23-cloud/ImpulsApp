@@ -93,7 +93,10 @@ export interface Challenge {
   createdAt?: string;
   isGolden?: boolean;
   xpMultiplier?: number;
-  requiredMinutes?: number;
+  // 'requiredMinutes' (security/perf audit round 15): server.ts used to
+  // write this field name while every consumer read requiredFocusMinutes
+  // below -- now removed, nothing writes it anymore (see server.ts's own
+  // comment on the rename).
   requiredFocusMinutes?: number;
   focusMinutesSpent?: number;
   xpReward?: number;
