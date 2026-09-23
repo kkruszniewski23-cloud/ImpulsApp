@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { getWeekKey, getWarsawDayKey, getWarsawMonthKey, getWarsawDayOfWeek, getWarsawHour, isGoldenDayForUser } from "./dateUtils";
+import {
+  getWeekKey, getWarsawDayKey, getWarsawMonthKey, getWarsawDayOfWeek, getWarsawHour, isGoldenDayForUser,
+  warsawMidnightUtc, getWarsawDayBoundsUtc,
+} from "./dateUtils";
 
 // audit (post-merge review, finding #21): these functions are documented as
 // byte-for-byte mirrors of functions/src/domain/xp.ts's equivalents, which
@@ -119,5 +122,49 @@ describe("getWarsawDayOfWeek / getWarsawHour", () => {
   it("normalizes exact Warsaw midnight to hour 0, not 24, regardless of the runtime's own Intl/ICU quirks", () => {
     // 2026-01-06T23:00:00Z is exactly Warsaw midnight (UTC+1 in January).
     expect(getWarsawHour(new Date("2026-01-06T23:00:00.000Z"))).toBe(0);
+  });
+});
+
+describe("warsawMidnightUtc / getWarsawDayBoundsUtc (security/perf audit round 14)", () => {
+  it("gives the correct UTC instant for Warsaw midnight in winter (UTC+1)", () => {
+    // 2026-01-15 00:00 Warsaw (CET, UTC+1) = 2026-01-14 23:00 UTC.
+    expect(warsawMidnightUtc("2026-01-15").toISOString()).toBe("2026-01-14T23:00:00.000Z");
+  });
+
+  it("gives the correct UTC instant for Warsaw midnight in summer (DST, UTC+2)", () => {
+    // 2026-07-06 00:00 Warsaw (CEST, UTC+2) = 2026-07-05 22:00 UTC.
+    expect(warsawMidnightUtc("2026-07-06").toISOString()).toBe("2026-07-05T22:00:00.000Z");
+  });
+
+  it("round-trips through getWarsawDayKey: the returned instant's own Warsaw day key is the input", () => {
+    for (const dayKey of ["2026-01-15", "2026-07-06", "2026-03-30", "2026-10-26"]) {
+      expect(getWarsawDayKey(warsawMidnightUtc(dayKey))).toBe(dayKey);
+    }
+  });
+
+  it("getWarsawDayBoundsUtc brackets a Warsaw calendar day, not the device's local one", () => {
+    // Any instant on 2026-01-15 Warsaw time -> bounds for that exact day.
+    const { startUtc, endUtc } = getWarsawDayBoundsUtc(new Date("2026-01-15T12:00:00Z"));
+    expect(startUtc.toISOString()).toBe("2026-01-14T23:00:00.000Z");
+    expect(endUtc.toISOString()).toBe("2026-01-15T23:00:00.000Z");
+    expect(endUtc.getTime() - startUtc.getTime()).toBe(24 * 60 * 60 * 1000);
+  });
+
+  it("getWarsawDayBoundsUtc handles the shortened (23h) spring-forward day correctly", () => {
+    // 2026-03-29 Warsaw: clocks jump 02:00 -> 03:00, so this day is 23h long.
+    const { startUtc, endUtc } = getWarsawDayBoundsUtc(new Date("2026-03-29T12:00:00Z"));
+    expect(endUtc.getTime() - startUtc.getTime()).toBe(23 * 60 * 60 * 1000);
+  });
+
+  it("getWarsawDayBoundsUtc handles the lengthened (25h) fall-back day correctly", () => {
+    // 2026-10-25 Warsaw: clocks fall back 03:00 -> 02:00, so this day is 25h long.
+    const { startUtc, endUtc } = getWarsawDayBoundsUtc(new Date("2026-10-25T12:00:00Z"));
+    expect(endUtc.getTime() - startUtc.getTime()).toBe(25 * 60 * 60 * 1000);
+  });
+
+  it("an instant just before Warsaw midnight falls in the PREVIOUS day's bounds, not the next", () => {
+    const { startUtc, endUtc } = getWarsawDayBoundsUtc(new Date("2026-01-14T22:59:00Z"));
+    expect(getWarsawDayKey(startUtc)).toBe("2026-01-14");
+    expect(endUtc.toISOString()).toBe("2026-01-14T23:00:00.000Z");
   });
 });

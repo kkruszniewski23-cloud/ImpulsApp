@@ -112,6 +112,74 @@ export function toWarsawDateKey(value: string | number | Date): string {
 }
 
 /**
+ * The actual UTC instant of `timeZone` midnight for a given `y-m-d` local
+ * wall-clock date, found by sampling that time zone's UTC offset at a
+ * midnight-UTC guess and correcting for it. Not exported -- an internal
+ * step for warsawMidnightUtc/getWarsawDayBoundsUtc below.
+ */
+function zonedMidnightUtc(dayKey: string, timeZone: string): Date {
+  const guess = new Date(`${dayKey}T00:00:00Z`);
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  })
+    .formatToParts(guess)
+    .reduce((acc, p) => { acc[p.type] = p.value; return acc; }, {} as Record<string, string>);
+  const guessAsZonedWallClock = Date.UTC(
+    Number(parts.year), Number(parts.month) - 1, Number(parts.day),
+    Number(parts.hour), Number(parts.minute), Number(parts.second)
+  );
+  // offsetMs: how far ahead of UTC `timeZone` was at `guess` (positive for
+  // Warsaw, which is always UTC+1 or UTC+2, never behind). Subtracting it
+  // from `guess` shifts back from "midnight UTC" to "midnight timeZone".
+  const offsetMs = guessAsZonedWallClock - guess.getTime();
+  return new Date(guess.getTime() - offsetMs);
+}
+
+/** `dayKey` shifted by `days` calendar days, computed in pure UTC arithmetic
+ * (no time-zone involved) -- just string-in, string-out date math. */
+function shiftDayKey(dayKey: string, days: number): string {
+  const [y, m, d] = dayKey.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+/**
+ * The UTC instant of Europe/Warsaw midnight for the given Warsaw calendar
+ * day key (a `yyyy-mm-dd` string from getWarsawDayKey). Security/perf audit
+ * round 14: Dashboard.tsx's "time left today" countdown and its "completed
+ * today" query both used to compute midnight via the DEVICE's own local
+ * time zone (`new Date(); .setHours(24,0,0,0)` / `.setHours(0,0,0,0)`) --
+ * every other day-boundary computation in this app is keyed to Warsaw
+ * (getWarsawDayKey and friends above), so a device set to any other time
+ * zone saw a countdown/count that rolled over at the wrong real-world
+ * moment. DST-correct (see zonedMidnightUtc above); accurate to the minute
+ * except in the ~1-hour window spanning an actual DST transition itself,
+ * an acceptable trade-off for a display countdown.
+ */
+export function warsawMidnightUtc(dayKey: string): Date {
+  return zonedMidnightUtc(dayKey, "Europe/Warsaw");
+}
+
+/**
+ * The [start, end) UTC instants bracketing `date`'s Europe/Warsaw calendar
+ * day -- i.e. today's Warsaw midnight through tomorrow's. Use this instead
+ * of device-local `setHours(0,0,0,0)`/`setHours(24,0,0,0)` for anything
+ * that must agree with the rest of the app's Warsaw-day convention: a
+ * countdown to end-of-day (`endUtc`), or bracketing a Firestore query by a
+ * UTC ISO `createdAt` field for "today" (`startUtc`/`endUtc`).
+ */
+export function getWarsawDayBoundsUtc(date: Date = new Date()): { startUtc: Date; endUtc: Date } {
+  const dayKey = getWarsawDayKey(date);
+  return { startUtc: warsawMidnightUtc(dayKey), endUtc: warsawMidnightUtc(shiftDayKey(dayKey, 1)) };
+}
+
+/**
  * Deterministic per-user daily "Golden Day" (3x XP) roll -- exact mirror of
  * functions/src/domain/xp.ts's isGoldenDayForUser. Client-side use is
  * display-only (showing "today is golden" before a challenge is drawn or

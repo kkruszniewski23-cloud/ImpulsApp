@@ -12,6 +12,7 @@ import Modal from "./Modal";
 import { Flame, Zap, CheckCircle2, RefreshCw, Calendar, Quote, Sparkles, BookOpen, Clock, Heart, Users, Target, Lock, Check, Upload, Film, Image as ImageIcon, Trash2, X, Moon, Brain, Plus, Crown } from "lucide-react";
 import { db, auth, OperationType, handleFirestoreError } from "../firebase";
 import { collection, query, where, doc, setDoc, onSnapshot, limit } from "firebase/firestore";
+import { getWarsawDayBoundsUtc } from "../utils/dateUtils";
 
 interface ReflectionPanelProps {
   challenge: Challenge;
@@ -507,19 +508,27 @@ function Dashboard({
   }, [renderCategoriesList, selectedCat]);
   
   // Countdown to midnight state
+  //
+  // Security/perf audit round 14 (HIGH): this used to compute "midnight" via
+  // the DEVICE's own local time zone (`new Date(); .setHours(24,0,0,0)`) --
+  // the actual daily-challenge rollover (App.tsx's
+  // checkDailyChallengeAndGenerateIfNeeded and the rest-day/streak logic)
+  // has always been keyed to Europe/Warsaw (getWarsawDayKey), the
+  // established convention everywhere else in this app precisely to avoid
+  // this class of bug. A device set to any other time zone saw this
+  // countdown hit 00:00:00 at the wrong real-world moment -- either
+  // expiring while the challenge hadn't actually rolled over yet, or the
+  // challenge silently resetting while the countdown still showed hours
+  // left.
   const [timeLeftSeconds, setTimeLeftSeconds] = useState<number>(() => {
-    const now = new Date();
-    const midnight = new Date();
-    midnight.setHours(24, 0, 0, 0);
-    return Math.max(0, Math.floor((midnight.getTime() - now.getTime()) / 1000));
+    const { endUtc } = getWarsawDayBoundsUtc();
+    return Math.max(0, Math.floor((endUtc.getTime() - Date.now()) / 1000));
   });
 
   React.useEffect(() => {
     const interval = setInterval(() => {
-      const now = new Date();
-      const midnight = new Date();
-      midnight.setHours(24, 0, 0, 0);
-      const remaining = Math.max(0, Math.floor((midnight.getTime() - now.getTime()) / 1000));
+      const { endUtc } = getWarsawDayBoundsUtc();
+      const remaining = Math.max(0, Math.floor((endUtc.getTime() - Date.now()) / 1000));
       setTimeLeftSeconds(remaining);
     }, 1000);
     return () => clearInterval(interval);
@@ -534,13 +543,13 @@ function Dashboard({
       return;
     }
 
-    const startOfToday = new Date();
-    startOfToday.setHours(0, 0, 0, 0);
-    const startISO = startOfToday.toISOString();
-
-    const endOfToday = new Date();
-    endOfToday.setHours(23, 59, 59, 999);
-    const endISO = endOfToday.toISOString();
+    // Security/perf audit round 14 (HIGH): same device-local-vs-Warsaw
+    // mismatch as the countdown timer above -- see its own comment. A
+    // device outside Europe/Warsaw over/under-counted posts made near the
+    // Warsaw day boundary against `posts.createdAt` (a UTC ISO string).
+    const { startUtc, endUtc } = getWarsawDayBoundsUtc();
+    const startISO = startUtc.toISOString();
+    const endISO = endUtc.toISOString();
 
     // Found while live-testing the I2 fix below: this query had no limit()
     // at all, and firestore.rules' posts list rule requires
