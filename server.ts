@@ -1331,9 +1331,27 @@ app.post("/api/verify-code", async (req, res) => {
 });
 
 // Helper functions for Firebase Admin and Firestore custom database ID integration
-let adminApp: App | null = null;
+//
+// MEDIUM fix (security/perf audit round 15): `adminApp` used to start at
+// `null` and every failure path below left it at exactly that same `null`
+// -- indistinguishable from "never attempted yet", so the `if (!adminApp)`
+// guard re-ran this function's full body (fs.existsSync x2,
+// fs.readFileSync + JSON.parse, sometimes twice across the outer/inner
+// fallback) on EVERY single call whenever initialization had ever failed
+// once, e.g. missing/invalid credentials in an environment without Firebase
+// configured. Per this file's own documented single-instance constraint,
+// that's synchronous, blocking I/O on Node's one event loop on every
+// request that (directly or via getFirestoreInstance() below) needs Admin
+// -- the same "no memoization on the failure path" bug
+// getFirestoreInstance()'s own comment already fixed once for its config
+// read, just one level up in this same call chain. `undefined` now marks
+// "not yet attempted", matching getFirestoreInstance()'s own
+// cachedFirestoreInstance convention -- a failed attempt is memoized as
+// `null` at the end of this function, so a misconfigured deployment pays
+// this cost once per process lifetime, not once per request.
+let adminApp: App | null | undefined = undefined;
 function getFirebaseAdmin() {
-  if (!adminApp) {
+  if (adminApp === undefined) {
     try {
       const saPath = path.join(process.cwd(), "firebase-service-account.json");
       const appsList = getApps();
@@ -1382,6 +1400,11 @@ function getFirebaseAdmin() {
         console.error("Critical error: Failed to initialize Firebase Admin:", innerErr);
       }
     }
+    // Every branch above either returned early with a real App instance or
+    // fell through without ever assigning adminApp -- normalize that "still
+    // undefined" case to null so the guard above treats this as an
+    // already-attempted (failed) initialization next call, not an unattempted one.
+    if (adminApp === undefined) adminApp = null;
   }
   return adminApp;
 }
@@ -1389,7 +1412,8 @@ function getFirebaseAdmin() {
 // audit (independent review, 5th audit round): this used to re-read and
 // re-JSON.parse firebase-applet-config.json synchronously on every single
 // call -- unlike getFirebaseAdmin() just above, which correctly memoizes
-// into `adminApp`. fs.readFileSync blocks Node's single event loop, and
+// both success AND failure into `adminApp` (security/perf audit round 15).
+// fs.readFileSync blocks Node's single event loop, and
 // per this file's own documented deployment constraint (single Cloud Run
 // instance, see the OTP state comment below), that stalls every other
 // concurrent request for its duration. The config never changes at
