@@ -134,6 +134,44 @@ async function scrubReportsFiledByDeletedUser(uid: string): Promise<void> {
 }
 
 /**
+ * MEDIUM fix (security/perf audit round 15): the mirror image of
+ * scrubReportsFiledByDeletedUser above -- that one scrubs reporterName off
+ * reports this user FILED (reportedBy == uid); this scrubs postAuthor off
+ * reports filed AGAINST this user's own posts (authorOfPostId == uid).
+ * Without this, a deleted account's real plaintext display name stayed on
+ * every report an admin had ever received about them, forever, in
+ * AdminPanel.tsx's moderation queue -- the same RODO Art. 17 gap
+ * scrubReportsFiledByDeletedUser already closed for the reporter's own name,
+ * just on the other side of the same document.
+ *
+ * Deliberately mirrors that function's scope decision too: the report doc
+ * itself and authorOfPostId (the now-orphaned uid) are left alone -- this is
+ * still moderation evidence, and Firebase Auth never reissues a deleted uid,
+ * so the dangling reference is harmless. Only postAuthor -- the one field
+ * here that's unambiguously this deleted user's own real display name -- is
+ * scrubbed. AdminPanel.tsx already falls back to "Brak autora" for a missing
+ * postAuthor, but here it's explicitly set rather than cleared, so the admin
+ * queue reads as "Użytkownik usunięty" instead of looking like broken data.
+ */
+async function scrubPostAuthorOnReportsAgainstDeletedUser(uid: string): Promise<void> {
+  const snapshot = await db.collection("reports").where("authorOfPostId", "==", uid).get();
+  let batch = db.batch();
+  let count = 0;
+  for (const doc of snapshot.docs) {
+    batch.update(doc.ref, { postAuthor: "Użytkownik usunięty" });
+    count++;
+    if (count >= BATCH_LIMIT) {
+      await batch.commit();
+      batch = db.batch();
+      count = 0;
+    }
+  }
+  if (count > 0) {
+    await batch.commit();
+  }
+}
+
+/**
  * Security/perf audit round 14 (LOW, RODO Art. 17, task #246): matches the
  * scope decision documented where this is called from below -- notifications
  * this user SENT (senderId == uid, e.g. a like/comment/friend-request
@@ -270,6 +308,11 @@ export const deleteUserAccount = onCall({ memory: "512MiB", timeoutSeconds: 120,
     // reports this user filed -- see scrubReportsFiledByDeletedUser's own
     // comment for why the report itself is kept, not deleted.
     await scrubReportsFiledByDeletedUser(uid);
+
+    // MEDIUM fix (security/perf audit round 15): scrub postAuthor off
+    // reports filed AGAINST this user's own posts -- see
+    // scrubPostAuthorOnReportsAgainstDeletedUser's own comment.
+    await scrubPostAuthorOnReportsAgainstDeletedUser(uid);
 
     // RODO fix (security/perf audit round 14, task #246): scrub senderName
     // off notifications this user SENT to someone else -- see

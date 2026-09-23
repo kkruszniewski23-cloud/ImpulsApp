@@ -433,7 +433,7 @@ describe("RODO fix, security/perf audit round 14 -- deleteUserAccount scrubs rep
     expect(data.authorOfPostId).toBe(authorOfPostId);
   });
 
-  it("leaves a report filed by someone else, about the deleted user's post, completely untouched", async () => {
+  it("leaves reporterName on a report filed by someone else, about the deleted user's post, untouched (only postAuthor is this user's own data)", async () => {
     const uid = freshId("user");
     const otherReporter = freshId("other-reporter");
     const reportRef = await db.collection("reports").add({
@@ -452,6 +452,66 @@ describe("RODO fix, security/perf audit round 14 -- deleteUserAccount scrubs rep
 
     const snap = await reportRef.get();
     expect(snap.data()?.reporterName).toBe("Other Reporter");
+  });
+});
+
+// MEDIUM fix, security/perf audit round 15: the mirror image of the
+// describe block above -- that one scrubs reporterName off reports the
+// deleted user FILED; this scrubs postAuthor off reports filed AGAINST the
+// deleted user's own posts (authorOfPostId == uid), which was previously
+// left completely untouched (see the test right above this block, from
+// round 14, which never asserted on postAuthor at all).
+describe("MEDIUM fix, security/perf audit round 15 -- deleteUserAccount scrubs postAuthor off reports filed against the deleted user's posts", () => {
+  it("replaces postAuthor with a placeholder on a report about the deleted user's post, keeping the rest of the report intact", async () => {
+    const uid = freshId("user");
+    const otherReporter = freshId("other-reporter");
+    const reportRef = await db.collection("reports").add({
+      reportedBy: otherReporter,
+      reporterId: otherReporter,
+      reporterName: "Other Reporter",
+      reason: "spam",
+      explanation: "looks like spam",
+      status: "pending",
+      postContent: "some post",
+      postAuthor: "Deleted User",
+      authorOfPostId: uid,
+      reportedPostId: "post-1",
+      createdAt: new Date().toISOString(),
+    });
+
+    await deleteUserAccount.run(callableRequest(uid));
+
+    const snap = await reportRef.get();
+    expect(snap.exists).toBe(true);
+    const data = snap.data()!;
+    expect(data.postAuthor).toBe("Użytkownik usunięty");
+    // Everything else -- including the deleted user's now-orphaned uid under
+    // authorOfPostId, and the report itself -- stays: this is still ongoing
+    // moderation evidence, not the deleted user's own contribution.
+    expect(data.reporterName).toBe("Other Reporter");
+    expect(data.reason).toBe("spam");
+    expect(data.authorOfPostId).toBe(uid);
+  });
+
+  it("leaves postAuthor on a report about someone else's post completely untouched", async () => {
+    const uid = freshId("user");
+    const someoneElse = freshId("someone-else");
+    const reportRef = await db.collection("reports").add({
+      reportedBy: uid,
+      reporterId: uid,
+      reporterName: "Real Name",
+      reason: "spam",
+      postContent: "some post",
+      postAuthor: "Someone Else",
+      authorOfPostId: someoneElse,
+      reportedPostId: "post-1",
+      createdAt: new Date().toISOString(),
+    });
+
+    await deleteUserAccount.run(callableRequest(uid));
+
+    const snap = await reportRef.get();
+    expect(snap.data()?.postAuthor).toBe("Someone Else");
   });
 });
 
