@@ -102,12 +102,15 @@ async function scrubCommentsAndReactionsForDeletedUser(uid: string): Promise<voi
     db.collection("posts").where("reactorIds", "array-contains", uid).get(),
   ]);
 
-  const postRefsToScrub = new Map<string, FirebaseFirestore.DocumentReference>();
-  for (const doc of [...commentedSnap.docs, ...reactedSnap.docs]) {
-    if (doc.data().authorId !== uid) postRefsToScrub.set(doc.id, doc.ref);
-  }
+  const postRefsToScrub = [
+    ...new Map<string, FirebaseFirestore.DocumentReference>(
+      [...commentedSnap.docs, ...reactedSnap.docs]
+        .filter((doc) => doc.data().authorId !== uid)
+        .map((doc) => [doc.id, doc.ref])
+    ).values(),
+  ];
 
-  for (const ref of postRefsToScrub.values()) {
+  async function scrubOnePost(ref: FirebaseFirestore.DocumentReference): Promise<void> {
     await db.runTransaction(async (tx) => {
       const snap = await tx.get(ref);
       if (!snap.exists) return; // deleted concurrently
@@ -137,6 +140,33 @@ async function scrubCommentsAndReactionsForDeletedUser(uid: string): Promise<voi
         tx.update(ref, update as FirebaseFirestore.UpdateData<FirebaseFirestore.DocumentData>);
       }
     });
+  }
+
+  // Security/perf audit round 14 (HIGH): this used to be one sequentially-
+  // awaited transaction per matching post -- for a heavily social account
+  // (the exact scale exportUserData.ts's own MAX_ELSEWHERE_POSTS=2000 cap
+  // anticipates for this same query pair), that's potentially thousands of
+  // ~50-150ms round trips end to end, a real contributor to this function
+  // timing out mid-cleanup. Chunked with bounded concurrency, mirroring
+  // streakReminders.ts's own SEND_CONCURRENCY pattern -- but Promise.all,
+  // not Promise.allSettled: unlike a best-effort push notification, a failed
+  // scrub here MUST still abort the whole account deletion (this function's
+  // own doc comment: "if anything fails, the account simply isn't deleted
+  // yet, never a state where Auth says gone but Firestore still has data").
+  // Deliberately NOT capping the underlying commentAuthorIds/reactorIds
+  // queries themselves the way exportUserData.ts caps its read-only export
+  // of the same two collections -- a truncated EXPORT is an honest, flagged
+  // partial view of data that's still fully present to re-export later; a
+  // truncated DELETE would silently leave this user's comments/reactions on
+  // posts past the cap forever after the caller believes their account (and
+  // everything tied to it) is gone, an actual RODO Art. 17 regression rather
+  // than a UX compromise. Raising this function's own timeoutSeconds/memory
+  // below, together with this chunked concurrency, is the safe way to buy
+  // headroom without trading away completeness.
+  const SCRUB_CONCURRENCY = 50;
+  for (let start = 0; start < postRefsToScrub.length; start += SCRUB_CONCURRENCY) {
+    const chunk = postRefsToScrub.slice(start, start + SCRUB_CONCURRENCY);
+    await Promise.all(chunk.map(scrubOnePost));
   }
 }
 
@@ -179,8 +209,15 @@ async function deleteQuery(query: Query): Promise<void> {
  * simply isn't deleted yet, and the client surfaces an error asking the
  * user to retry -- never a state where Auth says "gone" but Firestore still
  * has data with no owner.
+ *
+ * memory/timeoutSeconds raised (security/perf audit round 14), matching
+ * exportUserData.ts's own reasoning exactly: this function reads/deletes
+ * across the same ~15+ collections/subcollections for one account, several
+ * genuinely unbounded (a heavily social account's comments/reactions left on
+ * other people's posts) -- the onCall v2 defaults (256MiB/60s) were sized
+ * for a single-document read/write, not this.
  */
-export const deleteUserAccount = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (request) => {
+export const deleteUserAccount = onCall({ memory: "512MiB", timeoutSeconds: 120, maxInstances: MAX_CALL_INSTANCES }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) {
     throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
