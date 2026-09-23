@@ -8,6 +8,7 @@ interface LoginScreenProps {
   onChangeLoginPassword: (value: string) => void;
   loginError: string | null;
   unconfirmedEmailToVerify: string | null;
+  isSubmitting: boolean;
   onSubmit: (e: React.FormEvent) => void;
   onGoBack: () => void;
   onForgotPassword: () => void;
@@ -23,6 +24,7 @@ function LoginScreen({
   onChangeLoginPassword,
   loginError,
   unconfirmedEmailToVerify,
+  isSubmitting,
   onSubmit,
   onGoBack,
   onForgotPassword,
@@ -104,9 +106,10 @@ function LoginScreen({
             <button
               id="mock-login-submit"
               type="submit"
-              className="w-full py-3.5 rounded-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-center text-sm tracking-wider uppercase shadow-lg shadow-indigo-500/10 cursor-pointer font-sans"
+              disabled={isSubmitting}
+              className="w-full py-3.5 rounded-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-center text-sm tracking-wider uppercase shadow-lg shadow-indigo-500/10 cursor-pointer font-sans disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              Zaloguj się
+              {isSubmitting ? "Logowanie..." : "Zaloguj się"}
             </button>
           </div>
 

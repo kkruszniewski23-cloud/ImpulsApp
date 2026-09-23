@@ -390,6 +390,12 @@ export default function App() {
   const [loginPassword, setLoginPassword] = useState<string>("");
   const [loginError, setLoginError] = useState<string | null>(null);
   const [unconfirmedEmailToVerify, setUnconfirmedEmailToVerify] = useState<string | null>(null);
+  // MEDIUM fix (security/perf audit round 15): handleLoginMock had no guard
+  // against a double submit -- the submit button had no disabled state at
+  // all, so a double tap (or Enter-key repeat) while the first
+  // signInWithEmailAndPassword call was still in flight could fire two
+  // concurrent sign-in attempts.
+  const [isLoggingIn, setIsLoggingIn] = useState<boolean>(false);
   const [selectedProfileName, setSelectedProfileName] = useState<string | null>(null);
   const handleViewUserProfile = useCallback((name: string) => setSelectedProfileName(name), []);
 
@@ -4998,43 +5004,44 @@ export default function App() {
 
   const handleLoginMock = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLoggingIn) return;
     setLoginError(null);
     setUnconfirmedEmailToVerify(null);
-
-    const emailKey = loginEmail.trim().toLowerCase();
-
-    // Check if there is a pending, unconfirmed email registration in localStorage for this email
-    const savedTempUserStr = localStorage.getItem("dc_temp_user");
-    if (savedTempUserStr) {
-      try {
-        const parsedTemp = JSON.parse(savedTempUserStr);
-        if (parsedTemp && parsedTemp.email && parsedTemp.email.trim().toLowerCase() === emailKey) {
-          setTempUser(parsedTemp);
-          setShowEmailVerify(true);
-          setShowLogin(false);
-          triggerAlert("Posiadasz niepotwierdzoną rejestrację dla tego adresu e-mail. Przekierowujemy do potwierdzenia kodem! ✉️");
-          return;
-        }
-      } catch (err) {
-        console.error("Failed parsing temp registration checking login:", err);
-      }
-    }
-
-    // Clear dynamic keys before logging in a new user to prevent carrying over Krzysztof's data
-    localStorage.removeItem("dc_user");
-    localStorage.removeItem("dc_stats");
-    localStorage.removeItem("dc_challenge");
-    localStorage.removeItem("dc_history");
-    localStorage.removeItem("dc_drawn_challenges");
-    localStorage.removeItem("dc_reflections");
-    localStorage.removeItem("dc_subscription_cancelled");
-    localStorage.removeItem("dc_subscription_end_date");
-    localStorage.removeItem("dc_subscription_start_date");
-    setSubscriptionCancelled(false);
-    setSubscriptionEndDate(null);
-    setSubscriptionStartDate(null);
-
+    setIsLoggingIn(true);
     try {
+      const emailKey = loginEmail.trim().toLowerCase();
+
+      // Check if there is a pending, unconfirmed email registration in localStorage for this email
+      const savedTempUserStr = localStorage.getItem("dc_temp_user");
+      if (savedTempUserStr) {
+        try {
+          const parsedTemp = JSON.parse(savedTempUserStr);
+          if (parsedTemp && parsedTemp.email && parsedTemp.email.trim().toLowerCase() === emailKey) {
+            setTempUser(parsedTemp);
+            setShowEmailVerify(true);
+            setShowLogin(false);
+            triggerAlert("Posiadasz niepotwierdzoną rejestrację dla tego adresu e-mail. Przekierowujemy do potwierdzenia kodem! ✉️");
+            return;
+          }
+        } catch (err) {
+          console.error("Failed parsing temp registration checking login:", err);
+        }
+      }
+
+      // Clear dynamic keys before logging in a new user to prevent carrying over Krzysztof's data
+      localStorage.removeItem("dc_user");
+      localStorage.removeItem("dc_stats");
+      localStorage.removeItem("dc_challenge");
+      localStorage.removeItem("dc_history");
+      localStorage.removeItem("dc_drawn_challenges");
+      localStorage.removeItem("dc_reflections");
+      localStorage.removeItem("dc_subscription_cancelled");
+      localStorage.removeItem("dc_subscription_end_date");
+      localStorage.removeItem("dc_subscription_start_date");
+      setSubscriptionCancelled(false);
+      setSubscriptionEndDate(null);
+      setSubscriptionStartDate(null);
+
       const credentials = await signInWithEmailAndPassword(auth, loginEmail, loginPassword);
       const userId = credentials.user.uid;
       const userDoc = await getDoc(doc(db, "users", userId));
@@ -5152,6 +5159,8 @@ export default function App() {
           setLoginError("Wystąpił błąd podczas logowania. Spróbuj ponownie za chwilę.");
         }
       }
+    } finally {
+      setIsLoggingIn(false);
     }
   };
 
@@ -5260,6 +5269,7 @@ export default function App() {
               }}
               loginError={loginError}
               unconfirmedEmailToVerify={unconfirmedEmailToVerify}
+              isSubmitting={isLoggingIn}
               onSubmit={handleLoginMock}
               onGoBack={() => setShowLogin(false)}
               onForgotPassword={() => setShowForgotPassword(true)}
