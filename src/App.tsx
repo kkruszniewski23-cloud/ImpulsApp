@@ -2574,7 +2574,20 @@ export default function App() {
     // re-render -- e.g. a habit completion and a badge unlock in the same
     // tick. The Firestore write below only ever sent the partial `updated`
     // fields already, so only the local state merge needed this.
-    setStats(prev => ({ ...prev, ...updated }));
+    //
+    // LOW fix (security/perf audit round 15): the catch block below only
+    // logged via console.error, with no rollback of this optimistic merge
+    // and no alert -- a failed write left local stats out of sync with
+    // Firestore (silently reverting on the next reload) with no indication
+    // anything went wrong. previousStats is captured as a side effect of
+    // the updater itself, matching this file's established pattern (see
+    // handleToggleGoalStep), so this handler doesn't need `stats` in its
+    // own dependency array.
+    let previousStats: UserStats | undefined;
+    setStats(prev => {
+      previousStats = prev;
+      return { ...prev, ...updated };
+    });
 
     if (auth.currentUser) {
       const userId = auth.currentUser.uid;
@@ -2601,9 +2614,13 @@ export default function App() {
         });
       } catch (error) {
         console.error("Failed to sync updated stats to firestore:", error);
+        if (previousStats) {
+          setStats(previousStats);
+        }
+        triggerAlert(describeWriteFailure(error, "❌ Nie udało się zapisać zmian statystyk. Spróbuj ponownie."));
       }
     }
-  }, []);
+  }, [triggerAlert]);
 
   // LeagueScreen already persists its own stats writes to Firestore; this
   // only needs to merge the result into local React state.
