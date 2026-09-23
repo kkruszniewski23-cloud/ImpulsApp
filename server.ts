@@ -1385,7 +1385,25 @@ async function deliverPasswordResetEmail(
     // Only whoever controls the account's actual inbox can complete the
     // reset -- knowing the (public) nickname + email pair is no longer
     // sufficient by itself.
-    const resetLink = await getAuth(adminAppInstance).generatePasswordResetLink(cleanEmail);
+    //
+    // Security/perf audit round 14 (HIGH): this call, and resend.emails.send
+    // below, were the only two outbound network calls left in this file with
+    // no timeout at all -- every other one (Gemini, the two OTP-send email
+    // paths) already goes through withGeminiTimeout/withEmailTimeout. A
+    // hung/slow Identity Platform or Resend response here had nothing
+    // bounding it. withEmailTimeout only guards against that class of
+    // failure (a slow/hung call that the runtime IS still scheduling) -- it
+    // does NOT by itself guarantee this background work (running after the
+    // route handler already responded, deliberately, per audit finding #26
+    // above) gets CPU time to run at all on a platform that only allocates
+    // CPU while a request is in flight (Cloud Run's default billing mode).
+    // That needs an infrastructure-level setting (CPU always allocated, or
+    // minInstances >= 1) outside this file's reach -- flagged, not silently
+    // assumed fixed by this change.
+    const resetLink = await withEmailTimeout(
+      getAuth(adminAppInstance).generatePasswordResetLink(cleanEmail),
+      "generatePasswordResetLink"
+    );
     console.log(`[PASSWORD-RESET] Reset link generated for user ${uid}.`);
 
     const resendKey = process.env.RESEND_API_KEY;
@@ -1449,13 +1467,16 @@ async function deliverPasswordResetEmail(
   `;
 
     const resend = new Resend(resendKey);
-    await resend.emails.send({
-      from: senderEmail,
-      to: cleanEmail,
-      subject: "Impuls: Zresetuj swoje hasło",
-      text: `Witaj!\n\nKliknij w link, aby zresetować hasło: ${resetLink}\n\nJeżeli to nie Ty wysłałeś tę prośbę, zignoruj tę wiadomość.`,
-      html: emailHtml
-    });
+    await withEmailTimeout(
+      resend.emails.send({
+        from: senderEmail,
+        to: cleanEmail,
+        subject: "Impuls: Zresetuj swoje hasło",
+        text: `Witaj!\n\nKliknij w link, aby zresetować hasło: ${resetLink}\n\nJeżeli to nie Ty wysłałeś tę prośbę, zignoruj tę wiadomość.`,
+        html: emailHtml
+      }),
+      "resend.emails.send (password reset)"
+    );
   } catch (err: unknown) {
     console.error("[PASSWORD-RESET] Error generating/sending reset email:", err);
     Sentry.captureException(err);
