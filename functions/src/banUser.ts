@@ -1,6 +1,7 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
 import { db, authAdmin, isAdminUser, MAX_CALL_INSTANCES } from "./admin";
+import { resolveDuelsForUnavailableUser } from "./duelResolution";
 
 interface BanUserRequest {
   targetUid: string;
@@ -38,6 +39,18 @@ interface BanUserRequest {
  * for the existing immediate same-session UI kick (App.tsx) and for
  * AdminPanel.tsx's/UserProfileModal.tsx's own display of the flag -- neither
  * of those UI-only uses needed to change.
+ *
+ * MEDIUM fix (security/perf audit round 15): a disabled-Auth-account ban is
+ * the exact same "can never authenticate again" state deleteUserAccount.ts
+ * already handles for its own case -- and there is no unbanUser anywhere in
+ * this codebase, so a ban is effectively permanent. Without resolving the
+ * banned user's active/pending duels here too, the other participant was
+ * left stuck exactly the way account deletion used to leave them: unable to
+ * ever get an accept_ultimatum/approve/reject response, with only
+ * report_dispute (manual admin resolution) as an escape hatch instead of
+ * this automatic one. Reuses the same resolveDuelsForUnavailableUser this
+ * function's sibling already relies on (see duelResolution.ts) -- refunds
+ * the survivor's own stake and closes each such duel out immediately.
  */
 export const banUser = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (request) => {
   if (!isAdminUser(request.auth)) {
@@ -70,6 +83,17 @@ export const banUser = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (reque
     logger.warn(`banUser: revokeRefreshTokens failed for ${targetUid} (account is still disabled):`, err);
   });
   await db.collection("users").doc(targetUid).set({ isBanned: true }, { merge: true });
+
+  // MEDIUM fix (security/perf audit round 15): see this function's own doc
+  // comment above. Not best-effort -- unlike revokeRefreshTokens, a failure
+  // here means a duel partner stays genuinely stuck, so it's allowed to
+  // throw and surface to the calling admin. Safe to retry the whole call if
+  // it does: every step above it is already idempotent (disabling an
+  // already-disabled account, re-revoking tokens, re-merging isBanned), and
+  // this function's own duel query only ever matches duels still in an
+  // active/pending status, so an already-resolved duel is never touched
+  // twice.
+  await resolveDuelsForUnavailableUser(targetUid, "banned");
 
   logger.info(`banUser: admin ${request.auth!.uid} banned ${targetUid}.`);
   return { success: true };

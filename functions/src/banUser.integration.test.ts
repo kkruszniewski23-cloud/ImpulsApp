@@ -138,3 +138,54 @@ describe("banUser -- actually disables the Auth account (independent round-9 aud
     expect(snap.data()?.isBanned).toBe(true);
   });
 });
+
+// MEDIUM fix, security/perf audit round 15: a ban is the same permanent
+// "can never authenticate again" state as account deletion (there is no
+// unbanUser anywhere in this codebase) -- resolveDuelsForUnavailableUser is
+// already exhaustively tested for its refund/edge-case logic from
+// deleteUserAccount.integration.test.ts's own describe block; these only
+// confirm banUser is actually WIRED to call it, and uses the correct
+// "banned" (not "deleted") wording.
+describe("banUser -- resolves in-progress duels instead of leaving the survivor stuck (security/perf audit round 15)", () => {
+  it("refunds the survivor's own bet, closes out an active duel, and labels it as a ban (not a deletion)", async () => {
+    const target = await seedTargetUser(); // being banned
+    const survivor = freshId("survivor");
+    await db.collection("users").doc(survivor).set({ name: "Survivor", level: 1, xp: 0 });
+    const duelRef = await db.collection("duels").add({
+      player1Id: survivor,
+      player2Id: target,
+      status: "active",
+      player1XpBet: 150,
+      player2XpBet: 150,
+    });
+
+    const result = await banUser.run(callableRequest({ targetUid: target }, ADMIN_UID));
+    expect(result.success).toBe(true);
+
+    const survivorAfter = (await db.collection("users").doc(survivor).get()).data()!;
+    expect(survivorAfter.xp).toBe(150); // their own bet back
+
+    const duelAfter = (await duelRef.get()).data()!;
+    expect(duelAfter.status).toBe("completed");
+    expect(duelAfter.winnerId).toBe("cancelled");
+    expect(duelAfter.winnerName).toContain("zbanowany");
+    expect(duelAfter.winnerName).not.toContain("usunię");
+  });
+
+  it("leaves an already-completed duel untouched", async () => {
+    const target = await seedTargetUser();
+    const survivor = freshId("survivor");
+    await db.collection("users").doc(survivor).set({ name: "Survivor", level: 1, xp: 0 });
+    const duelRef = await db.collection("duels").add({
+      player1Id: survivor,
+      player2Id: target,
+      status: "completed",
+      winnerId: survivor,
+    });
+
+    await banUser.run(callableRequest({ targetUid: target }, ADMIN_UID));
+
+    const duelAfter = (await duelRef.get()).data()!;
+    expect(duelAfter.winnerId).toBe(survivor); // untouched, not overwritten to "cancelled"
+  });
+});
