@@ -1380,6 +1380,113 @@ describe("independent round-9 audit -- posts document-size caps", () => {
   });
 });
 
+// CRITICAL fix (security/perf audit round 14): isValidFeedPost only ever
+// type/size-checked comments/reactions/likes/commentsCount/commentAuthorIds/
+// reactorIds WHEN PRESENT -- it never required them to start empty, so a
+// client could create a brand-new post already carrying forged comments
+// (impersonating an arbitrary authorId, entirely bypassing
+// isValidAppendedComment's authorId == caller check, which only ever runs on
+// the Tier 2 append path) or a fabricated likes/commentsCount/reactions. The
+// create rule now requires each of these to start at its real empty/zero
+// default -- exactly what both real client creation paths (App.tsx's
+// handleAddPost / handlePublishAutomaticReflectionPost) already always send.
+describe("security/perf audit round 14 (CRITICAL) -- posts create can no longer start pre-loaded with fake engagement", () => {
+  const basePost = {
+    authorId: USER_A, authorName: "User A", content: "hi", visibility: "public",
+    createdAt: new Date().toISOString(),
+  };
+
+  it("rejects a create with a comment already attached, impersonating another user's authorId", async () => {
+    await assertFails(
+      asUser(USER_A)
+        .collection("posts")
+        .doc("post-forged-comment")
+        .set({
+          ...basePost,
+          comments: [{ id: "c1", authorId: USER_B, authorName: "Administrator Impuls", content: "phish" }],
+          commentsCount: 1,
+        })
+    );
+  });
+
+  it("rejects a create with an inflated likes count", async () => {
+    await assertFails(
+      asUser(USER_A).collection("posts").doc("post-fake-likes").set({ ...basePost, likes: 999999 })
+    );
+  });
+
+  it("rejects a create with an inflated commentsCount not backed by any real comment", async () => {
+    await assertFails(
+      asUser(USER_A).collection("posts").doc("post-fake-count").set({ ...basePost, commentsCount: 50 })
+    );
+  });
+
+  it("rejects a create with a pre-populated reactions map", async () => {
+    await assertFails(
+      asUser(USER_A)
+        .collection("posts")
+        .doc("post-fake-reactions")
+        .set({ ...basePost, reactions: { like: [USER_A, USER_B], great: [], how: [], exaggeration: [] } })
+    );
+  });
+
+  it("rejects a create with a pre-populated commentAuthorIds/reactorIds", async () => {
+    await assertFails(
+      asUser(USER_A).collection("posts").doc("post-fake-authorids").set({ ...basePost, commentAuthorIds: [USER_B] })
+    );
+    await assertFails(
+      asUser(USER_A).collection("posts").doc("post-fake-reactorids").set({ ...basePost, reactorIds: [USER_B] })
+    );
+  });
+
+  it("still allows a normal create matching what the real client always sends (empty/zero defaults)", async () => {
+    await assertSucceeds(
+      asUser(USER_A)
+        .collection("posts")
+        .doc("post-normal-create")
+        .set({
+          ...basePost,
+          likes: 0,
+          commentsCount: 0,
+          comments: [],
+          reactions: { like: [], great: [], how: [], exaggeration: [] },
+        })
+    );
+  });
+
+  it("still allows a create that omits the optional engagement fields entirely", async () => {
+    await assertSucceeds(
+      asUser(USER_A).collection("posts").doc("post-minimal-create").set(basePost)
+    );
+  });
+
+  it("rejects a create with a non-string createdAt", async () => {
+    await assertFails(
+      asUser(USER_A)
+        .collection("posts")
+        .doc("post-bad-createdat")
+        .set({ authorId: USER_A, authorName: "User A", content: "hi", visibility: "public", createdAt: 12345 })
+    );
+  });
+
+  it("a Tier 1 author edit on an existing post with real comments/reactions still works (create-only restriction doesn't leak into update)", async () => {
+    await seedPost("post-real-engagement", {
+      authorId: USER_A,
+      visibility: "public",
+      audience: [],
+      comments: [{ id: "c1", authorId: USER_B, authorName: "User B", content: "hi" }],
+      commentsCount: 1,
+      commentAuthorIds: [USER_B],
+      likes: 3,
+      reactions: { like: [USER_B], great: [], how: [], exaggeration: [] },
+      reactorIds: [USER_B],
+    });
+    await assertSucceeds(
+      asUser(USER_A).collection("posts").doc("post-real-engagement").update({ content: "edited content" })
+    );
+  });
+});
+
 async function seedHabit(id: string, data: Record<string, unknown> = {}) {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     await ctx

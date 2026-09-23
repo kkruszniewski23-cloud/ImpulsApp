@@ -242,6 +242,14 @@ service cloud.firestore {
         && data.authorName is string && data.authorName.size() <= 100
         && data.content is string && data.content.size() <= 5000
         && data.visibility is string && data.visibility.size() <= 20
+        // Security/perf audit round 14 (CRITICAL, part 1): createdAt is
+        // required by hasAll() above but was never type/size-checked at
+        // all -- safe to add here (not just in `create`) since Tier 1
+        // (author edit) never touches this field (its own
+        // diff().affectedKeys() allowlist below excludes it), so every
+        // existing post's already-stored value keeps passing this
+        // unchanged on a later edit.
+        && data.createdAt is string && data.createdAt.size() <= 40
         && (!data.keys().hasAny(['audience']) || (data.audience is list && data.audience.size() <= 2000))
         // commentAuthorIds/reactorIds (independent audit round 8) were never
         // added here -- this function validates the FULL resulting document
@@ -816,9 +824,37 @@ service cloud.firestore {
       // 10s cooldown (audit C16): the client batches this create with a
       // rate_limits/{uid}.lastPostAt write (see App.tsx handleAddPost /
       // handlePublishAutomaticReflectionPost).
+      //
+      // Security/perf audit round 14 (CRITICAL, part 2): isValidFeedPost
+      // only type/size-checks comments/reactions/likes/commentsCount/
+      // commentAuthorIds/reactorIds WHEN PRESENT -- it never required them
+      // to start empty, and since it's also Tier 1's own validator (which
+      // deliberately must NOT re-check their VALUE on every edit, only
+      // their shape -- see its own comment), that requirement can't live
+      // inside isValidFeedPost itself without also breaking a plain
+      // visibility/content edit on every post that has ever received a
+      // comment or reaction. It belongs here instead, where it only
+      // constrains the one-time create. Before this, a client could create
+      // a brand-new post already carrying forged comments (an arbitrary
+      // authorId, completely bypassing isValidAppendedComment's authorId ==
+      // caller check, which only ever runs on the Tier 2 append path) or a
+      // fabricated likes/commentsCount/reactions. Both real client creation
+      // paths (App.tsx's handleAddPost / handlePublishAutomaticReflectionPost)
+      // already always send exactly these empty/zero defaults, so this only
+      // closes the gap -- it changes nothing about legitimate behavior.
+      // reactions' literal shape mirrors functions/src/awardReactionXp.ts's
+      // XP_VALUES keys exactly; update both together if that set ever
+      // changes.
       allow create: if isSignedIn() && isValidId(postId)
                     && request.resource.data.authorId == request.auth.uid
                     && isValidFeedPost(request.resource.data)
+                    && request.resource.data.get('comments', []) == []
+                    && request.resource.data.get('commentAuthorIds', []) == []
+                    && request.resource.data.get('reactorIds', []) == []
+                    && request.resource.data.get('likes', 0) == 0
+                    && request.resource.data.get('commentsCount', 0) == 0
+                    && request.resource.data.get('reactions', {'like': [], 'great': [], 'how': [], 'exaggeration': []})
+                       == {'like': [], 'great': [], 'how': [], 'exaggeration': []}
                     && passesRateLimit('lastPostAt', duration.value(10, 's'));
 
       allow update: if isSignedIn() && isValidId(postId) && (
