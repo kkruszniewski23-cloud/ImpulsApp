@@ -745,6 +745,53 @@ describe("audit C16 -- write-rate-limiting for notifications/posts/deletions_fee
   });
 });
 
+describe("security/perf audit round 14 -- deletions_feedback: real client shape (comments/userId) now succeeds", () => {
+  it("allows the real 4-field App.tsx payload {reason, comments, userId, createdAt}", async () => {
+    await assertSucceeds(
+      asUser(USER_A).collection("deletions_feedback").add({
+        reason: "too hard",
+        comments: "brakuje mi motywacji",
+        userId: USER_A,
+        createdAt: new Date().toISOString(),
+      })
+    );
+  });
+
+  it("allows an empty comments string (App.tsx sends details || \"\")", async () => {
+    await assertSucceeds(
+      asUser(USER_A).collection("deletions_feedback").add({
+        reason: "too hard",
+        comments: "",
+        userId: USER_A,
+        createdAt: new Date().toISOString(),
+      })
+    );
+  });
+
+  it("rejects a userId that doesn't match the caller (anti-spoofing)", async () => {
+    await assertFails(
+      asUser(USER_A).collection("deletions_feedback").add({
+        reason: "too hard",
+        comments: "",
+        userId: USER_B,
+        createdAt: new Date().toISOString(),
+      })
+    );
+  });
+
+  it("rejects an unexpected extra field", async () => {
+    await assertFails(
+      asUser(USER_A).collection("deletions_feedback").add({
+        reason: "too hard",
+        comments: "",
+        userId: USER_A,
+        createdAt: new Date().toISOString(),
+        extra: "nope",
+      })
+    );
+  });
+});
+
 describe("CRITICAL fix, independent audit round 8 -- rate_limits' Admin-SDK-only economy fields can no longer be set or reset by the client", () => {
   it("rejects a client create seeding challengeCompletionsAwardedCount/Day on a fresh doc", async () => {
     await assertFails(

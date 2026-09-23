@@ -178,3 +178,50 @@ describe("cleanupOldOperationalData -- notifications (security/perf audit, 2026-
     expect(recentSnap.exists).toBe(true);
   });
 });
+
+describe("cleanupOldOperationalData -- deletions_feedback (security/perf audit round 14, task #239)", () => {
+  it("scrubs userId (only) off an old deletions_feedback doc, keeps a recent one's userId intact, keeps the doc itself either way", async () => {
+    const oldRef = db.collection("deletions_feedback").doc();
+    const recentRef = db.collection("deletions_feedback").doc();
+    const oldUserId = freshId("old-user");
+    const recentUserId = freshId("recent-user");
+
+    await oldRef.set({
+      reason: "too hard",
+      comments: "nie mam czasu",
+      userId: oldUserId,
+      createdAt: new Date(Date.now() - 200 * DAY_MS).toISOString(),
+    });
+    await recentRef.set({
+      reason: "too easy",
+      comments: "",
+      userId: recentUserId,
+      createdAt: new Date().toISOString(),
+    });
+
+    await cleanupOldOperationalData.run({} as any);
+
+    const [oldSnap, recentSnap] = await Promise.all([oldRef.get(), recentRef.get()]);
+    expect(oldSnap.exists).toBe(true);
+    expect(oldSnap.data()?.userId).toBeUndefined();
+    expect(oldSnap.data()?.reason).toBe("too hard");
+    expect(oldSnap.data()?.comments).toBe("nie mam czasu");
+    expect(recentSnap.exists).toBe(true);
+    expect(recentSnap.data()?.userId).toBe(recentUserId);
+  });
+
+  it("is a no-op on a doc that's already had userId scrubbed", async () => {
+    const alreadyScrubbedRef = db.collection("deletions_feedback").doc();
+    await alreadyScrubbedRef.set({
+      reason: "too hard",
+      comments: "",
+      createdAt: new Date(Date.now() - 200 * DAY_MS).toISOString(),
+    });
+
+    await cleanupOldOperationalData.run({} as any);
+
+    const snap = await alreadyScrubbedRef.get();
+    expect(snap.exists).toBe(true);
+    expect(snap.data()?.userId).toBeUndefined();
+  });
+});

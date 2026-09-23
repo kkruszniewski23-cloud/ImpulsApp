@@ -489,9 +489,20 @@ service cloud.firestore {
     }
 
     function isValidDeletionFeedback(data) {
+      // comments/userId added (security/perf audit round 14): the real
+      // client write (App.tsx account-deletion exit survey) has always sent
+      // {reason, comments, userId, createdAt} -- hasOnly() here only ever
+      // allowed the first and last field, so this create has failed with
+      // permission-denied 100% of the time in production, silently
+      // swallowed by App.tsx's own catch block. userId is bound to the
+      // caller's own uid (matches App.tsx's `userId: currentUser.uid`),
+      // the same anti-spoofing pattern used by reports.reportedBy.
       return data.keys().hasAll(['reason', 'createdAt'])
-        && data.keys().hasOnly(['reason', 'createdAt'])
-        && data.reason is string && data.reason.size() <= 300;
+        && data.keys().hasOnly(['reason', 'comments', 'userId', 'createdAt'])
+        && data.reason is string && data.reason.size() <= 300
+        && (!data.keys().hasAny(['comments']) || (data.comments is string && data.comments.size() <= 2000))
+        && (!data.keys().hasAny(['userId']) || (data.userId is string && data.userId == request.auth.uid))
+        && data.createdAt is string && data.createdAt.size() <= 40;
     }
 
     // hasOnly() added to the next three (independent review, 2026-09-07):

@@ -1,6 +1,6 @@
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { logger } from "firebase-functions";
-import { Timestamp, FieldPath } from "firebase-admin/firestore";
+import { Timestamp, FieldPath, FieldValue } from "firebase-admin/firestore";
 import { db } from "./admin";
 
 /**
@@ -193,6 +193,62 @@ async function deleteExpiredServerRateLimits(): Promise<number> {
   return totalDeleted;
 }
 
+// Security/perf audit round 14 (task #239): deletions_feedback.userId was
+// kept forever with no retention window at all -- unlike every other
+// collection in this file, the doc itself has standing analytics/product
+// value (see deleteUserAccount.ts's own "kept for retention purposes"
+// comment on this exact collection) and must NOT be deleted, only have its
+// one directly-identifying field (userId) scrubbed once it's old enough
+// that nobody plausibly still needs it tied to an account -- same
+// anonymize-in-place shape as deleteUserAccount.ts's own reports.
+// reporterName scrub, not the wholesale-delete shape used elsewhere in this
+// file. 180 days: comfortably longer than any realistic product-analytics
+// review cadence for exit-survey data.
+const DELETIONS_FEEDBACK_RETENTION_DAYS = 180;
+
+async function anonymizeOldDeletionsFeedback(): Promise<number> {
+  // createdAt is a plain ISO-8601 string (new Date().toISOString(), see
+  // App.tsx's account-deletion exit survey write) -- same lexicographic-
+  // sorts-as-chronological reasoning as deleteOldNotifications above.
+  const cutoffIso = new Date(Date.now() - DELETIONS_FEEDBACK_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString();
+
+  let totalAnonymized = 0;
+  for (let page = 0; page < MAX_PAGES_PER_RUN; page++) {
+    const snap = await db
+      .collection("deletions_feedback")
+      .where("createdAt", "<", cutoffIso)
+      .limit(PAGE_SIZE)
+      .get();
+    if (snap.empty) break;
+
+    // Only docs that still carry userId need writing -- a prior run may
+    // already have scrubbed some of this same page's older rows, and
+    // skipping no-op updates keeps this cheap even though (unlike the
+    // delete-based functions above) already-processed docs keep matching
+    // the createdAt filter forever.
+    const toScrub = snap.docs.filter((d) => d.data().userId !== undefined);
+    if (toScrub.length > 0) {
+      let batch = db.batch();
+      let count = 0;
+      for (const docSnap of toScrub) {
+        batch.update(docSnap.ref, { userId: FieldValue.delete() });
+        count++;
+        if (count >= BATCH_LIMIT) {
+          await batch.commit();
+          batch = db.batch();
+          count = 0;
+        }
+      }
+      if (count > 0) {
+        await batch.commit();
+      }
+      totalAnonymized += toScrub.length;
+    }
+    if (snap.size < PAGE_SIZE) break;
+  }
+  return totalAnonymized;
+}
+
 export const cleanupOldOperationalData = onSchedule(
   { schedule: "0 4 * * 0", timeZone: "Europe/Warsaw", memory: "512MiB", timeoutSeconds: 300 },
   async () => {
@@ -230,6 +286,13 @@ export const cleanupOldOperationalData = onSchedule(
       logger.info(`cleanupOldOperationalData: deleted ${rateLimitsDeleted} expired server_rate_limits doc(s).`);
     } catch (err) {
       logger.error("cleanupOldOperationalData: failed while cleaning up server_rate_limits.", err);
+    }
+
+    try {
+      const feedbackAnonymized = await anonymizeOldDeletionsFeedback();
+      logger.info(`cleanupOldOperationalData: anonymized userId on ${feedbackAnonymized} deletions_feedback doc(s) older than ${DELETIONS_FEEDBACK_RETENTION_DAYS} days.`);
+    } catch (err) {
+      logger.error("cleanupOldOperationalData: failed while anonymizing deletions_feedback.", err);
     }
   }
 );
