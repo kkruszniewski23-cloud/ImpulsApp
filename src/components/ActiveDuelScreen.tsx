@@ -190,11 +190,23 @@ function ActiveDuelScreen({ duel, onClose, onOpenNotifications }: ActiveDuelScre
   const callDuelDay = httpsCallable(functions, "submitDuelDay", { timeout: CALLABLE_TIMEOUT_MS });
   const isOnline = useOnlineStatus();
 
+  // MEDIUM fix (security/perf audit round 15): none of the five duel-day
+  // actions (submit/approve/reject/claim_missed_self/claim_missed_opponent)
+  // had any guard against a double tap -- every one of them fires this same
+  // submitDuelDay callable, so a second click before the first's response
+  // came back could fire the same action twice (e.g. two "approve" calls,
+  // or a race between "approve" and "reject" on the same day). Guarding
+  // centrally here, since every action already routes through this one
+  // function, covers all five call sites (and their buttons, via
+  // isSubmittingAction below) with a single flag.
+  const [isSubmittingAction, setIsSubmittingAction] = useState(false);
+
   const submitDayAction = async (
     action: "submit" | "approve" | "reject" | "claim_missed_self" | "claim_missed_opponent",
     dayNumber: number,
     extra?: { proofUrl?: string; proofText?: string; rejectReason?: string }
   ) => {
+    if (isSubmittingAction) return false;
     // Security/perf audit (2026-09-18, round 13): fail fast instead of
     // letting a duel action hang for ~70s before the SDK's default timeout
     // surfaces a generic error -- see useOnlineStatus's own comment for why
@@ -205,6 +217,7 @@ function ActiveDuelScreen({ duel, onClose, onOpenNotifications }: ActiveDuelScre
       onOpenNotifications("Brak połączenia z internetem. Sprawdź sieć i spróbuj ponownie.");
       return false;
     }
+    setIsSubmittingAction(true);
     try {
       const response: any = await callDuelDay({ duelId: duel.id, action, dayNumber, ...extra });
       const msg = response.data?.message;
@@ -217,6 +230,8 @@ function ActiveDuelScreen({ duel, onClose, onOpenNotifications }: ActiveDuelScre
       console.error(`submitDuelDay(${action}) failed:`, err);
       onOpenNotifications(`❌ ${err?.message || "Wystąpił błąd zapisu w chmurze."}`);
       return false;
+    } finally {
+      setIsSubmittingAction(false);
     }
   };
 
@@ -694,10 +709,10 @@ function ActiveDuelScreen({ duel, onClose, onOpenNotifications }: ActiveDuelScre
                     <button
                       type="button"
                       onClick={handleSendProof}
-                      disabled={isUploading}
-                      className="w-full py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 active:scale-[0.98] text-white font-black text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 cursor-pointer shadow-md shadow-indigo-950/40"
+                      disabled={isUploading || isSubmittingAction}
+                      className="w-full py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 active:scale-[0.98] text-white font-black text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 cursor-pointer shadow-md shadow-indigo-950/40 disabled:opacity-60 disabled:cursor-not-allowed"
                     >
-                      {isUploading ? (
+                      {isUploading || isSubmittingAction ? (
                         <span>Przetwarzanie...</span>
                       ) : (
                         <>
@@ -710,12 +725,13 @@ function ActiveDuelScreen({ duel, onClose, onOpenNotifications }: ActiveDuelScre
                     {duelPhase === 'SUDDEN_DEATH' && (
                       <button
                         type="button"
+                        disabled={isSubmittingAction}
                         onClick={async () => {
                           if (confirm("Czy na pewno chcesz zgłosić spóźnienie/przegranie terminu? Spowoduje to natychmiastową przegraną!")) {
                             await submitDayAction("claim_missed_self", selectedDay);
                           }
                         }}
-                        className="w-full py-2.5 rounded-xl bg-slate-950 hover:bg-slate-900 border border-red-500/30 text-rose-400 font-bold text-[11px] uppercase tracking-wider transition-all cursor-pointer mt-2"
+                        className="w-full py-2.5 rounded-xl bg-slate-950 hover:bg-slate-900 border border-red-500/30 text-rose-400 font-bold text-[11px] uppercase tracking-wider transition-all cursor-pointer mt-2 disabled:opacity-60 disabled:cursor-not-allowed"
                       >
                         ⏳ Zgłoś spóźnienie (Przegapiono termin)
                       </button>
@@ -866,8 +882,9 @@ function ActiveDuelScreen({ duel, onClose, onOpenNotifications }: ActiveDuelScre
                         {/* Approve button */}
                         <button
                           type="button"
+                          disabled={isSubmittingAction}
                           onClick={() => handleApproveDay(selectedDay)}
-                          className="flex-1 bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] text-white font-bold text-xs py-3 px-3 rounded-xl cursor-pointer transition-all flex items-center justify-center gap-1.5 shadow-md shadow-emerald-950/40"
+                          className="flex-1 bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] text-white font-bold text-xs py-3 px-3 rounded-xl cursor-pointer transition-all flex items-center justify-center gap-1.5 shadow-md shadow-emerald-950/40 disabled:opacity-60 disabled:cursor-not-allowed"
                         >
                           <Check className="w-4 h-4" />
                           <span>Zatwierdź</span>
@@ -876,8 +893,9 @@ function ActiveDuelScreen({ duel, onClose, onOpenNotifications }: ActiveDuelScre
                         {/* Reject button */}
                         <button
                           type="button"
+                          disabled={isSubmittingAction}
                           onClick={() => handleOpenRejectModal(selectedDay)}
-                          className="flex-1 bg-rose-600 hover:bg-rose-500 active:scale-[0.98] text-white font-bold text-xs py-3 px-3 rounded-xl cursor-pointer transition-all flex items-center justify-center gap-1.5 shadow-md shadow-rose-950/40"
+                          className="flex-1 bg-rose-600 hover:bg-rose-500 active:scale-[0.98] text-white font-bold text-xs py-3 px-3 rounded-xl cursor-pointer transition-all flex items-center justify-center gap-1.5 shadow-md shadow-rose-950/40 disabled:opacity-60 disabled:cursor-not-allowed"
                         >
                           <X className="w-4 h-4" />
                           <span>Odrzuć</span>
@@ -896,12 +914,13 @@ function ActiveDuelScreen({ duel, onClose, onOpenNotifications }: ActiveDuelScre
                     {duelPhase === 'SUDDEN_DEATH' && currentOpponentDayLog.status === 'pending' && (
                       <button
                         type="button"
+                        disabled={isSubmittingAction}
                         onClick={async () => {
                           if (confirm(`Czy upłynął już termin 24h na dodanie dowodu przez rywala? Kliknięcie zakończy pojedynek Twoim zwycięstwem!`)) {
                             await submitDayAction("claim_missed_opponent", selectedDay);
                           }
                         }}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-red-950/40 hover:bg-red-950 border border-red-500/40 text-red-400 text-[10px] font-extrabold uppercase tracking-wide cursor-pointer transition-all"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-red-950/40 hover:bg-red-950 border border-red-500/40 text-red-400 text-[10px] font-extrabold uppercase tracking-wide cursor-pointer transition-all disabled:opacity-60 disabled:cursor-not-allowed"
                       >
                         <Clock className="w-3.5 h-3.5" />
                         <span>Rywal spóźnił się (Claim Victory)</span>
@@ -941,12 +960,13 @@ function ActiveDuelScreen({ duel, onClose, onOpenNotifications }: ActiveDuelScre
             <div className="flex gap-2.5 pt-1">
               <button
                 type="button"
+                disabled={isSubmittingAction}
                 onClick={handleRejectSubmit}
-                className="flex-1 bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs py-3 px-3 rounded-xl cursor-pointer shadow-md shadow-rose-950/40"
+                className="flex-1 bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs py-3 px-3 rounded-xl cursor-pointer shadow-md shadow-rose-950/40 disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 Potwierdź odrzucenie
               </button>
-              
+
               <button
                 type="button"
                 onClick={() => setShowRejectModal(false)}
