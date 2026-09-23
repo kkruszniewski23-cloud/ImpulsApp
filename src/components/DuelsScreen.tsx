@@ -266,14 +266,24 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
     return callDuelAction(data);
   };
 
+  // HIGH fix (security/perf audit round 15): this was the one mutating duel
+  // action in this file missing the pendingDuelActionIdsRef guard every
+  // sibling action (handleAcceptUltimatum, handleSurrender,
+  // handleReportDispute, handleAcceptInvite, handleDeclineInvite,
+  // handleCancelChallenge below) already has -- a double-tap on "Zatwierdź
+  // podbicie" (plausible exactly on the slow connection that causes
+  // double-taps) could fire two concurrent raise_stake calls before the
+  // first resolves and the modal closes.
   const handleRaiseStake = async (duelId: string, addedXp: number, customReward: string) => {
     if (!auth.currentUser) return;
+    if (pendingDuelActionIdsRef.current.has(duelId)) return;
 
     if (userXp < addedXp) {
       onOpenNotifications("❌ Masz za mało XP, aby podbić stawkę o tyle punktów!");
       return;
     }
 
+    pendingDuelActionIdsRef.current.add(duelId);
     try {
       const response: any = await callDuelActionGuarded({ duelId, action: "raise_stake", addedXp, customReward });
       feedback.medium();
@@ -283,6 +293,8 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
       setSelectedDuelId(null);
     } catch (error: any) {
       onOpenNotifications(`❌ ${error?.message || "Nie udało się podbić stawki."}`);
+    } finally {
+      pendingDuelActionIdsRef.current.delete(duelId);
     }
   };
 
