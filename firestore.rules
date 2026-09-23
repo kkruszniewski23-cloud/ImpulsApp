@@ -1420,6 +1420,19 @@ service cloud.firestore {
       allow update: if isSignedIn() && isValidId(duelId) && (
         resource.data.player1Id == request.auth.uid || resource.data.player2Id == request.auth.uid
       ) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['player1Progress', 'player2Progress'])
+        // Security/perf audit round 14 (MEDIUM): the checks below only ever
+        // proved the CALLER is one of the two duelists, never that they're
+        // touching their OWN progress field -- either player could set the
+        // OTHER's player1Progress/player2Progress directly (e.g. player1
+        // faking player2Progress: 0 to discourage their opponent, or 100 to
+        // falsely signal the duel is over). DuelsScreen.tsx's own
+        // handleUpdateProgress only ever writes the caller's own field
+        // (`[isPlayer1 ? "player1Progress" : "player2Progress"]: progress`),
+        // so this doesn't change legitimate behavior.
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['player1Progress'])
+            || resource.data.player1Id == request.auth.uid)
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['player2Progress'])
+            || resource.data.player2Id == request.auth.uid)
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['player1Progress'])
             || ((request.resource.data.player1Progress is int || request.resource.data.player1Progress is float)
                 && request.resource.data.player1Progress >= 0 && request.resource.data.player1Progress <= 100))

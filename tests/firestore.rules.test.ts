@@ -2223,6 +2223,25 @@ describe("audit B9/B10 -- duel status/winner/pool/logs were direct client writes
     );
   });
 
+  // Security/perf audit round 14 (MEDIUM): the checks above only ever
+  // proved the caller is A participant, never that they're touching their
+  // OWN progress field -- either player could set the OTHER's progress
+  // directly.
+  it("blocks player1 from setting player2's progress", async () => {
+    await seedDuel("duel-1");
+    await assertFails(asUser(USER_A).collection("duels").doc("duel-1").update({ player2Progress: 40 }));
+  });
+
+  it("blocks player2 from setting player1's progress", async () => {
+    await seedDuel("duel-1");
+    await assertFails(asUser(USER_B).collection("duels").doc("duel-1").update({ player1Progress: 40 }));
+  });
+
+  it("still allows player2 to update their own progress", async () => {
+    await seedDuel("duel-1");
+    await assertSucceeds(asUser(USER_B).collection("duels").doc("duel-1").update({ player2Progress: 40 }));
+  });
+
   it("blocks a participant from deleting an active duel to dodge a loss", async () => {
     await seedDuel("duel-1");
     await assertFails(asUser(USER_A).collection("duels").doc("duel-1").delete());
