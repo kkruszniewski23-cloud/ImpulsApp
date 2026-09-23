@@ -98,9 +98,23 @@ if (process.env.SENTRY_DSN) {
 // referrerPolicy affect nothing a legitimate client depends on, and HSTS is
 // a browser-side, HTTPS-only instruction Cloud Run's TLS termination
 // already satisfies.
+//
+// HIGH fix (security/perf audit round 15): crossOriginOpenerPolicy was left
+// at helmet's own default ("same-origin") when D8 only reasoned about
+// contentSecurityPolicy/frameguard -- COOP was never considered. Google and
+// Apple sign-in (src/App.tsx's signInWithPopup calls) depend on the opener
+// window keeping a live, script-accessible reference to the popup for
+// postMessage/window.closed polling; COOP:same-origin on THIS page (sent on
+// every response, including the app shell itself, not just JSON API
+// routes) severs that browsing-context-group link regardless of what the
+// popup's own origin sends -- a well-documented Chromium/Firebase Auth
+// popup-flow break. "same-origin-allow-popups" keeps the same-origin
+// isolation this header exists for while explicitly permitting a
+// same-origin page to retain its relationship with popups it opens.
 app.use(helmet({
   contentSecurityPolicy: false,
   frameguard: false,
+  crossOriginOpenerPolicy: { policy: "same-origin-allow-popups" },
 }));
 
 // Custom CORS & OPTIONS Preflight middleware for native Capacitor/Android/iOS
