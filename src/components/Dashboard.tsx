@@ -17,7 +17,7 @@ import { getWarsawDayBoundsUtc } from "../utils/dateUtils";
 interface ReflectionPanelProps {
   challenge: Challenge;
   existing?: any;
-  onSubmit: (content: string, sharedWithPartner: boolean, sharedWithCoach: boolean) => void;
+  onSubmit: (content: string, sharedWithPartner: boolean, sharedWithCoach: boolean) => Promise<boolean>;
   onOpenNotifications: (text: string) => void;
   allReflections: any[];
 }
@@ -27,15 +27,34 @@ function ReflectionPanel({ challenge: _challenge, existing, onSubmit, onOpenNoti
   const [sharePartner, setSharePartner] = useState(false);
   const [shareCoach, setShareCoach] = useState(true);
   const [showHistory, setShowHistory] = useState(false);
+  // MEDIUM fix (security/perf audit round 15): this form had no guard against
+  // a double submit (double tap, Enter-key repeat) -- App.tsx's
+  // handleSubmitReflection generates a fresh refId per call, so two rapid
+  // submits before this component re-renders with `existing` set (which
+  // swaps the form away) used to write two separate reflection documents,
+  // and -- if "share with partner" was checked -- could publish the
+  // community post twice too.
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleSubmitReflection = (e: React.FormEvent) => {
+  const handleSubmitReflection = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     if (!content.trim()) {
       alert("Proszę wpisać treść refleksji przed zapisem!");
       return;
     }
-    onSubmit(content.trim(), sharePartner, shareCoach);
-    onOpenNotifications("Zapisano refleksję w Twoim dzienniku! 📝🧠");
+    setIsSubmitting(true);
+    try {
+      const success = await onSubmit(content.trim(), sharePartner, shareCoach);
+      if (success) {
+        onOpenNotifications("Zapisano refleksję w Twoim dzienniku! 📝🧠");
+      }
+    } finally {
+      // On success this form is about to unmount (existing becomes truthy),
+      // so this is a no-op then -- it only matters for the retry path after
+      // a failed submit, where the form stays mounted.
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -134,9 +153,10 @@ function ReflectionPanel({ challenge: _challenge, existing, onSubmit, onOpenNoti
           <button
             id="btn-save-reflection"
             type="submit"
-            className="w-full py-3 rounded-full bg-white hover:bg-slate-50 text-slate-950 font-bold text-xs uppercase tracking-wider text-center cursor-pointer transition-all shadow-md"
+            disabled={isSubmitting}
+            className="w-full py-3 rounded-full bg-white hover:bg-slate-50 text-slate-950 font-bold text-xs uppercase tracking-wider text-center cursor-pointer transition-all shadow-md disabled:opacity-60 disabled:cursor-not-allowed"
           >
-            Zapisz refleksję w dzienniku
+            {isSubmitting ? "Zapisywanie..." : "Zapisz refleksję w dzienniku"}
           </button>
         </form>
       )}
@@ -236,7 +256,7 @@ interface DashboardProps {
   // `paymentPlan !== "none"` here, same as that prop, not premiumPlan.
   isPremiumForHabits?: boolean;
   reflections: any[];
-  onSubmitReflection: (content: string, sharedWithPartner: boolean, sharedWithCoach: boolean) => void;
+  onSubmitReflection: (content: string, sharedWithPartner: boolean, sharedWithCoach: boolean) => Promise<boolean>;
   drawnChallengesThisDay?: Challenge[];
   onSelectDrawnChallenge?: (challenge: Challenge) => void;
   onToggleSaveQuote?: (text: string, author: string) => void;

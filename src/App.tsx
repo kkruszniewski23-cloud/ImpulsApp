@@ -4565,8 +4565,18 @@ export default function App() {
     }
   }, [user, stats.level, resolveFriendUserIds, createPost]);
 
-  const handleSubmitReflection = useCallback(async (content: string, sharedWithPartner: boolean, sharedWithCoach: boolean) => {
-    if (!currentChallenge) return;
+  // MEDIUM fix (security/perf audit round 15): this optimistic setReflections
+  // update had no rollback path -- a failed setDoc only logged via
+  // handleFirestoreError, leaving the reflection permanently visible in the
+  // UI (ReflectionPanel swaps to its read-only "already submitted" view as
+  // soon as local state includes it) even though it was never persisted,
+  // with no way to retry since that view has no submit button. Now returns
+  // whether the reflection was actually persisted so ReflectionPanel
+  // (Dashboard.tsx) can guard against a double submit firing two separate
+  // setDoc calls with two different refIds before its own re-render swaps
+  // the form away -- see that component's own comment.
+  const handleSubmitReflection = useCallback(async (content: string, sharedWithPartner: boolean, sharedWithCoach: boolean): Promise<boolean> => {
+    if (!currentChallenge) return false;
     const refId = `reflection-${Date.now()}`;
     const newReflection: DailyReflection = {
       id: refId,
@@ -4579,9 +4589,13 @@ export default function App() {
     };
 
     // Update local state immediately for instant feedback and persistent session preservation
+    let previousReflections: DailyReflection[] = [];
+    let wasAdded = false;
     setReflections(prev => {
+      previousReflections = prev;
       // Prevent duplicates
       if (prev.some(r => r.id === refId || r.challengeId === currentChallenge.id)) return prev;
+      wasAdded = true;
       return [...prev, newReflection];
     });
 
@@ -4607,8 +4621,14 @@ export default function App() {
         } else {
           triggerAlert("Pomyślnie zapisano dzisiejszą refleksję! 💭");
         }
+        return true;
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `reflections/${refId}`);
+        if (wasAdded) {
+          setReflections(previousReflections);
+        }
+        triggerAlert(describeWriteFailure(err, "❌ Nie udało się zapisać refleksji. Spróbuj ponownie."));
+        return false;
       }
     } else {
       // Save locally only for fallback/guest status
@@ -4618,6 +4638,7 @@ export default function App() {
         localStorage.setItem("dc_reflections", JSON.stringify([...localRefs, newReflection]));
       }
       triggerAlert("Zapisano refleksję lokalnie w pamięci urządzenia! 💭");
+      return true;
     }
   }, [currentChallenge, triggerAlert, handlePublishAutomaticReflectionPost]);
 
