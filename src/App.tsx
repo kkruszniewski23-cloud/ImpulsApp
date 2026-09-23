@@ -4138,16 +4138,32 @@ export default function App() {
   }, [triggerAlert]);
 
   const handleToggleGoalStep = useCallback(async (goalId: string, stepId: string) => {
+    // MEDIUM fix (security/perf audit round 15): the "Krok zaliczony!" toast
+    // used to fire synchronously inside this optimistic update, before the
+    // Firestore transaction below even started, and the catch block only
+    // logged via handleFirestoreError -- neither rolling the toggle back nor
+    // telling the user anything. A failed write (offline, a rate-limit
+    // rejection after coming back online) left the step showing completed
+    // in the UI, with a "success" toast already shown, while the server's
+    // copy silently stayed unchanged until the next full reload reverted it
+    // with no explanation. previousGoals/nextVal are captured as a side
+    // effect of the updater below (rather than reading the `goals` state
+    // directly) so this handler doesn't need `goals` in its own dependency
+    // array, matching this function's existing closure-avoidance style.
+    let previousGoals: SmartGoal[] = [];
+    let nextVal = false;
+    let stepFound = false;
     setGoals(prev => {
+      previousGoals = prev;
       const updated = prev.map(g => {
         if (g.id === goalId) {
           const updatedSteps = g.steps.map(s => {
             if (s.id === stepId) {
-              const nextVal = !s.completed;
+              nextVal = !s.completed;
+              stepFound = true;
               if (nextVal) {
                 feedback.success();
                 feedback.playSuccess();
-                triggerAlert("Krok zaliczony! Małe kroczki tworzą potężne nawyki. 🐾✨");
               } else {
                 feedback.selection();
                 feedback.playTap();
@@ -4200,9 +4216,17 @@ export default function App() {
             progress: Math.min(Math.round(progress), 100)
           });
         });
+        if (stepFound && nextVal) {
+          triggerAlert("Krok zaliczony! Małe kroczki tworzą potężne nawyki. 🐾✨");
+        }
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `goals/${goalId}`);
+        setGoals(previousGoals);
+        localStorage.setItem("dc_goals", JSON.stringify(previousGoals));
+        triggerAlert(describeWriteFailure(err, "❌ Nie udało się zaktualizować kroku. Spróbuj ponownie."));
       }
+    } else if (stepFound && nextVal) {
+      triggerAlert("Krok zaliczony! Małe kroczki tworzą potężne nawyki. 🐾✨");
     }
   }, [triggerAlert]);
 
@@ -4249,7 +4273,16 @@ export default function App() {
       completed: false
     };
 
+    // MEDIUM fix (security/perf audit round 15): this optimistic update had
+    // no rollback path at all -- a failed transaction (or one that found the
+    // goal already deleted, `added === false`) only logged via
+    // handleFirestoreError, leaving the new step permanently visible in the
+    // UI even though it was never persisted, with local state diverged from
+    // Firestore until the next full reload silently dropped it with no
+    // explanation.
+    let previousGoals: SmartGoal[] = [];
     setGoals(prev => {
+      previousGoals = prev;
       const updated = prev.map(g => {
         if (g.id === goalId) {
           const updatedSteps = [...g.steps, newStep];
@@ -4283,9 +4316,16 @@ export default function App() {
         });
         if (added) {
           triggerAlert("Dodano nowy krok do celu SMART!");
+        } else {
+          setGoals(previousGoals);
+          localStorage.setItem("dc_goals", JSON.stringify(previousGoals));
+          triggerAlert("❌ Nie udało się dodać kroku -- ten cel już nie istnieje.");
         }
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `goals/${goalId}`);
+        setGoals(previousGoals);
+        localStorage.setItem("dc_goals", JSON.stringify(previousGoals));
+        triggerAlert(describeWriteFailure(err, "❌ Nie udało się dodać kroku. Spróbuj ponownie."));
       }
     } else {
       triggerAlert("Dodano nowy krok do celu SMART!");
