@@ -4655,19 +4655,35 @@ export default function App() {
     // audit (post-merge review, finding #14): this endpoint now requires
     // auth (server.ts) and reads email/userId from the verified token
     // itself, not the request body -- send the caller's own ID token.
+    //
+    // MEDIUM fix (security/perf audit round 15): this fetch() had no
+    // timeout -- same fix class already applied to /api/challenge/generate
+    // above (see that call's own comment). Unlike that endpoint,
+    // /api/subscription/cancel does no slow work of its own (a synchronous
+    // in-memory append, server.ts), so a hung request here can only mean the
+    // request never reached a healthy instance at all -- 10s is generous
+    // for that case without leaving presentCustomerCenter() below blocked
+    // indefinitely by a dead connection.
     try {
       const idToken = auth.currentUser ? await auth.currentUser.getIdToken() : null;
-      await fetch(getApiUrl("/api/subscription/cancel"), {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {})
-        },
-        body: JSON.stringify({
-          reason: reason,
-          cancelledAt: new Date().toISOString()
-        })
-      });
+      const abortController = new AbortController();
+      const abortTimer = setTimeout(() => abortController.abort(), 10_000);
+      try {
+        await fetch(getApiUrl("/api/subscription/cancel"), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(idToken ? { Authorization: `Bearer ${idToken}` } : {})
+          },
+          body: JSON.stringify({
+            reason: reason,
+            cancelledAt: new Date().toISOString()
+          }),
+          signal: abortController.signal,
+        });
+      } finally {
+        clearTimeout(abortTimer);
+      }
     } catch (e) {
       console.error("Failed sending cancellation feedback to server:", e);
     }
