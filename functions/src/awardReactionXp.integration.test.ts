@@ -229,6 +229,68 @@ describe("awardReactionXp -- visibility check (independent audit round 8)", () =
   });
 });
 
+describe("awardReactionXp -- per-caller rate limit (security/perf audit round 14, task #241)", () => {
+  it("allows a call when just under the per-window cap, and stamps the incremented counter on rate_limits/{uid}", async () => {
+    const author = await seedUser();
+    const reactor = await seedUser();
+    const postId = await seedPost(author);
+    await db.collection("rate_limits").doc(reactor).set({ reactionWindowStartedAt: Date.now(), reactionWindowCount: 29 });
+
+    const result = await awardReactionXp.run(callableRequest({ postId, reactionType: "like" }, reactor));
+    expect(result.hasReacted).toBe(true);
+
+    const limitSnap = await db.collection("rate_limits").doc(reactor).get();
+    expect(limitSnap.data()?.reactionWindowCount).toBe(30);
+  });
+
+  it("rejects a call once the per-window cap (30) is already reached", async () => {
+    const author = await seedUser();
+    const reactor = await seedUser();
+    const postId = await seedPost(author);
+    await db.collection("rate_limits").doc(reactor).set({ reactionWindowStartedAt: Date.now(), reactionWindowCount: 30 });
+
+    await expect(
+      awardReactionXp.run(callableRequest({ postId, reactionType: "like" }, reactor))
+    ).rejects.toThrow(/Zbyt wiele reakcji/);
+
+    // The rejected call must not have touched the post at all.
+    const postSnap = await db.collection("posts").doc(postId).get();
+    expect(postSnap.data()?.reactorIds ?? []).toEqual([]);
+  });
+
+  it("resets the counter once the window has expired, even if the previous window was at the cap", async () => {
+    const author = await seedUser();
+    const reactor = await seedUser();
+    const postId = await seedPost(author);
+    // 61s old, one second past the 60s window used in awardReactionXp.ts.
+    await db.collection("rate_limits").doc(reactor).set({
+      reactionWindowStartedAt: Date.now() - 61 * 1000,
+      reactionWindowCount: 30,
+    });
+
+    const result = await awardReactionXp.run(callableRequest({ postId, reactionType: "like" }, reactor));
+    expect(result.hasReacted).toBe(true);
+
+    const limitSnap = await db.collection("rate_limits").doc(reactor).get();
+    expect(limitSnap.data()?.reactionWindowCount).toBe(1);
+  });
+
+  it("does not rate-limit different callers independently of each other", async () => {
+    const author = await seedUser();
+    const reactorA = await seedUser();
+    const reactorB = await seedUser();
+    const postId = await seedPost(author);
+    await db.collection("rate_limits").doc(reactorA).set({ reactionWindowStartedAt: Date.now(), reactionWindowCount: 30 });
+
+    await expect(
+      awardReactionXp.run(callableRequest({ postId, reactionType: "like" }, reactorA))
+    ).rejects.toThrow(/Zbyt wiele reakcji/);
+
+    const result = await awardReactionXp.run(callableRequest({ postId, reactionType: "like" }, reactorB));
+    expect(result.hasReacted).toBe(true);
+  });
+});
+
 describe("awardReactionXp -- reactorIds tracking (RODO fix, independent audit round 8)", () => {
   it("adds the reactor's uid to reactorIds on a new reaction, and removes it once withdrawn", async () => {
     const author = await seedUser();

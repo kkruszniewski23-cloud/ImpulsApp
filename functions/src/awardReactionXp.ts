@@ -34,6 +34,46 @@ export const awardReactionXp = onCall({ maxInstances: MAX_CALL_INSTANCES }, asyn
     throw new HttpsError("invalid-argument", "Nieprawidłowe dane reakcji.");
   }
 
+  // Security/perf audit round 14 (task #241): unlike completeChallenge.ts's
+  // daily completion cap or duelActions.ts's createDuel cooldown, this
+  // callable had no rate limit of any kind -- call frequency itself was
+  // unbounded. The reactedPosts marker further down already stops badge-
+  // progress farming, but nothing stopped a scripted client from toggling
+  // one reaction on/off against a single post as fast as the network
+  // allows: every ADD half of that cycle sends the post's author a fresh
+  // notification (see the notification step below), so an unrate-limited
+  // loop is a direct notification-spam vector against whoever authored a
+  // post the caller can see -- independent of any XP/badge gain, which
+  // nets to zero over a full toggle cycle. A short sliding window (not a
+  // once-a-day cap) is used here since reacting is a much higher-frequency,
+  // completely normal action than completing a challenge -- this only
+  // needs to catch a tight automated loop, not bound a whole day's browsing.
+  // Uses the same rate_limits/{uid} doc every other per-caller limiter in
+  // this codebase writes to; new field names here need no firestore.rules
+  // change since that match block's update rule validates only the diff of
+  // CHANGED keys (round-8 fix), not the full resulting document -- an
+  // Admin-SDK-only field a client write never touches simply never enters
+  // that write's diff.
+  const MAX_REACTIONS_PER_WINDOW = 30;
+  const REACTION_WINDOW_MS = 60 * 1000;
+  const reactionLimitRef = db.collection("rate_limits").doc(uid);
+  await db.runTransaction(async (tx) => {
+    const limitSnap = await tx.get(reactionLimitRef);
+    const limitData = limitSnap.data() || {};
+    const now = Date.now();
+    const windowStart = limitData.reactionWindowStartedAt;
+    const sameWindow = typeof windowStart === "number" && now - windowStart < REACTION_WINDOW_MS;
+    const countInWindow = sameWindow ? (limitData.reactionWindowCount || 0) : 0;
+    if (countInWindow >= MAX_REACTIONS_PER_WINDOW) {
+      throw new HttpsError("resource-exhausted", "Zbyt wiele reakcji w krótkim czasie. Spróbuj ponownie za chwilę.");
+    }
+    tx.set(
+      reactionLimitRef,
+      { reactionWindowStartedAt: sameWindow ? windowStart : now, reactionWindowCount: countInWindow + 1 },
+      { merge: true }
+    );
+  });
+
   const postRef = db.collection("posts").doc(postId);
   const reactorRef = db.collection("users").doc(uid);
   // audit (independent review, 4th audit round): awardBadgeUnlocks used to
