@@ -417,8 +417,22 @@ service cloud.firestore {
     function isValidDailyReflection(data) {
       // hasOnly() added (independent review, 2026-09-07) -- same
       // create-plus-update-sharing reasoning as isValidSmartGoal above.
-      return data.keys().hasAll(['userId', 'challengeId', 'challengeTitle', 'content', 'createdAt'])
-        && data.keys().hasOnly(['userId', 'challengeId', 'challengeTitle', 'content', 'createdAt', 'sharedWithPartner', 'sharedWithCoach'])
+      //
+      // KRYTYCZNY fix (security/perf audit round 15): 'id' was missing from
+      // both hasAll()/hasOnly() here, but App.tsx's handleSubmitReflection
+      // (the only client write path) has ALWAYS included it --
+      // `newReflection = {id: refId, challengeId, ...}` spread straight into
+      // the setDoc() call. Since this validator's full-document check is
+      // shared between create and update (same reasoning as every other
+      // "audit round 15" full-document-not-diff fix in this file), every
+      // single reflection save has been rejected outright with
+      // permission-denied since this hasOnly() first shipped -- the exact
+      // same bug class as deletions_feedback's missing comments/userId
+      // fields (round 14) and isValidDailyTask/isValidNotificationLog's own
+      // 'id' field two functions below, which never had this gap.
+      return data.keys().hasAll(['id', 'userId', 'challengeId', 'challengeTitle', 'content', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'challengeId', 'challengeTitle', 'content', 'createdAt', 'sharedWithPartner', 'sharedWithCoach'])
+        && data.id is string && data.id.size() <= 128
         && data.userId is string && data.userId.size() <= 128
         && data.challengeId is string && data.challengeId.size() <= 128
         && data.challengeTitle is string && data.challengeTitle.size() <= 300

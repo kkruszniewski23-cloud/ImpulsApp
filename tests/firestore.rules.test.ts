@@ -2408,6 +2408,14 @@ async function seedReflection(id: string, data: Record<string, unknown> = {}) {
       .collection("reflections")
       .doc(id)
       .set({
+        // 'id' added (security/perf audit round 15): matches the real
+        // client write shape (App.tsx's handleSubmitReflection always
+        // includes it) -- isValidDailyReflection's update rule validates
+        // the FULL resulting document, so a seeded doc missing this field
+        // made every subsequent client `update()` in these tests fail
+        // against the now-correct rule, even though a genuine production
+        // document always has it.
+        id,
         userId: USER_A,
         challengeId: "challenge-1",
         challengeTitle: "Test challenge",
@@ -2899,6 +2907,66 @@ describe("security/perf audit round 14 -- goals/reflections: previously-unvalida
         .collection("reflections")
         .doc("refl-fields-2")
         .update({ sharedWithPartner: false, sharedWithCoach: false })
+    );
+  });
+});
+
+// KRYTYCZNY fix (security/perf audit round 15): isValidDailyReflection's
+// hasOnly() was missing 'id' even though App.tsx's handleSubmitReflection
+// (the only real client write path) has always sent it -- every single
+// reflection save failed permission-denied since this validator shipped.
+// Every reflection test above this point seeded via
+// withSecurityRulesDisabled(), which bypasses create/update rules entirely,
+// so nothing ever exercised the REAL client create shape against the real
+// rules -- this is the regression test that would have caught it.
+describe("KRYTYCZNY fix, security/perf audit round 15 -- reflections create now matches the real client write shape (id field)", () => {
+  it("allows the real 8-field App.tsx payload {id, userId, challengeId, challengeTitle, content, createdAt, sharedWithPartner, sharedWithCoach}", async () => {
+    await assertSucceeds(
+      asUser(USER_A)
+        .collection("reflections")
+        .doc("refl-real-shape-1")
+        .set({
+          id: "refl-real-shape-1",
+          userId: USER_A,
+          challengeId: "challenge-1",
+          challengeTitle: "Test challenge",
+          content: "My reflection",
+          createdAt: new Date().toISOString(),
+          sharedWithPartner: false,
+          sharedWithCoach: false,
+        })
+    );
+  });
+
+  it("rejects a create missing the required id field", async () => {
+    await assertFails(
+      asUser(USER_A)
+        .collection("reflections")
+        .doc("refl-real-shape-2")
+        .set({
+          userId: USER_A,
+          challengeId: "challenge-1",
+          challengeTitle: "Test challenge",
+          content: "My reflection",
+          createdAt: new Date().toISOString(),
+        })
+    );
+  });
+
+  it("rejects a create with an unexpected extra field", async () => {
+    await assertFails(
+      asUser(USER_A)
+        .collection("reflections")
+        .doc("refl-real-shape-3")
+        .set({
+          id: "refl-real-shape-3",
+          userId: USER_A,
+          challengeId: "challenge-1",
+          challengeTitle: "Test challenge",
+          content: "My reflection",
+          createdAt: new Date().toISOString(),
+          extra: "nope",
+        })
     );
   });
 });
