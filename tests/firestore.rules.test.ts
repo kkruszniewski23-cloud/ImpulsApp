@@ -2775,6 +2775,68 @@ describe("independent review, 5th audit round -- goals.progress is now type/rang
   });
 });
 
+// Security/perf audit round 14 (HIGH): isValidSmartGoal/isValidDailyReflection
+// had several writable fields with zero type/size check -- see both
+// functions' own comments on the fix.
+describe("security/perf audit round 14 -- goals/reflections: previously-unvalidated fields", () => {
+  it("rejects a goal update setting measurable to a non-string", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("goals").doc("goal-fields-1").set({
+        userId: USER_A, title: "Test goal", createdAt: new Date().toISOString(), progress: 0,
+      });
+    });
+    await assertFails(asUser(USER_A).collection("goals").doc("goal-fields-1").update({ measurable: 123 }));
+  });
+
+  it("rejects a goal update setting category over 100 chars", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("goals").doc("goal-fields-2").set({
+        userId: USER_A, title: "Test goal", createdAt: new Date().toISOString(), progress: 0,
+      });
+    });
+    await assertFails(
+      asUser(USER_A).collection("goals").doc("goal-fields-2").update({ category: "x".repeat(101) })
+    );
+  });
+
+  it("still allows a legitimate goal field update (measurable/achievable/relevance/category/targetDate)", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("goals").doc("goal-fields-3").set({
+        userId: USER_A, title: "Test goal", createdAt: new Date().toISOString(), progress: 0,
+      });
+    });
+    await assertSucceeds(
+      asUser(USER_A)
+        .collection("goals")
+        .doc("goal-fields-3")
+        .update({
+          measurable: "Run 5km",
+          achievable: "Yes",
+          relevance: "Health",
+          category: "Fitness",
+          targetDate: "2026-12-31",
+        })
+    );
+  });
+
+  it("rejects a reflection update setting sharedWithPartner to a non-bool", async () => {
+    await seedReflection("refl-fields-1");
+    await assertFails(
+      asUser(USER_A).collection("reflections").doc("refl-fields-1").update({ sharedWithPartner: "yes" })
+    );
+  });
+
+  it("still allows a legitimate reflection sharing-flag update", async () => {
+    await seedReflection("refl-fields-2");
+    await assertSucceeds(
+      asUser(USER_A)
+        .collection("reflections")
+        .doc("refl-fields-2")
+        .update({ sharedWithPartner: false, sharedWithCoach: false })
+    );
+  });
+});
+
 describe("independent review, 4th audit round -- goals create is server-only now (createSmartGoal Cloud Function)", () => {
   it("denies a direct client create even with an otherwise perfectly valid payload", async () => {
     await assertFails(

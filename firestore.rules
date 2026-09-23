@@ -397,7 +397,21 @@ service cloud.firestore {
         // Firestore rules can't validate individual array-of-map elements'
         // fields (no per-item loop construct), so this bounds shape and
         // count -- the same ceiling as the size limit already enforced.
-        && (!data.keys().hasAny(['steps']) || (data.steps is list && data.steps.size() <= 50));
+        && (!data.keys().hasAny(['steps']) || (data.steps is list && data.steps.size() <= 50))
+        // Security/perf audit round 14 (HIGH): measurable/achievable/
+        // relevance/category/targetDate/createdAt were all writable (in
+        // hasOnly() above, and update's own affectedKeys().hasOnly() for
+        // the first five) with zero type/size check. Caps mirror
+        // createSmartGoal.ts's own MAX_TEXT_LENGTH/MAX_CATEGORY_LENGTH
+        // constants exactly, so a legitimate Cloud-Function-created goal is
+        // never rejected by a later client update (which revalidates the
+        // FULL document via this same function).
+        && (!data.keys().hasAny(['measurable']) || (data.measurable is string && data.measurable.size() <= 1000))
+        && (!data.keys().hasAny(['achievable']) || (data.achievable is string && data.achievable.size() <= 1000))
+        && (!data.keys().hasAny(['relevance']) || (data.relevance is string && data.relevance.size() <= 1000))
+        && (!data.keys().hasAny(['category']) || (data.category is string && data.category.size() <= 100))
+        && (!data.keys().hasAny(['targetDate']) || (data.targetDate is string && data.targetDate.size() <= 40))
+        && data.createdAt is string && data.createdAt.size() <= 40;
     }
 
     function isValidDailyReflection(data) {
@@ -408,7 +422,17 @@ service cloud.firestore {
         && data.userId is string && data.userId.size() <= 128
         && data.challengeId is string && data.challengeId.size() <= 128
         && data.challengeTitle is string && data.challengeTitle.size() <= 300
-        && data.content is string && data.content.size() <= 5000;
+        && data.content is string && data.content.size() <= 5000
+        // Security/perf audit round 14 (HIGH): sharedWithPartner/
+        // sharedWithCoach -- described in this doc's own `get` rule comment
+        // as "unverifiable client-set booleans" -- were writable (hasOnly()
+        // above, and update's own affectedKeys().hasOnly()) without ever
+        // actually being checked to BE booleans; createdAt had no type
+        // check either. App.tsx's handleSubmitReflection always sends both
+        // as real booleans.
+        && (!data.keys().hasAny(['sharedWithPartner']) || data.sharedWithPartner is bool)
+        && (!data.keys().hasAny(['sharedWithCoach']) || data.sharedWithCoach is bool)
+        && data.createdAt is string && data.createdAt.size() <= 40;
     }
 
     function isValidInAppNotification(data) {
