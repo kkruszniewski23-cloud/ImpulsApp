@@ -1,6 +1,7 @@
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, { createContext, useContext, useState, useEffect, useRef } from "react";
 import { auth, db } from "../firebase";
-import { doc, updateDoc } from "firebase/firestore";
+import { doc, getDoc, updateDoc } from "firebase/firestore";
+import { onAuthStateChanged } from "firebase/auth";
 
 export interface WalkthroughStep {
   target: string;
@@ -51,31 +52,56 @@ const STEPS: WalkthroughStep[] = [
 export const WalkthroughProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [isActive, setIsActive] = useState<boolean>(false);
   const [currentStep, setCurrentStep] = useState<number>(0);
+  // LOW fix (security/perf audit round 15): "has this account already
+  // completed onboarding" used to be tracked only in localStorage --
+  // completeWalkthrough below always wrote walkthroughCompleted to the
+  // account's own Firestore doc too, but nothing ever read it back. A
+  // returning user signing in on a new device/browser (empty localStorage
+  // there) got the walkthrough force-started again by every
+  // startWalkthrough() call site in App.tsx (after the notification-consent
+  // screen, after becoming premium), even though their account had already
+  // finished it elsewhere. isCompletedRef mirrors localStorage, refreshed
+  // from Firestore once per sign-in when localStorage doesn't already know
+  // -- both the auto-start effect and startWalkthrough() itself check it
+  // before ever activating, and a Firestore "already completed" result
+  // syncs localStorage so this device doesn't need to ask again.
+  const isCompletedRef = useRef<boolean>(localStorage.getItem("impuls_walkthrough_completed") === "true");
 
-  // Load status from local storage on mount
   useEffect(() => {
-    const isCompleted = localStorage.getItem("impuls_walkthrough_completed") === "true";
-    const hasUser = auth.currentUser !== null;
-    
-    // If not completed and user exists, we can prompt or auto-start it
-    if (!isCompleted && hasUser) {
-      // Delay slightly to allow main screen to load
-      const timer = setTimeout(() => {
-        setIsActive(true);
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (!user || isCompletedRef.current) return;
+      let alreadyCompletedRemotely = false;
+      try {
+        const snap = await getDoc(doc(db, "users", user.uid));
+        alreadyCompletedRemotely = snap.exists() && snap.data()?.walkthroughCompleted === true;
+      } catch (err) {
+        console.error("Failed to check walkthrough completion status from Firestore:", err);
+      }
+      if (alreadyCompletedRemotely) {
+        isCompletedRef.current = true;
+        localStorage.setItem("impuls_walkthrough_completed", "true");
+        return;
+      }
+      // Not completed anywhere we can tell -- auto-start after a short
+      // delay to let the main screen load, same as before this fix.
+      setTimeout(() => {
+        if (!isCompletedRef.current) setIsActive(true);
       }, 1500);
-      return () => clearTimeout(timer);
-    }
+    });
+    return () => unsubscribe();
   }, []);
 
   const startWalkthrough = () => {
+    if (isCompletedRef.current) return;
     setCurrentStep(0);
     setIsActive(true);
   };
 
   const completeWalkthrough = async () => {
     setIsActive(false);
+    isCompletedRef.current = true;
     localStorage.setItem("impuls_walkthrough_completed", "true");
-    
+
     // Also save to firebase if user logged in
     const user = auth.currentUser;
     if (user) {
