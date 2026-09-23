@@ -902,6 +902,135 @@ describe("independent review, 2026-09-07 -- rate limiting for reports/friend_req
   });
 });
 
+// Security/perf audit round 14 (HIGH): isValidReport()/the reports match
+// block had test coverage for its rate limit and hasOnly() (see the describe
+// block above), but nothing exercised the rest of what makes this rule safe
+// for a collection that reaches the admin moderation queue with another
+// user's data attached -- the caller-binding check, the required-field/
+// postId-or-reportedPostId shape, and the get/list/update/delete surface
+// (admin-only for everything but create).
+describe("security/perf audit round 14 -- reports: caller binding, required shape, admin-only read/write surface", () => {
+  it("rejects a create where reportedBy doesn't match the caller (forging a report under someone else's identity)", async () => {
+    await assertFails(asUser(USER_A).collection("reports").add(reportPayload({ reportedBy: USER_B })));
+  });
+
+  it("rejects a create missing a required field (postContent)", async () => {
+    const payload = reportPayload();
+    delete (payload as Record<string, unknown>).postContent;
+    await assertFails(asUser(USER_A).collection("reports").add(payload));
+  });
+
+  it("rejects a create with neither postId nor reportedPostId", async () => {
+    const payload = reportPayload();
+    delete (payload as Record<string, unknown>).reportedPostId;
+    await assertFails(asUser(USER_A).collection("reports").add(payload));
+  });
+
+  it("still allows a create using postId instead of reportedPostId", async () => {
+    const payload = reportPayload();
+    delete (payload as Record<string, unknown>).reportedPostId;
+    await assertSucceeds(asUser(USER_A).collection("reports").add({ ...payload, postId: "post-1" }));
+  });
+
+  it("rejects a reason over 100 chars", async () => {
+    await assertFails(asUser(USER_A).collection("reports").add(reportPayload({ reason: "x".repeat(101) })));
+  });
+
+  it("blocks a non-admin from reading a report, even their own", async () => {
+    let reportId = "";
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const ref = await ctx.firestore().collection("reports").add(reportPayload());
+      reportId = ref.id;
+    });
+    await assertFails(asUser(USER_A).collection("reports").doc(reportId).get());
+  });
+
+  it("allows an admin to read a report", async () => {
+    let reportId = "";
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const ref = await ctx.firestore().collection("reports").add(reportPayload());
+      reportId = ref.id;
+    });
+    await assertSucceeds(
+      asEmail("admin-uid", "k.kruszniewski23@gmail.com", true).collection("reports").doc(reportId).get()
+    );
+  });
+
+  it("allows an admin's moderation-queue list query (AdminPanel.tsx: orderBy createdAt desc, limit 200)", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("reports").add(reportPayload());
+    });
+    const { query, collection: coll, orderBy, limit, getDocs } = await import("firebase/firestore");
+    await assertSucceeds(
+      getDocs(
+        query(
+          coll(asEmail("admin-uid", "k.kruszniewski23@gmail.com", true), "reports"),
+          orderBy("createdAt", "desc"),
+          limit(200)
+        )
+      )
+    );
+  });
+
+  it("blocks a non-admin's list query over reports", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("reports").add(reportPayload());
+    });
+    const { query, collection: coll, orderBy, limit, getDocs } = await import("firebase/firestore");
+    await assertFails(
+      getDocs(query(coll(asUser(USER_A), "reports"), orderBy("createdAt", "desc"), limit(200)))
+    );
+  });
+
+  it("blocks even an admin's list query over the 200 cap", async () => {
+    const { query, collection: coll, orderBy, limit, getDocs } = await import("firebase/firestore");
+    await assertFails(
+      getDocs(
+        query(
+          coll(asEmail("admin-uid", "k.kruszniewski23@gmail.com", true), "reports"),
+          orderBy("createdAt", "desc"),
+          limit(201)
+        )
+      )
+    );
+  });
+
+  it("blocks any update -- not even the reporter can edit their own report after filing it", async () => {
+    let reportId = "";
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const ref = await ctx.firestore().collection("reports").add(reportPayload());
+      reportId = ref.id;
+    });
+    await assertFails(asUser(USER_A).collection("reports").doc(reportId).update({ status: "resolved" }));
+    await assertFails(
+      asEmail("admin-uid", "k.kruszniewski23@gmail.com", true)
+        .collection("reports")
+        .doc(reportId)
+        .update({ status: "resolved" })
+    );
+  });
+
+  it("blocks a non-admin from deleting a report", async () => {
+    let reportId = "";
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const ref = await ctx.firestore().collection("reports").add(reportPayload());
+      reportId = ref.id;
+    });
+    await assertFails(asUser(USER_A).collection("reports").doc(reportId).delete());
+  });
+
+  it("allows an admin to delete a report", async () => {
+    let reportId = "";
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const ref = await ctx.firestore().collection("reports").add(reportPayload());
+      reportId = ref.id;
+    });
+    await assertSucceeds(
+      asEmail("admin-uid", "k.kruszniewski23@gmail.com", true).collection("reports").doc(reportId).delete()
+    );
+  });
+});
+
 describe("App Store release readiness review -- blocked_users", () => {
   it("allows a user to block another with a correctly-shaped doc", async () => {
     const { serverTimestamp } = await import("firebase/firestore");
