@@ -1,4 +1,5 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import * as crypto from "crypto";
 import type { QuerySnapshot, DocumentSnapshot } from "firebase-admin/firestore";
 import { db, MAX_CALL_INSTANCES } from "./admin";
 
@@ -73,6 +74,20 @@ export const exportUserData = onCall({ memory: "512MiB", timeoutSeconds: 120, ma
     throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
   }
 
+  // LOW fix (security/perf audit round 15): trial_starts/{sha256(email)}
+  // (claimTrialStartDate.ts's durable anti-reset marker -- see that
+  // function's own comment for why it's deliberately keyed by email hash,
+  // not uid, and deliberately survives account deletion) was never included
+  // here, the same "this export claims to cover every piece of data Impuls
+  // holds about the caller, but doesn't" gap every other collection above
+  // already got fixed for. Same key derivation as claimTrialStartDate.ts;
+  // skipped (not an error) when the token carries no email, matching that
+  // function's own fallback for the same rare case.
+  const email = request.auth?.token?.email;
+  const trialStartsEmailKey = typeof email === "string" && email.trim()
+    ? crypto.createHash("sha256").update(email.trim().toLowerCase()).digest("hex")
+    : null;
+
   const [
     profileSnap,
     piiSnap,
@@ -98,6 +113,7 @@ export const exportUserData = onCall({ memory: "512MiB", timeoutSeconds: 120, ma
     commentedElsewhereSnap,
     reactedElsewhereSnap,
     reportsFiledSnap,
+    trialStartSnap,
   ] = await Promise.all([
     db.collection("users").doc(uid).get(),
     db.collection("users").doc(uid).collection("private").doc("pii").get(),
@@ -192,6 +208,7 @@ export const exportUserData = onCall({ memory: "512MiB", timeoutSeconds: 120, ma
     // magnitude as friend_requests/blocked_users above, neither of which is
     // capped either.
     db.collection("reports").where("reportedBy", "==", uid).get(),
+    trialStartsEmailKey ? db.collection("trial_starts").doc(trialStartsEmailKey).get() : Promise.resolve(null),
   ]);
 
   // A duel the user's on either side of should appear once, not duplicated
@@ -264,5 +281,6 @@ export const exportUserData = onCall({ memory: "512MiB", timeoutSeconds: 120, ma
     commentsOnOtherPosts,
     reactionsOnOtherPosts,
     reportsFiled: mapDocs(reportsFiledSnap),
+    trialStart: trialStartSnap ? mapDoc(trialStartSnap) : null,
   };
 });

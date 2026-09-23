@@ -1,7 +1,12 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import type { CallableRequest } from "firebase-functions/v2/https";
+import * as crypto from "crypto";
 import { exportUserData } from "./exportUserData";
 import { db } from "./admin";
+
+function emailKey(email: string): string {
+  return crypto.createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
+}
 
 /**
  * Integration test for audit finding #24: exportUserData's own doc comment
@@ -20,10 +25,10 @@ function freshId(label: string): string {
   return `exportuser-${label}-${Date.now()}-${seq}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function callableRequest(uid: string): CallableRequest<unknown> {
+function callableRequest(uid: string, email?: string): CallableRequest<unknown> {
   return {
     data: {},
-    auth: { uid, token: {} as any, rawToken: "" },
+    auth: { uid, token: (email ? { email } : {}) as any, rawToken: "" },
     rawRequest: {} as any,
     acceptsStreaming: false,
   } as CallableRequest<unknown>;
@@ -264,5 +269,46 @@ describe("exportUserData -- reportsFiled (security/perf audit round 14)", () => 
     const result = await exportUserData.run(callableRequest(uid));
 
     expect(result.reportsFiled).toEqual([]);
+  });
+});
+
+// LOW fix, security/perf audit round 15: trial_starts/{sha256(email)}
+// (claimTrialStartDate.ts's durable anti-reset marker) is deliberately NOT
+// keyed by uid and deliberately survives account deletion -- see that
+// function's own comment -- which is exactly why it was easy to miss from
+// this export's uid-scoped queries above. These confirm it's now included
+// when the caller's token carries an email, and that a token with no email
+// (the same rare case claimTrialStartDate.ts itself falls back for) doesn't
+// error, just omits it.
+describe("exportUserData -- trialStart (security/perf audit round 15)", () => {
+  it("includes the trial_starts doc keyed by the caller's own verified email", async () => {
+    const uid = freshId("user");
+    const email = `${freshId("email")}@example.com`;
+    await db.collection("users").doc(uid).set({ name: "Test User", level: 1, xp: 0 });
+    const trialStartDate = new Date("2026-01-01T00:00:00.000Z").toISOString();
+    await db.collection("trial_starts").doc(emailKey(email)).set({ trialStartDate });
+
+    const result = await exportUserData.run(callableRequest(uid, email));
+
+    expect(result.trialStart).toEqual({ trialStartDate });
+  });
+
+  it("returns null (not an error) when the caller's token carries no email", async () => {
+    const uid = freshId("user");
+    await db.collection("users").doc(uid).set({ name: "Test User", level: 1, xp: 0 });
+
+    const result = await exportUserData.run(callableRequest(uid));
+
+    expect(result.trialStart).toBeNull();
+  });
+
+  it("returns null when no trial_starts doc exists yet for the caller's email", async () => {
+    const uid = freshId("user");
+    const email = `${freshId("email")}@example.com`;
+    await db.collection("users").doc(uid).set({ name: "Test User", level: 1, xp: 0 });
+
+    const result = await exportUserData.run(callableRequest(uid, email));
+
+    expect(result.trialStart).toBeNull();
   });
 });
