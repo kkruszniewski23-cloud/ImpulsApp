@@ -3329,9 +3329,6 @@ export default function App() {
     const cleanNick = nickname.trim().toLowerCase();
     const cleanName = nickname.trim();
 
-    feedback.success();
-    feedback.playSuccess();
-
     if (auth.currentUser) {
       try {
         // audit C12: scoped to receiverId==me so this query stays provable
@@ -3415,14 +3412,26 @@ export default function App() {
         // with a duplicate entry in its own friends list.
         setReceivedRequests(prev => prev.filter(r => r !== cleanNick));
         setFriendsList(prev => prev.includes(cleanName) ? prev : [...prev, cleanName]);
+        feedback.success();
+        feedback.playSuccess();
         triggerAlert(`Zaakceptowano zaproszenie! Teraz ty i @${cleanNick} jesteście znajomymi. 🎉`);
       } catch (error) {
+        // MEDIUM fix (security/perf audit round 15): the success haptic/sound
+        // used to fire unconditionally at the top of this handler, before any
+        // write was even attempted, and this catch block only logged via
+        // handleFirestoreError -- so a failed accept (e.g. the request was
+        // withdrawn/expired, or a rate-limit rejection after coming back
+        // online) still played a success cue and left the user with no
+        // explanation for why the request never actually disappeared.
         handleFirestoreError(error, OperationType.UPDATE, `friend_requests`);
+        triggerAlert(describeWriteFailure(error, "❌ Nie udało się zaakceptować zaproszenia. Spróbuj ponownie."));
       }
     } else {
       // Standard local fallback for non-authenticated sessions
       setReceivedRequests(prev => prev.filter(r => r !== cleanNick));
       setFriendsList(prev => prev.includes(cleanName) ? prev : [...prev, cleanName]);
+      feedback.success();
+      feedback.playSuccess();
       triggerAlert(`Zaakceptowano zaproszenie! Teraz ty i @${cleanNick} jesteście znajomymi. 🎉`);
     }
   }, [triggerAlert, user, createNotification]);
@@ -3540,7 +3549,14 @@ export default function App() {
       setReceivedRequests(prev => prev.filter(r => r.toLowerCase() !== cleanNick));
       triggerAlert(`🚫 Zablokowano @${nickname}. Nie zobaczysz już jego treści, a on nie może się z Tobą kontaktować.`);
     } catch (error) {
+      // MEDIUM fix (security/perf audit round 15): this catch block used to
+      // only log via handleFirestoreError -- with no success toast fired
+      // either (that only happens after the try block's awaits succeed), a
+      // failed block silently did nothing from the user's point of view: no
+      // confirmation, no error, the target simply stayed unblocked with no
+      // explanation why.
       handleFirestoreError(error, OperationType.WRITE, "blocked_users");
+      triggerAlert(describeWriteFailure(error, `❌ Nie udało się zablokować @${nickname}. Spróbuj ponownie.`));
     }
   }, [triggerAlert]);
 
@@ -3550,7 +3566,10 @@ export default function App() {
       await unblockUser(auth.currentUser.uid, userId);
       triggerAlert(`Odblokowano @${nickname}.`);
     } catch (error) {
+      // MEDIUM fix (security/perf audit round 15): same silent-failure gap
+      // as handleBlockUser above -- see that catch block's own comment.
       handleFirestoreError(error, OperationType.WRITE, "blocked_users");
+      triggerAlert(describeWriteFailure(error, `❌ Nie udało się odblokować @${nickname}. Spróbuj ponownie.`));
     }
   }, [triggerAlert]);
 
