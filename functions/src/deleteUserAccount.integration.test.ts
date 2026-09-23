@@ -454,3 +454,72 @@ describe("RODO fix, security/perf audit round 14 -- deleteUserAccount scrubs rep
     expect(snap.data()?.reporterName).toBe("Other Reporter");
   });
 });
+
+describe("RODO fix, security/perf audit round 14 (task #246) -- deleteUserAccount scrubs senderName off notifications the deleted user sent", () => {
+  it("replaces senderName with a placeholder on a notification sent by the deleted user, keeping the notification and the recipient's copy intact", async () => {
+    const uid = freshId("user");
+    const recipient = freshId("recipient");
+    const notifRef = await db.collection("notifications").add({
+      recipientId: recipient,
+      senderId: uid,
+      senderName: "Real Sender",
+      type: "like",
+      postId: "post-1",
+      postContentSnippet: "hi",
+      read: false,
+      createdAt: new Date().toISOString(),
+      commentText: "Reakcja: Polubienie (❤️) (+1 XP)",
+    });
+
+    await deleteUserAccount.run(callableRequest(uid));
+
+    const snap = await notifRef.get();
+    expect(snap.exists).toBe(true);
+    const data = snap.data()!;
+    expect(data.senderName).toBe("Użytkownik usunięty");
+    // Everything else -- including the sender's now-orphaned uid, and the
+    // notification itself -- stays: this belongs to the RECIPIENT's own
+    // inbox/history, a different (often still-active) account (see
+    // scrubNotificationsSentByDeletedUser's own comment).
+    expect(data.senderId).toBe(uid);
+    expect(data.recipientId).toBe(recipient);
+    expect(data.type).toBe("like");
+  });
+
+  it("still deletes a notification the deleted user RECEIVED (their own inbox), unlike one they sent", async () => {
+    const uid = freshId("user");
+    const sender = freshId("sender");
+    const receivedRef = await db.collection("notifications").add({
+      recipientId: uid,
+      senderId: sender,
+      senderName: "Some Sender",
+      type: "like",
+      read: false,
+      createdAt: new Date().toISOString(),
+    });
+
+    await deleteUserAccount.run(callableRequest(uid));
+
+    const snap = await receivedRef.get();
+    expect(snap.exists).toBe(false);
+  });
+
+  it("leaves a notification sent by someone else, to a different recipient, completely untouched", async () => {
+    const uid = freshId("user");
+    const otherSender = freshId("other-sender");
+    const otherRecipient = freshId("other-recipient");
+    const notifRef = await db.collection("notifications").add({
+      recipientId: otherRecipient,
+      senderId: otherSender,
+      senderName: "Other Sender",
+      type: "like",
+      read: false,
+      createdAt: new Date().toISOString(),
+    });
+
+    await deleteUserAccount.run(callableRequest(uid));
+
+    const snap = await notifRef.get();
+    expect(snap.data()?.senderName).toBe("Other Sender");
+  });
+});

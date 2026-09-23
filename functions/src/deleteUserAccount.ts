@@ -209,6 +209,40 @@ async function scrubReportsFiledByDeletedUser(uid: string): Promise<void> {
   }
 }
 
+/**
+ * Security/perf audit round 14 (LOW, RODO Art. 17, task #246): matches the
+ * scope decision documented where this is called from below -- notifications
+ * this user SENT (senderId == uid, e.g. a like/comment/friend-request
+ * notification delivered to someone else) were left completely untouched by
+ * account deletion, same gap as reports had before scrubReportsFiledByDeletedUser
+ * above. Deliberately does NOT delete these notification docs: they belong
+ * to the RECIPIENT's own inbox/history, a different (often still-active)
+ * account, and erasing them would take away that person's own notification
+ * history over something they didn't do. senderId is left as the now-
+ * orphaned uid (same harmless dangling-reference reasoning as reports.
+ * reportedBy above -- Firebase Auth never reissues a deleted uid). Only
+ * senderName -- the one field here that's unambiguously a real person's
+ * plaintext display name -- is scrubbed; App.tsx renders `notif.senderName`
+ * directly with no fallback needed, so this needs no client-side change.
+ */
+async function scrubNotificationsSentByDeletedUser(uid: string): Promise<void> {
+  const snapshot = await db.collection("notifications").where("senderId", "==", uid).get();
+  let batch = db.batch();
+  let count = 0;
+  for (const doc of snapshot.docs) {
+    batch.update(doc.ref, { senderName: "Użytkownik usunięty" });
+    count++;
+    if (count >= BATCH_LIMIT) {
+      await batch.commit();
+      batch = db.batch();
+      count = 0;
+    }
+  }
+  if (count > 0) {
+    await batch.commit();
+  }
+}
+
 async function deleteQuery(query: Query): Promise<void> {
   const snapshot = await query.get();
   let batch = db.batch();
@@ -312,12 +346,16 @@ export const deleteUserAccount = onCall({ memory: "512MiB", timeoutSeconds: 120,
     // comment for why the report itself is kept, not deleted.
     await scrubReportsFiledByDeletedUser(uid);
 
-    // Matches the scope of the previous client-side implementation:
-    // notifications are only cleaned up as the recipient (not also
-    // wherever this user appears as senderId on someone else's
-    // notification). `duels` themselves are left as completed/cancelled
-    // records (not deleted) once resolveDuelsForDeletedUser above has run --
-    // deleting them outright would erase the survivor's own duel history.
+    // RODO fix (security/perf audit round 14, task #246): scrub senderName
+    // off notifications this user SENT to someone else -- see
+    // scrubNotificationsSentByDeletedUser's own comment for why the
+    // recipient's notification itself is kept, not deleted, unlike the
+    // recipientId-scoped delete just below (this user's OWN inbox).
+    await scrubNotificationsSentByDeletedUser(uid);
+
+    // `duels` themselves are left as completed/cancelled records (not
+    // deleted) once resolveDuelsForDeletedUser above has run -- deleting
+    // them outright would erase the survivor's own duel history.
     // `deletions_feedback` is the exit-survey record this same deletion flow
     // just wrote, kept for retention purposes.
     await Promise.all([
