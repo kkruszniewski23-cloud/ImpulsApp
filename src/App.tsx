@@ -3548,18 +3548,24 @@ export default function App() {
     const currentSaved = user.savedQuotes || [];
     const exists = currentSaved.some(q => q.text === text);
     let newSaved;
+    const successMessage = exists ? "Usunięto cytat z profilu." : "Zapisano cytat w Twoim profilu! ❤️";
     if (exists) {
       feedback.light();
       feedback.playTap();
       newSaved = currentSaved.filter(q => q.text !== text);
-      triggerAlert("Usunięto cytat z profilu.");
     } else {
       feedback.success();
       feedback.playSuccess();
       newSaved = [...currentSaved, { text, author, savedAt: new Date().toISOString() }];
-      triggerAlert("Zapisano cytat w Twoim profilu! ❤️");
     }
 
+    // HIGH fix (security/perf audit round 15): the success toast used to
+    // fire synchronously above, before the Firestore write was even
+    // attempted, with the catch block only console.error-ing -- the exact
+    // "false success + no rollback" pattern already fixed elsewhere in this
+    // file (e.g. handleDeleteGoal). A failed sync silently reverted on the
+    // next reload with no explanation ever shown.
+    const previousUser = user;
     const updatedUser = { ...user, savedQuotes: newSaved };
     setUser(updatedUser);
 
@@ -3569,9 +3575,14 @@ export default function App() {
           savedQuotes: newSaved,
           updatedAt: new Date().toISOString()
         });
+        triggerAlert(successMessage);
       } catch (err) {
-        console.error("Failed to sync saved quotes to Firestore:", err);
+        handleFirestoreError(err, OperationType.UPDATE, `users/${auth.currentUser.uid}`);
+        setUser(previousUser);
+        triggerAlert(describeWriteFailure(err, "❌ Nie udało się zapisać cytatu. Spróbuj ponownie."));
       }
+    } else {
+      triggerAlert(successMessage);
     }
   }, [user, triggerAlert]);
 
