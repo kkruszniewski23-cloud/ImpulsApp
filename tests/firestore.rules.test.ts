@@ -1964,6 +1964,77 @@ describe("audit C7 -- create had no key allowlist or enforced initial values", (
   });
 });
 
+// Security/perf audit round 14 (HIGH): isValidUserPublic had NO type/size
+// check at all for these fields, despite both create's and update's own
+// hasOnly() already listing them as writable -- see isValidUserPublic's own
+// comment on the fix.
+describe("security/perf audit round 14 -- users/{uid} public doc: previously-unvalidated fields", () => {
+  it("rejects an update setting difficulty to a non-string", async () => {
+    await seedUser(USER_A);
+    await assertFails(asUser(USER_A).collection("users").doc(USER_A).update({ difficulty: 123 }));
+  });
+
+  it("rejects an update setting difficulty over 20 chars", async () => {
+    await seedUser(USER_A);
+    await assertFails(asUser(USER_A).collection("users").doc(USER_A).update({ difficulty: "x".repeat(21) }));
+  });
+
+  it("still allows a normal difficulty update", async () => {
+    await seedUser(USER_A);
+    await assertSucceeds(asUser(USER_A).collection("users").doc(USER_A).update({ difficulty: "advanced" }));
+  });
+
+  it("rejects an update setting ageRange to a non-string", async () => {
+    await seedUser(USER_A);
+    await assertFails(asUser(USER_A).collection("users").doc(USER_A).update({ ageRange: 2534 }));
+  });
+
+  it("still allows a normal ageRange update", async () => {
+    await seedUser(USER_A);
+    await assertSucceeds(asUser(USER_A).collection("users").doc(USER_A).update({ ageRange: "25-34" }));
+  });
+
+  it("rejects an update setting notifications_enabled to a non-bool", async () => {
+    await seedUser(USER_A);
+    await assertFails(asUser(USER_A).collection("users").doc(USER_A).update({ notifications_enabled: "yes" }));
+  });
+
+  it("still allows a normal notifications_enabled update", async () => {
+    await seedUser(USER_A);
+    await assertSucceeds(asUser(USER_A).collection("users").doc(USER_A).update({ notifications_enabled: true }));
+  });
+
+  it("rejects an update setting last_app_open_date to a non-string, non-null value", async () => {
+    await seedUser(USER_A);
+    await assertFails(asUser(USER_A).collection("users").doc(USER_A).update({ last_app_open_date: 20260101 }));
+  });
+
+  it("still allows last_app_open_date to be set to null", async () => {
+    await seedUser(USER_A);
+    await assertSucceeds(asUser(USER_A).collection("users").doc(USER_A).update({ last_app_open_date: null }));
+  });
+
+  it("rejects an update setting created_at to a non-string", async () => {
+    await seedUser(USER_A);
+    await assertFails(asUser(USER_A).collection("users").doc(USER_A).update({ created_at: 123 }));
+  });
+
+  it("rejects an update setting updatedAt to a non-string", async () => {
+    await seedUser(USER_A);
+    await assertFails(asUser(USER_A).collection("users").doc(USER_A).update({ updatedAt: 123 }));
+  });
+
+  it("still allows a normal updatedAt update", async () => {
+    await seedUser(USER_A);
+    await assertSucceeds(asUser(USER_A).collection("users").doc(USER_A).update({ updatedAt: new Date().toISOString() }));
+  });
+
+  it("rejects an update touching the now-removed contactsShared field", async () => {
+    await seedUser(USER_A);
+    await assertFails(asUser(USER_A).collection("users").doc(USER_A).update({ contactsShared: true }));
+  });
+});
+
 describe("audit F1 -- completeChallenge-owned fields are no longer client-writable", () => {
   it("blocks a direct client write to completedCount", async () => {
     await seedUser(USER_A);

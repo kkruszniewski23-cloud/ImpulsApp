@@ -119,7 +119,25 @@ service cloud.firestore {
         && (!data.keys().hasAny(['interests']) || (data.interests is list && data.interests.size() <= 50))
         && (!data.keys().hasAny(['goals']) || (data.goals is list && data.goals.size() <= 50))
         && (!data.keys().hasAny(['drawnChallengesThisDay']) || (data.drawnChallengesThisDay is list && data.drawnChallengesThisDay.size() <= 50))
-        && (!data.keys().hasAny(['currentChallenge']) || (data.currentChallenge == null || (data.currentChallenge is map && data.currentChallenge.keys().size() <= 30)));
+        && (!data.keys().hasAny(['currentChallenge']) || (data.currentChallenge == null || (data.currentChallenge is map && data.currentChallenge.keys().size() <= 30)))
+        // Security/perf audit round 14 (HIGH): these six were writable (both
+        // create's and update's own hasOnly() lists already named them) but
+        // never appeared in this function at all -- unlike every field
+        // above, they passed through with NO type/size check whatsoever.
+        // This doc is get/list-readable by every signed-in user, so an
+        // unbounded/malformed value here inflates read cost for everyone and
+        // risks crashing UI code that assumes a specific type (e.g.
+        // Dashboard.tsx's `user.difficulty === "beginner" ? ... : ...`
+        // chain, streakReminders.ts's `.where("notifications_enabled","==",
+        // true)` query). Types/sizes below match exactly what the real
+        // client writers (App.tsx, Onboarding.tsx, ProfileView.tsx,
+        // notificationsService.ts) actually send.
+        && (!data.keys().hasAny(['difficulty']) || (data.difficulty is string && data.difficulty.size() <= 20))
+        && (!data.keys().hasAny(['ageRange']) || (data.ageRange is string && data.ageRange.size() <= 20))
+        && (!data.keys().hasAny(['notifications_enabled']) || data.notifications_enabled is bool)
+        && (!data.keys().hasAny(['last_app_open_date']) || (data.last_app_open_date == null || (data.last_app_open_date is string && data.last_app_open_date.size() <= 40)))
+        && (!data.keys().hasAny(['created_at']) || (data.created_at is string && data.created_at.size() <= 40))
+        && (!data.keys().hasAny(['updatedAt']) || (data.updatedAt is string && data.updatedAt.size() <= 40));
     }
 
     // audit C1: email/emailLowercase/phone/notification_token/fcmToken/aiInsight must
@@ -729,8 +747,18 @@ service cloud.firestore {
                     // {leagueTier:"DIAMOND", leagueGroupId:"anything"})
                     // directly, placing themselves in any league/group with
                     // no real weeklyXp to back it up.
+                    //
+                    // 'contactsShared' removed (security/perf audit round
+                    // 14): grepping the whole codebase (src/, functions/src/)
+                    // found zero readers or writers of this field anywhere --
+                    // a dead key that was writable with no type/size check at
+                    // all and no legitimate client ever actually sets. Rather
+                    // than invent a type check for a field nothing uses,
+                    // dropping it from the writable set closes the gap
+                    // outright; if a real "share contacts" feature is ever
+                    // built, it can be re-added here with real validation.
                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-                      'name', 'badges', 'interests', 'goals', 'difficulty', 'ageRange', 'updatedAt', 'nickname', 'currentChallenge', 'drawnChallengesThisDay', 'contactsShared', 'friends', 'savedQuotes',
+                      'name', 'badges', 'interests', 'goals', 'difficulty', 'ageRange', 'updatedAt', 'nickname', 'currentChallenge', 'drawnChallengesThisDay', 'friends', 'savedQuotes',
                       'notifications_enabled', 'last_app_open_date', 'created_at', 'avatarUrl', 'notification_time',
                       'walkthroughCompleted', 'isRestDayActive', 'restDayDate',
                       'photoURL', 'photoUrl'
