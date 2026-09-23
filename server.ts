@@ -872,6 +872,23 @@ function checkIpRateLimit(store: Map<string, { count: number; windowStart: numbe
 // challenge draw.
 const SERVER_RATE_LIMIT_COLLECTION = "server_rate_limits";
 
+// Security/perf audit round 14 (task #244): email/nickname arrive from the
+// request body with no format validation beyond "is a string" (nickname) or
+// "contains @" (email, see /api/send-code) -- either can contain '\n'/'\r'/
+// other control characters, which passed straight through
+// .toLowerCase().trim() (trim() only strips LEADING/TRAILING whitespace,
+// never embedded characters) into a console.* template literal below. That
+// lets an attacker split what should be one log line into several, or
+// splice in text that mimics another log's own "[PREFIX]" convention --
+// classic log injection, aimed at whoever/whatever reads these logs (a
+// human skimming Cloud Logging, or an automated alert parser). Strips
+// control characters from any such value before it reaches a log call, and
+// caps length so a very long value can't flood the log either.
+function sanitizeForLog(value: string, maxLen = 200): string {
+  // eslint-disable-next-line no-control-regex -- stripping control characters is the point of this function.
+  return value.replace(/[\r\n\t\x00-\x1F\x7F]/g, " ").slice(0, maxLen);
+}
+
 function rateLimitDocId(kind: string, key: string): string {
   return `${kind}_${crypto.createHash("sha256").update(key).digest("hex")}`;
 }
@@ -1010,14 +1027,14 @@ app.post("/api/send-code", async (req, res) => {
   }
 
   if (outcome === "deduplicated") {
-    console.log(`[AUTH-OTP-DEDUPLICATED] Reusing existing code for ${cleanEmail}, not resending.`);
+    console.log(`[AUTH-OTP-DEDUPLICATED] Reusing existing code for ${sanitizeForLog(cleanEmail)}, not resending.`);
     return res.json({
       success: true,
       message: "Kod weryfikacyjny został już niedawno wysłany. Sprawdź swoją pocztę!"
     });
   }
   if (outcome === "cooldown") {
-    console.warn(`[AUTH-OTP] Per-email cooldown active for ${cleanEmail}, not sending a new code.`);
+    console.warn(`[AUTH-OTP] Per-email cooldown active for ${sanitizeForLog(cleanEmail)}, not sending a new code.`);
     return res.status(429).json({ error: "Poczekaj chwilę przed poproszeniem o kolejny kod na ten adres e-mail." });
   }
 
@@ -1027,7 +1044,7 @@ app.post("/api/send-code", async (req, res) => {
   // (audit E6). The dev-only sandbox branch further below still prints the
   // code (gated to non-production, see its own comment) so local testing
   // without an email provider configured still works.
-  console.log(`[AUTH-OTP] Generated verification code for ${cleanEmail}.`);
+  console.log(`[AUTH-OTP] Generated verification code for ${sanitizeForLog(cleanEmail)}.`);
 
   const resendKey = process.env.RESEND_API_KEY;
   const smtpHost = process.env.SMTP_HOST;
@@ -1145,7 +1162,7 @@ app.post("/api/send-code", async (req, res) => {
   // requiring its absence too means the code can only ever leak when this is
   // genuinely running on someone's own machine, not on any Cloud Run deploy.
   if (process.env.NODE_ENV !== "production" && !process.env.K_SERVICE) {
-    console.warn(`[AUTH-OTP][DEV] Brak skonfigurowanego dostawcy e-mail. Kod dla ${cleanEmail}: ${code}`);
+    console.warn(`[AUTH-OTP][DEV] Brak skonfigurowanego dostawcy e-mail. Kod dla ${sanitizeForLog(cleanEmail)}: ${code}`);
     return res.json({
       success: true,
       method: "sandbox",
@@ -1548,7 +1565,7 @@ app.post("/api/password-reset", async (req, res) => {
     const isRealAccountMatch = !snapshot.empty && piiDoc.exists && storedEmail === cleanEmail;
 
     if (!isRealAccountMatch) {
-      console.warn(`[PASSWORD-RESET] Attempt for unknown/mismatched nickname: ${cleanNickname}`);
+      console.warn(`[PASSWORD-RESET] Attempt for unknown/mismatched nickname: ${sanitizeForLog(cleanNickname)}`);
       return genericSuccess();
     }
 
@@ -1561,7 +1578,7 @@ app.post("/api/password-reset", async (req, res) => {
     // belong to a real account", easier to exploit than the original gap
     // audit finding #26 set out to close (independent review, 2026-09-07).
     if (!(await checkFirestoreCooldown("password-reset-email", cleanEmail, PASSWORD_RESET_EMAIL_COOLDOWN_MS))) {
-      console.warn(`[PASSWORD-RESET] Cooldown active for ${cleanEmail}, not resending.`);
+      console.warn(`[PASSWORD-RESET] Cooldown active for ${sanitizeForLog(cleanEmail)}, not resending.`);
       return genericSuccess();
     }
 
