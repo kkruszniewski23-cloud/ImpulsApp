@@ -801,10 +801,21 @@ app.post("/api/subscription/cancel", requireAuth, (req: AuthedRequest, res) => {
     return res.status(400).json({ error: "Sformułowanie powodu anulowania jest wymagane." });
   }
 
+  // LOW fix (security/perf audit round 15): reason had no length cap at all
+  // (unlike every other freeform request-body field in this file, e.g.
+  // clampShortString's callers) before being pushed into cancellationsList
+  // -- an authenticated caller could pad it to megabytes and, since
+  // MAX_CANCELLATIONS_LOGGED only caps entry COUNT not per-entry size,
+  // inflate this in-memory array well past what that cap was meant to
+  // bound. It also went straight into the console.log call below
+  // unsanitized, unlike email/nickname (task #244's sanitizeForLog fix) --
+  // same log-injection exposure via embedded \n/\r, just never closed for
+  // this field. sanitizeForLog() already both strips control characters and
+  // caps length in one call, so it fixes both here.
   const cancellation: CancellationFeedback = {
     email: req.callerEmail || "unknown@example.com",
     userId: req.uid!,
-    reason: reason.trim(),
+    reason: sanitizeForLog(reason.trim()),
     cancelledAt: typeof cancelledAt === "string" ? cancelledAt : new Date().toISOString()
   };
 
