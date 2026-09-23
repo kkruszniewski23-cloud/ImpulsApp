@@ -4162,9 +4162,20 @@ export default function App() {
     }
   }, [triggerAlert]);
 
+  // Security/perf audit round 14 (MEDIUM): this used to only call
+  // handleFirestoreError on a failed delete -- that helper only
+  // console.error's (see its own comment in firebase.ts), never rolls back
+  // the optimistic removal above or tells the user anything. A failed
+  // delete (offline, permission-denied/rate-limit, flaky network) silently
+  // vanished the goal from the UI while it still existed server-side (and
+  // still counted toward the free-tier goal quota), with the user none the
+  // wiser until the next full reload. Mirrors handleDeleteHabit's own
+  // already-correct pattern right below: capture previous state, roll it
+  // back + alert on failure.
   const handleDeleteGoal = useCallback(async (goalId: string) => {
     feedback.warning();
     feedback.playWarning();
+    const previousGoals = goals;
     setGoals(prev => {
       const updated = prev.filter(g => g.id !== goalId);
       localStorage.setItem("dc_goals", JSON.stringify(updated));
@@ -4177,11 +4188,14 @@ export default function App() {
         triggerAlert("Usunięto cel.");
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, `goals/${goalId}`);
+        setGoals(previousGoals);
+        localStorage.setItem("dc_goals", JSON.stringify(previousGoals));
+        triggerAlert(describeWriteFailure(err, "❌ Nie udało się usunąć celu. Spróbuj ponownie."));
       }
     } else {
       triggerAlert("Usunięto cel.");
     }
-  }, [triggerAlert]);
+  }, [goals, triggerAlert]);
 
   const handleAddStepToGoal = useCallback(async (goalId: string, stepTitle: string) => {
     if (!stepTitle.trim()) return;
