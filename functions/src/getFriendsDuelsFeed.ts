@@ -83,12 +83,27 @@ export const getFriendsDuelsFeed = onCall({ maxInstances: MAX_CALL_INSTANCES }, 
     return { duels: [] };
   }
 
+  // Security/perf audit round 14 (task #242): neither of these two queries
+  // had a limit() at all -- for a friend with a long duel history (years of
+  // completed/cancelled/disputed duels, not just the handful still active),
+  // each one read that friend's ENTIRE duels-as-player1/player2 history
+  // every single call, even though only the FEED_LIMIT=50 most-recently-
+  // updated duels across the whole merged result are ever returned. Cost
+  // scaled with total historical duel count per friend chunk, not with the
+  // fixed output size. orderBy("updatedAt","desc").limit(FEED_LIMIT) caps
+  // each query at exactly the number of candidates that could possibly
+  // matter for the final top-FEED_LIMIT slice below -- updatedAt is set by
+  // every writer of a duels doc (createDuel/resolveDuelAction/
+  // submitDuelDay, the only writers -- firestore.rules' `allow create: if
+  // false` makes any other path impossible), so this never silently drops
+  // a duel for lacking the field. Needs the composite indexes added to
+  // firestore.indexes.json alongside this change.
   const chunks = chunk(Array.from(friendUids), FIRESTORE_IN_CHUNK_SIZE);
   const resultsByChunk = await Promise.all(
     chunks.map((ids) =>
       Promise.all([
-        db.collection("duels").where("player1Id", "in", ids).get(),
-        db.collection("duels").where("player2Id", "in", ids).get(),
+        db.collection("duels").where("player1Id", "in", ids).orderBy("updatedAt", "desc").limit(FEED_LIMIT).get(),
+        db.collection("duels").where("player2Id", "in", ids).orderBy("updatedAt", "desc").limit(FEED_LIMIT).get(),
       ])
     )
   );

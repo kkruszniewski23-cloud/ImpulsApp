@@ -213,4 +213,25 @@ describe("getFriendsDuelsFeed", () => {
     const result = await getFriendsDuelsFeed.run(callableRequest(me));
     expect(result.duels.map((d: any) => d.id)).toEqual([newer, older]);
   });
+
+  it("security/perf audit round 14 (task #242) -- caps the result at FEED_LIMIT (50) and still returns the most recent ones first, even with more matching duels than that", async () => {
+    const me = await seedUser();
+    const friend = await seedUser();
+    const stranger = await seedUser();
+    await seedFriendRequest(me, friend, "accepted");
+
+    const TOTAL_DUELS = 55;
+    const ids: string[] = [];
+    for (let i = 0; i < TOTAL_DUELS; i++) {
+      // Spaced a minute apart so ordering is unambiguous; index i => newer.
+      const updatedAt = new Date(2026, 0, 1, 0, i).toISOString();
+      ids.push(await seedDuel(friend, stranger, { updatedAt }));
+    }
+
+    const result = await getFriendsDuelsFeed.run(callableRequest(me));
+    expect(result.duels.length).toBe(50);
+    // The 50 most recent are the last 50 seeded (highest i => latest updatedAt).
+    const expectedNewestFirst = ids.slice(TOTAL_DUELS - 50).reverse();
+    expect(result.duels.map((d: any) => d.id)).toEqual(expectedNewestFirst);
+  });
 });
