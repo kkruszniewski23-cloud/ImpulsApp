@@ -38,6 +38,22 @@ export default function FocusModeScreen({
   const [isMuted, setIsMuted] = useState<boolean>(true);
   const audioContextRef = useRef<AudioContext | null>(null);
 
+  // Security/perf audit round 14 (task #243): the ref-held AudioContext
+  // created lazily by playBeep below was never closed on unmount -- the
+  // same leak PomodoroTimer.tsx's own audit comment (I12) already fixed
+  // there. Chrome caps live AudioContext instances at roughly 6; since this
+  // whole screen mounts/unmounts once per focus session (not just once per
+  // app lifetime like PomodoroTimer's), a handful of completed/aborted
+  // sessions in a row exhausted that cap and started silencing every beep
+  // for the rest of the app session.
+  useEffect(() => {
+    return () => {
+      if (audioContextRef.current) {
+        audioContextRef.current.close();
+      }
+    };
+  }, []);
+
   // Play a brief synth bip to give feedback
   const playBeep = (freq: number, type: OscillatorType = "sine", duration = 0.1) => {
     if (isMuted) return;
