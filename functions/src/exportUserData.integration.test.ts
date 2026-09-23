@@ -224,3 +224,45 @@ describe("exportUserData -- caps on unbounded-growth sources (security/perf audi
     expect(result.posts).toHaveLength(1);
   });
 });
+
+describe("exportUserData -- reportsFiled (security/perf audit round 14)", () => {
+  it("includes a report the caller filed", async () => {
+    const uid = freshId("user");
+    await db.collection("users").doc(uid).set({ name: "Test User", level: 1, xp: 0 });
+    await db.collection("reports").add({
+      reportedBy: uid,
+      reporterId: uid,
+      reporterName: "Test User",
+      reason: "spam",
+      postContent: "post",
+      postAuthor: "Someone",
+      authorOfPostId: freshId("author"),
+      createdAt: new Date().toISOString(),
+    });
+
+    const result = await exportUserData.run(callableRequest(uid));
+
+    expect(result.reportsFiled).toHaveLength(1);
+    expect((result.reportsFiled as Array<{ reason: string }>)[0].reason).toBe("spam");
+  });
+
+  it("does not include a report filed by someone else, even one about the caller's own post", async () => {
+    const uid = freshId("user");
+    const otherReporter = freshId("other-reporter");
+    await db.collection("users").doc(uid).set({ name: "Test User", level: 1, xp: 0 });
+    await db.collection("reports").add({
+      reportedBy: otherReporter,
+      reporterId: otherReporter,
+      reporterName: "Other Reporter",
+      reason: "spam",
+      postContent: "post",
+      postAuthor: "Test User",
+      authorOfPostId: uid,
+      createdAt: new Date().toISOString(),
+    });
+
+    const result = await exportUserData.run(callableRequest(uid));
+
+    expect(result.reportsFiled).toEqual([]);
+  });
+});

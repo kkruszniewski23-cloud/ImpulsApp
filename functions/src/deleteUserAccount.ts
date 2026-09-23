@@ -170,6 +170,45 @@ async function scrubCommentsAndReactionsForDeletedUser(uid: string): Promise<voi
   }
 }
 
+/**
+ * Security/perf audit round 14 (HIGH, RODO Art. 17): `reports` (App.tsx's
+ * handleReportPost) was entirely untouched by account deletion -- a deleted
+ * user's own filed reports kept their real reporterName (a plaintext display
+ * name) forever, admin-readable, with no owner.
+ *
+ * Deliberately does NOT delete the report docs themselves, nor touch
+ * reportedBy/reporterId -- mirrors deletions_feedback's own already-
+ * documented choice ("kept for retention purposes") rather than
+ * friend_requests' wholesale delete: unlike a friend request, a report is
+ * ongoing moderation evidence about POTENTIALLY A DIFFERENT, still-active
+ * account (authorOfPostId), and erasing it outright would remove that
+ * evidence. reportedBy/reporterId are left as the now-orphaned uid (dead
+ * the instant authAdmin.deleteUser(uid) runs later in this same flow, and
+ * Firebase Auth never reissues a deleted uid) -- the same "harmless
+ * dangling reference" shape deletions_feedback.userId already has (tracked
+ * separately as its own follow-up). Only reporterName -- the one field here
+ * that's unambiguously a real person's identifying display name -- is
+ * scrubbed. AdminPanel.tsx already renders `d.reporterName || "Anonim"`,
+ * so this needs no client-side change.
+ */
+async function scrubReportsFiledByDeletedUser(uid: string): Promise<void> {
+  const snapshot = await db.collection("reports").where("reportedBy", "==", uid).get();
+  let batch = db.batch();
+  let count = 0;
+  for (const doc of snapshot.docs) {
+    batch.update(doc.ref, { reporterName: "Użytkownik usunięty" });
+    count++;
+    if (count >= BATCH_LIMIT) {
+      await batch.commit();
+      batch = db.batch();
+      count = 0;
+    }
+  }
+  if (count > 0) {
+    await batch.commit();
+  }
+}
+
 async function deleteQuery(query: Query): Promise<void> {
   const snapshot = await query.get();
   let batch = db.batch();
@@ -267,6 +306,11 @@ export const deleteUserAccount = onCall({ memory: "512MiB", timeoutSeconds: 120,
     // delete below, same reasoning as resolveDuelsForDeletedUser above --
     // see the function's own comment for why it skips this user's own posts.
     await scrubCommentsAndReactionsForDeletedUser(uid);
+
+    // RODO fix (security/perf audit round 14): scrub the reporterName off
+    // reports this user filed -- see scrubReportsFiledByDeletedUser's own
+    // comment for why the report itself is kept, not deleted.
+    await scrubReportsFiledByDeletedUser(uid);
 
     // Matches the scope of the previous client-side implementation:
     // notifications are only cleaned up as the recipient (not also

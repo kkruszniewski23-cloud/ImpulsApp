@@ -97,6 +97,7 @@ export const exportUserData = onCall({ memory: "512MiB", timeoutSeconds: 120, ma
     revenueCatEventsSnap,
     commentedElsewhereSnap,
     reactedElsewhereSnap,
+    reportsFiledSnap,
   ] = await Promise.all([
     db.collection("users").doc(uid).get(),
     db.collection("users").doc(uid).collection("private").doc("pii").get(),
@@ -176,6 +177,21 @@ export const exportUserData = onCall({ memory: "512MiB", timeoutSeconds: 120, ma
     // on or reacted to across the whole app, not just their own).
     db.collection("posts").where("commentAuthorIds", "array-contains", uid).limit(MAX_ELSEWHERE_POSTS).get(),
     db.collection("posts").where("reactorIds", "array-contains", uid).limit(MAX_ELSEWHERE_POSTS).get(),
+    // Security/perf audit round 14 (HIGH): `reports` (App.tsx's
+    // handleReportPost) was entirely missing from this export despite
+    // deleteUserAccount.ts now scrubbing it -- same "own data this export
+    // claims to cover but doesn't" gap as findings #15/#24 before it. Only
+    // the caller's own OUTGOING reports (reportedBy == uid, the field the
+    // create rule itself binds to request.auth.uid), deliberately NOT
+    // reports FILED AGAINST this user's own posts (authorOfPostId == uid):
+    // exposing who reported you and why is a reporter-safety/anti-
+    // retaliation concern this export must not create a new channel for --
+    // mirrors the exact same choice already made for blockedUsers above
+    // (only the caller's own outgoing blocks, never who blocked them). Not
+    // capped: rate-limited to one per 5s at creation, the same order of
+    // magnitude as friend_requests/blocked_users above, neither of which is
+    // capped either.
+    db.collection("reports").where("reportedBy", "==", uid).get(),
   ]);
 
   // A duel the user's on either side of should appear once, not duplicated
@@ -247,5 +263,6 @@ export const exportUserData = onCall({ memory: "512MiB", timeoutSeconds: 120, ma
     revenueCatProcessedEvents: mapDocs(revenueCatEventsSnap),
     commentsOnOtherPosts,
     reactionsOnOtherPosts,
+    reportsFiled: mapDocs(reportsFiledSnap),
   };
 });

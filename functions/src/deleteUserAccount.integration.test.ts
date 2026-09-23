@@ -398,3 +398,59 @@ describe("RODO fix, independent audit round 8 -- deleteUserAccount scrubs commen
     expect(data.reactions.like).toEqual([otherCommenter]);
   });
 });
+
+describe("RODO fix, security/perf audit round 14 -- deleteUserAccount scrubs reporterName off reports the deleted user filed", () => {
+  it("replaces reporterName with a placeholder on a report filed by the deleted user, keeping the rest of the report intact", async () => {
+    const uid = freshId("user");
+    const authorOfPostId = freshId("author");
+    const reportRef = await db.collection("reports").add({
+      reportedBy: uid,
+      reporterId: uid,
+      reporterName: "Real Name",
+      reason: "spam",
+      explanation: "looks like spam",
+      status: "pending",
+      postContent: "some post",
+      postAuthor: "Post Author",
+      authorOfPostId,
+      reportedPostId: "post-1",
+      createdAt: new Date().toISOString(),
+    });
+
+    await deleteUserAccount.run(callableRequest(uid));
+
+    const snap = await reportRef.get();
+    expect(snap.exists).toBe(true);
+    const data = snap.data()!;
+    expect(data.reporterName).toBe("Użytkownik usunięty");
+    // Everything else -- including the reporter's now-orphaned uid, and the
+    // report itself -- stays: this is ongoing moderation evidence about a
+    // DIFFERENT (potentially still-active) account, not the deleted user's
+    // own contribution the way a comment/reaction is (see
+    // scrubReportsFiledByDeletedUser's own comment).
+    expect(data.reportedBy).toBe(uid);
+    expect(data.reason).toBe("spam");
+    expect(data.authorOfPostId).toBe(authorOfPostId);
+  });
+
+  it("leaves a report filed by someone else, about the deleted user's post, completely untouched", async () => {
+    const uid = freshId("user");
+    const otherReporter = freshId("other-reporter");
+    const reportRef = await db.collection("reports").add({
+      reportedBy: otherReporter,
+      reporterId: otherReporter,
+      reporterName: "Other Reporter",
+      reason: "spam",
+      postContent: "some post",
+      postAuthor: "Deleted User",
+      authorOfPostId: uid,
+      reportedPostId: "post-1",
+      createdAt: new Date().toISOString(),
+    });
+
+    await deleteUserAccount.run(callableRequest(uid));
+
+    const snap = await reportRef.get();
+    expect(snap.data()?.reporterName).toBe("Other Reporter");
+  });
+});
