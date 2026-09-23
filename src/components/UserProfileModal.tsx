@@ -579,12 +579,35 @@ export default function UserProfileModal({
                           : "bg-slate-900/10 border-slate-950/20 opacity-20 grayscale"
                       }`}
                     >
-                      <div className={`w-8 h-8 rounded-full bg-gradient-to-b ${getTierColor(badge.tier)} flex items-center justify-center text-sm shadow-sm border`}>
-                        {getTierIcon(badge.tier)}
-                      </div>
-                      <span className="text-[8px] font-bold text-slate-400 truncate w-full text-center mt-1">
-                        {badge.title.split(" ")[0]}
-                      </span>
+                      {canViewPrivateData ? (
+                        <>
+                          <div className={`w-8 h-8 rounded-full bg-gradient-to-b ${getTierColor(badge.tier)} flex items-center justify-center text-sm shadow-sm border`}>
+                            {getTierIcon(badge.tier)}
+                          </div>
+                          <span className="text-[8px] font-bold text-slate-400 truncate w-full text-center mt-1">
+                            {badge.title.split(" ")[0]}
+                          </span>
+                        </>
+                      ) : (
+                        // Security/perf audit round 14 (HIGH): this branch
+                        // used to always render the REAL badge.title/tier
+                        // into the DOM for every viewer, gating access only
+                        // via a CSS blur+grayscale+opacity on the parent --
+                        // a non-friend could inspect the element (or just
+                        // read textContent) and see exactly which badges a
+                        // stranger has unlocked without ever becoming their
+                        // friend, the same anti-pattern the stats/interests
+                        // sections above this one were already fixed for
+                        // (see this component's own "REDACTED, NOT JUST
+                        // BLURRED" comment above). A generic placeholder,
+                        // not the real title/tier icon, closes it.
+                        <>
+                          <div className="w-8 h-8 rounded-full bg-slate-800 flex items-center justify-center text-sm shadow-sm border border-slate-700">
+                            🔒
+                          </div>
+                          <span className="text-[8px] font-bold text-slate-600 truncate w-full text-center mt-1">•••</span>
+                        </>
+                      )}
                     </button>
                   );
                 })}
