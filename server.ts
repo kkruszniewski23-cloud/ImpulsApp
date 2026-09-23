@@ -380,6 +380,16 @@ const MAX_DAILY_CHALLENGE_DRAWS = 3;
 // caught right next to where it's thrown, so it never reaches the outer
 // try/catch's generic 503 handling.
 const DAILY_DRAW_LIMIT_EXCEEDED = Symbol("daily-draw-limit-exceeded");
+// Security/perf audit round 14 (task #245): tx.update() below throws
+// NOT_FOUND if users/{uid} doesn't exist yet -- a real, if rare, case (a
+// client that fires this call before its own account-creation write has
+// landed, or an account deleted mid-session). Before this sentinel, that
+// error fell straight through to the outer catch's generic 503 +
+// AI_UNAVAILABLE_MESSAGE, which claims the AI/Gemini service is down --
+// actively misleading for a caller whose real problem is "your profile
+// doesn't exist," not a transient AI outage, and gives no reason to do
+// anything other than retry the exact same failing call forever.
+const USER_PROFILE_NOT_FOUND = Symbol("user-profile-not-found");
 
 app.post("/api/challenge/generate", requireAuth, async (req: AuthedRequest, res) => {
   if (!checkIpRateLimit(challengeGenerationAttemptsByUid, req.uid!, GEMINI_UID_WINDOW_MS, GEMINI_UID_MAX)) {
@@ -557,6 +567,9 @@ Zwróć odpowiedź w ścisłym formacie JSON zgodnym ze strukturą.`;
     try {
       await firestoreForWrite.runTransaction(async (tx) => {
         const userSnap = await tx.get(userRef);
+        if (!userSnap.exists) {
+          throw USER_PROFILE_NOT_FOUND;
+        }
         if (countDrawnToday(userSnap.data()) >= MAX_DAILY_CHALLENGE_DRAWS) {
           throw DAILY_DRAW_LIMIT_EXCEEDED;
         }
@@ -569,6 +582,9 @@ Zwróć odpowiedź w ścisłym formacie JSON zgodnym ze strukturą.`;
     } catch (txErr) {
       if (txErr === DAILY_DRAW_LIMIT_EXCEEDED) {
         return res.status(429).json({ error: "Wykorzystałeś już limit 3 losowań na dzisiaj!" });
+      }
+      if (txErr === USER_PROFILE_NOT_FOUND) {
+        return res.status(404).json({ error: "Nie znaleziono Twojego profilu. Odśwież aplikację i spróbuj ponownie." });
       }
       throw txErr;
     }
