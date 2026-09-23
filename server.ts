@@ -319,15 +319,32 @@ function clampSafeInt(value: unknown, max: number): number {
 // evaded by rotating addresses the way the pre-finding-#8 per-IP limits
 // could.
 //
-// Two separate Maps (independent review, 6th audit round): these used to
+// Two separate budgets (independent review, 6th audit round): these used to
 // share a single Map/budget between /api/challenge/generate and
 // /api/analytics/ai-insight -- a user who used up their 20/15min budget on
 // one endpoint was then also 429'd on the OTHER, unrelated endpoint (e.g.
 // blocked from the paid Premium AI-insight feature because they'd been
 // drawing daily challenges, which they'd never expect or understand from
 // the error message). Each endpoint now gets its own independent budget.
+//
+// Security/perf audit round 15: challengeGenerationAttemptsByUid stays an
+// in-memory Map -- unlike ai-insight below, /api/challenge/generate has a
+// real, authoritative cap right after it (the drawnChallengesThisDay count,
+// enforced inside the atomic transaction further down this route, not just
+// read here) that holds regardless of which Cloud Run instance serves the
+// request. This in-memory check is only ever a cheap pre-check to skip a
+// doomed Gemini call, so a Cloud Run autoscaling event thinning it out
+// across instances just means a few more requests reach that real cap
+// instead of being pre-rejected -- never more than MAX_DAILY_CHALLENGE_DRAWS
+// successful draws/day per account regardless.
+//
+// ai-insight has no such backstop (see that route's own comment) -- this
+// in-memory counter WAS its only enforcement, and being per-instance meant
+// Cloud Run autoscaling let a single account's concurrent requests, spread
+// across instances, multiply their effective budget by however many
+// instances handled them, each paying for a real Gemini call. Moved to
+// checkFirestoreRateLimit (below) so the cap actually holds account-wide.
 const challengeGenerationAttemptsByUid = new Map<string, { count: number; windowStart: number }>();
-const aiInsightAttemptsByUid = new Map<string, { count: number; windowStart: number }>();
 const GEMINI_UID_WINDOW_MS = 15 * 60 * 1000;
 const GEMINI_UID_MAX = 20;
 
@@ -626,7 +643,13 @@ Zwróć odpowiedź w ścisłym formacie JSON zgodnym ze strukturą.`;
 
 // 1b. Generate AI Insight for Analytics
 app.post("/api/analytics/ai-insight", requireAuth, async (req: AuthedRequest, res) => {
-  if (!checkIpRateLimit(aiInsightAttemptsByUid, req.uid!, GEMINI_UID_WINDOW_MS, GEMINI_UID_MAX)) {
+  // Security/perf audit round 15: Firestore-backed (see the comment above
+  // challengeGenerationAttemptsByUid for why this endpoint, unlike
+  // /api/challenge/generate, needed the move) -- this is the only cap on
+  // this billable Gemini call, so it has to actually hold account-wide
+  // across every Cloud Run instance, not just the one that happened to
+  // serve a given request.
+  if (!(await checkFirestoreRateLimit("ai-insight-uid", req.uid!, GEMINI_UID_WINDOW_MS, GEMINI_UID_MAX))) {
     console.warn(`[GEMINI] analytics/ai-insight rate limit exceeded for uid ${req.uid}.`);
     return res.status(429).json({ error: "Zbyt wiele wygenerowanych analiz. Spróbuj ponownie za kilka minut." });
   }
@@ -907,11 +930,16 @@ function checkIpRateLimit(store: Map<string, { count: number; windowStart: numbe
 // via the Admin SDK, the one store this process actually shares with every
 // other Cloud Run instance, keyed by a SHA-256 hash of the IP (not the raw
 // IP -- this collection is purely an internal counter, no need to hold PII
-// in plaintext doc ids). The per-uid Gemini generation limiters just below
-// stay on checkIpRateLimit()'s in-memory Map -- lower stakes (a caller can
-// only ever burn through their OWN Gemini quota faster on a fresh instance,
-// nothing cross-account), not worth the extra Firestore round-trip on every
-// challenge draw.
+// in plaintext doc ids). /api/challenge/generate's per-uid limiter stays on
+// checkIpRateLimit()'s in-memory Map -- it's only ever a cheap pre-check
+// ahead of that route's own real, Firestore-transaction-enforced daily cap
+// (see challengeGenerationAttemptsByUid's own comment), not worth the extra
+// round-trip on every draw for a check that isn't the actual boundary.
+// /api/analytics/ai-insight's per-uid limiter (security/perf audit round
+// 15) moved to this Firestore-backed helper instead, since it has no other
+// cap at all -- being in-memory there meant Cloud Run autoscaling let a
+// single account's concurrent requests multiply their effective budget by
+// however many instances served them, each a real billable Gemini call.
 const SERVER_RATE_LIMIT_COLLECTION = "server_rate_limits";
 
 // Security/perf audit round 14 (task #244): email/nickname arrive from the
@@ -1410,9 +1438,6 @@ function pruneExpiredMemoryState() {
   // (functions/src/dataRetention.ts).
   for (const [key, rec] of challengeGenerationAttemptsByUid) {
     if (now - rec.windowStart > GEMINI_UID_WINDOW_MS) challengeGenerationAttemptsByUid.delete(key);
-  }
-  for (const [key, rec] of aiInsightAttemptsByUid) {
-    if (now - rec.windowStart > GEMINI_UID_WINDOW_MS) aiInsightAttemptsByUid.delete(key);
   }
 }
 const memoryPruneInterval = setInterval(pruneExpiredMemoryState, 5 * 60 * 1000);
