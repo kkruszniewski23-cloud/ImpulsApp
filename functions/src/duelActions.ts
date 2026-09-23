@@ -281,10 +281,21 @@ export const resolveDuelAction = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
     // accept_ultimatum, forcing days of further forced interaction
     // (submitDuelDay proof submission/approval) between two people one of
     // whom explicitly asked to never interact with the other again. Only
-    // gated on the two "commit to new/escalated interaction" actions --
+    // gated on the "commit to new/escalated interaction" actions --
     // decline_invite/cancel/surrender/report_dispute stay open regardless
     // of a block, since those are exit paths, not new contact.
-    if (action === "accept_invite" || action === "accept_ultimatum") {
+    //
+    // HIGH fix (security/perf audit round 15): 'raise_stake' was missing
+    // from this gate -- it's the other action that forces new interaction
+    // (an ultimatum + a push notification, see onDuelStakeRaised) onto the
+    // other participant, exactly like accept_ultimatum, just from the
+    // opposite side of that same exchange. Without this, a user could
+    // block someone mid-duel (a fully supported case) and the blocked
+    // party could still call raise_stake: the blocker's only two responses
+    // become accept_ultimatum (already rejected by this same check) or
+    // surrender/report_dispute -- forcing them to forfeit the XP pool or
+    // file a dispute purely because the blocked side chose to escalate.
+    if (action === "accept_invite" || action === "accept_ultimatum" || action === "raise_stake") {
       const otherId = isPlayer1 ? duel.player2Id : duel.player1Id;
       const [blockSnapA, blockSnapB] = await Promise.all([
         tx.get(db.collection("blocked_users").doc(`block_${uid}_${otherId}`)),

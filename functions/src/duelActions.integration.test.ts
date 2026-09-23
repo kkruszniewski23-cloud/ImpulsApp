@@ -387,6 +387,42 @@ describe("resolveDuelAction -- accept/decline/cancel", () => {
     expect(duelAfter?.status).toBe("completed");
   });
 
+  // HIGH fix, security/perf audit round 15: raise_stake was missing from
+  // the same block gate as accept_invite/accept_ultimatum -- a blocked
+  // relationship could still be forced into new escalated interaction via
+  // an ultimatum from the blocked side.
+  it("security/perf audit round 15 -- rejects raise_stake when the caller has blocked the other participant", async () => {
+    const p1 = await seedUser({ level: 5, xp: 0 });
+    const p2 = await seedUser({ level: 5, xp: 0 });
+    const duel = await seedDuel({ status: "active", player1Id: p1, player2Id: p2, xpPool: 200, player1XpBet: 100, player2XpBet: 100 });
+    await db.collection("blocked_users").doc(`block_${p1}_${p2}`).set({
+      blockerId: p1, blockedId: p2, createdAt: new Date().toISOString(),
+    });
+    const p1Before = await getUser(p1);
+
+    await expect(
+      resolveDuelAction.run(callableRequest({ duelId: duel.id, action: "raise_stake" as const, addedXp: 10 }, p1))
+    ).rejects.toThrow(/Nie możesz kontynuować/);
+
+    const duelAfter = await getDuel(duel.id);
+    expect(duelAfter?.status).toBe("active"); // unchanged -- the raise never took effect
+    const p1After = await getUser(p1);
+    expect(toTotalXp(p1After.level, p1After.xp)).toBe(toTotalXp(p1Before.level, p1Before.xp)); // not debited
+  });
+
+  it("security/perf audit round 15 -- rejects raise_stake when the OTHER participant has blocked the caller", async () => {
+    const p1 = await seedUser({ level: 5, xp: 0 });
+    const p2 = await seedUser({ level: 5, xp: 0 });
+    const duel = await seedDuel({ status: "active", player1Id: p1, player2Id: p2, xpPool: 200, player1XpBet: 100, player2XpBet: 100 });
+    await db.collection("blocked_users").doc(`block_${p2}_${p1}`).set({
+      blockerId: p2, blockedId: p1, createdAt: new Date().toISOString(),
+    });
+
+    await expect(
+      resolveDuelAction.run(callableRequest({ duelId: duel.id, action: "raise_stake" as const, addedXp: 10 }, p1))
+    ).rejects.toThrow(/Nie możesz kontynuować/);
+  });
+
   it("decline_invite refunds player1's stake and completes the duel", async () => {
     const p1 = await seedUser({ level: 1, xp: 0 }); // already debited when the duel was created
     const p2 = await seedUser();
