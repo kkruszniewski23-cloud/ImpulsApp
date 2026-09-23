@@ -1659,6 +1659,14 @@ export default function App() {
   // Handle updating user profile picture / avatar
   const handleUpdateAvatar = useCallback(async (avatarUrl: string) => {
     if (!user) return;
+    // HIGH fix (security/perf audit round 15): the success toast used to
+    // sit AFTER the try/catch, so it fired unconditionally regardless of
+    // whether updateDoc actually succeeded -- a failed sync (permission-
+    // denied after an offline queue replay, a network drop) told the user
+    // "successfully updated" anyway, with no rollback of the already-
+    // applied local state/localStorage, and the change silently reverted
+    // on the next full reload from Firestore.
+    const previousUser = user;
     const updatedUser = {
       ...user,
       avatarUrl,
@@ -1677,11 +1685,17 @@ export default function App() {
           photoUrl: avatarUrl,
           updatedAt: new Date().toISOString()
         });
+        triggerAlert("Pomyślnie zaktualizowano zdjęcie profilowe! 📸");
       } catch (err) {
-        console.error("Failed to sync avatarUrl to Firestore:", err);
+        handleFirestoreError(err, OperationType.UPDATE, `users/${auth.currentUser.uid}`);
+        setUser(previousUser);
+        localStorage.setItem("dc_user", JSON.stringify(previousUser));
+        localStorage.setItem("dc_onboarded_user_v2", JSON.stringify(previousUser));
+        triggerAlert(describeWriteFailure(err, "❌ Nie udało się zaktualizować zdjęcia profilowego. Spróbuj ponownie."));
       }
+    } else {
+      triggerAlert("Pomyślnie zaktualizowano zdjęcie profilowe! 📸");
     }
-    triggerAlert("Pomyślnie zaktualizowano zdjęcie profilowe! 📸");
   }, [user, triggerAlert]);
 
   // Handle challenge difficulty updates during runtime
