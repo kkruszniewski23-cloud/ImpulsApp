@@ -70,7 +70,7 @@ interface CommunityProps {
   stats: UserStats;
   allRegisteredUsers?: { id?: string; name: string; nickname: string; level: number; category: string; friends?: string[]; avatarUrl?: string; premiumPlan?: string; isPremium?: boolean }[];
   onReactToPost?: (postId: string, reactionType: string, authorId: string) => void;
-  onAddComment: (postId: string, commentText: string) => void;
+  onAddComment: (postId: string, commentText: string) => Promise<boolean>;
   onAddPost: (content: string, category: string, visibility: "private" | "friends" | "public") => void;
   onOpenNotifications: (text: string) => void;
   onViewUserProfile?: (name: string) => void;
@@ -109,7 +109,7 @@ interface CommentSectionProps {
   setActivePostCommentsId: (id: string | null) => void;
   newCommentTexts: { [postId: string]: string };
   setNewCommentTexts: React.Dispatch<React.SetStateAction<{ [postId: string]: string }>>;
-  onAddComment: (postId: string, commentText: string) => void;
+  onAddComment: (postId: string, commentText: string) => Promise<boolean>;
   onOpenNotifications: (text: string) => void;
   onViewUserProfile?: (name: string) => void;
   allRegisteredUsers?: { id?: string; name: string; nickname: string; level: number; category: string; friends?: string[]; avatarUrl?: string; premiumPlan?: string; isPremium?: boolean }[];
@@ -135,18 +135,35 @@ const CommentSection = ({
   // still be visible (authored by someone else) while their comment on it
   // shouldn't be.
   const visibleComments = post.comments.filter(c => !c.authorId || !blockedUserIds.includes(c.authorId));
+  // MEDIUM fix (security/perf audit round 15): this form had no guard
+  // against a double submit -- the input is cleared synchronously right
+  // after calling onAddComment (for instant feedback), but that only
+  // schedules a re-render; a second submit event firing before React
+  // actually re-renders (a fast double-tap, Enter-key repeat, or a busy UI
+  // thread on a low-end device) still read the same, not-yet-cleared
+  // currentCommentValue and could fire onAddComment twice with the same
+  // text, posting two identical comments.
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleSubmitComment = (e: React.FormEvent) => {
+  const handleSubmitComment = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     if (currentCommentValue.trim()) {
       feedback.light();
       feedback.playNotify();
-      onAddComment(post.id, currentCommentValue);
+      setIsSubmitting(true);
       setNewCommentTexts(prev => ({
         ...prev,
         [post.id]: ""
       }));
-      onOpenNotifications("Komentarz dodany!");
+      try {
+        const success = await onAddComment(post.id, currentCommentValue);
+        if (success) {
+          onOpenNotifications("Komentarz dodany!");
+        }
+      } finally {
+        setIsSubmitting(false);
+      }
     }
   };
 
@@ -230,7 +247,8 @@ const CommentSection = ({
             <button
               id={`submit-comment-${post.id}`}
               type="submit"
-              className="bg-indigo-600 hover:bg-indigo-500 text-white px-3.5 py-2 rounded-lg flex items-center justify-center cursor-pointer transition-colors"
+              disabled={isSubmitting}
+              className="bg-indigo-600 hover:bg-indigo-500 text-white px-3.5 py-2 rounded-lg flex items-center justify-center cursor-pointer transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
             >
               <Send className="w-3.5 h-3.5" />
             </button>

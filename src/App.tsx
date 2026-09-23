@@ -3753,7 +3753,11 @@ export default function App() {
     }
   }, [user, feedPosts, triggerAlert]);
 
-  const handleAddComment = useCallback(async (postId: string, commentText: string) => {
+  // MEDIUM fix (security/perf audit round 15): returns whether the comment
+  // was actually persisted (Promise<boolean> instead of void) so
+  // Community.tsx's CommentSection can guard its submit button against a
+  // double submit -- see that component's own comment.
+  const handleAddComment = useCallback(async (postId: string, commentText: string): Promise<boolean> => {
     // 1. Generate local comment object for instantaneous responsive feedback
     const timestampStr = new Date().toISOString();
     const newCommentLocal = {
@@ -3785,7 +3789,7 @@ export default function App() {
 
     if (postId.startsWith("local_post_") || !auth.currentUser) {
       // Local mock or unsynced guest comment, skip Firestore write but keep local presentation
-      return;
+      return true;
     }
 
     const postRef = doc(db, "posts", postId);
@@ -3843,7 +3847,7 @@ export default function App() {
         setFeedPosts(prev => prev.map(post => (post.id === postId ? previousPost : post)));
       }
       triggerAlert(describeWriteFailure(err, "❌ Nie udało się zapisać komentarza. Spróbuj ponownie."));
-      return;
+      return false;
     }
 
     // MEDIUM fix (independent audit round 8): this used to run inside the
@@ -3886,6 +3890,7 @@ export default function App() {
     } catch (notifErr) {
       console.error("Failed to send comment notification (comment itself was already saved):", notifErr);
     }
+    return true;
   }, [user, feedPosts, createNotification, triggerAlert]);
 
   // Creates a post doc while also stamping rate_limits/{uid}.lastPostAt in
