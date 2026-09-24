@@ -70,10 +70,12 @@ export const WalkthroughProvider: React.FC<{ children: React.ReactNode }> = ({ c
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (!user || isCompletedRef.current) return;
+      let profileExists = false;
       let alreadyCompletedRemotely = false;
       try {
         const snap = await getDoc(doc(db, "users", user.uid));
-        alreadyCompletedRemotely = snap.exists() && snap.data()?.walkthroughCompleted === true;
+        profileExists = snap.exists();
+        alreadyCompletedRemotely = profileExists && snap.data()?.walkthroughCompleted === true;
       } catch (err) {
         console.error("Failed to check walkthrough completion status from Firestore:", err);
       }
@@ -82,8 +84,24 @@ export const WalkthroughProvider: React.FC<{ children: React.ReactNode }> = ({ c
         localStorage.setItem("impuls_walkthrough_completed", "true");
         return;
       }
-      // Not completed anywhere we can tell -- auto-start after a short
-      // delay to let the main screen load, same as before this fix.
+      // Bug found live-testing registration: Firebase Auth fires this
+      // listener the instant createUserWithEmailAndPassword resolves in
+      // App.tsx's registerUserInFirebase -- well before that function's own
+      // nickname reservation, claimTrialStartDate call and users/{uid}
+      // writes finish (each a network round trip). On a slow connection
+      // this unconditional 1500ms timer used to fire while the app was
+      // still showing "Tworzenie konta..." on the OTP screen, and since
+      // WalkthroughOverlay mounts unconditionally at the app root with an
+      // opaque pointer-events-auto backdrop, it hijacked that screen (no
+      // bottom nav exists yet to spotlight, so it fell back to a floating
+      // tooltip blocking the whole form). A brand-new account has no
+      // users/{uid} doc yet at this exact moment; a genuinely returning
+      // user always does -- gating on profileExists lets this effect stay a
+      // fallback for "returning user, no local completion flag" while
+      // leaving the fresh-signup tour to App.tsx's own explicit
+      // startWalkthrough() calls, which already run only once the main
+      // screen is actually showing.
+      if (!profileExists) return;
       setTimeout(() => {
         if (!isCompletedRef.current) setIsActive(true);
       }, 1500);
