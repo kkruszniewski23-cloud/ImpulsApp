@@ -40,7 +40,16 @@ const ADMIN_UID = "GuPt0JwGrvVRntj5gVAVDcKQZgP2";
 // ceiling for every onCall handler in this project; onSchedule functions
 // (one deliberate invocation per run) and revenueCatWebhook (its own,
 // smaller external-traffic ceiling) are exempt.
-export const MAX_CALL_INSTANCES = 300;
+// Production deploy finding (2026-09-24): 300 exceeded this project's
+// default Cloud Run regional CPU quota (200 vCPU in us-central1) on its
+// own -- every onCall function declaring maxInstances: 300 at the default
+// 1 vCPU/instance was rejected outright ("Max instances must be set to 200
+// or fewer to set the requested total CPU", CpuAllocPerProjectRegion
+// requested 300 vCPU > allowed 200 vCPU), blocking deployment entirely.
+// Lowered well under that ceiling; still generous for this app's realistic
+// early traffic. Raise again only alongside an approved Cloud Run CPU quota
+// increase for this project/region.
+export const MAX_CALL_INSTANCES = 80;
 
 // Security/perf audit (2026-09-18, round 13): the shared MAX_CALL_INSTANCES
 // above assumes every onCall handler costs roughly the same per invocation --
