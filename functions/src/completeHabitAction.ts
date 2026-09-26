@@ -2,6 +2,7 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
 import { db, MAX_CALL_INSTANCES } from "./admin";
 import { applyXpDelta, getWarsawDayKey } from "./domain/xp";
+import { maxHabitsForTier } from "./domain/habits";
 
 // audit (independent review, 2026-09-07): habits/{id}.currentStreak and
 // lastCompletedAt used to be the client's own direct Firestore writes --
@@ -45,9 +46,10 @@ export const completeHabitAction = onCall({ maxInstances: MAX_CALL_INSTANCES }, 
 
   const habitRef = db.collection("habits").doc(habitId);
   const userRef = db.collection("users").doc(uid);
+  const limitRef = db.collection("rate_limits").doc(uid);
 
   const result = await db.runTransaction(async (tx) => {
-    const [habitSnap, userSnap] = await Promise.all([tx.get(habitRef), tx.get(userRef)]);
+    const [habitSnap, userSnap, limitSnap] = await Promise.all([tx.get(habitRef), tx.get(userRef), tx.get(limitRef)]);
     if (!habitSnap.exists) throw new HttpsError("not-found", "Nie znaleziono nawyku.");
     if (!userSnap.exists) throw new HttpsError("not-found", "Nie znaleziono profilu użytkownika.");
     const habit = habitSnap.data()!;
@@ -100,11 +102,21 @@ export const completeHabitAction = onCall({ maxInstances: MAX_CALL_INSTANCES }, 
       };
       tx.update(habitRef, habitUpdate);
 
-      const xpAwarded = action === "complete" ? HABIT_COMPLETE_XP : 0;
+      // Audit round 16 (CRITICAL): the "once per habit per day" guard above
+      // is per habit document -- createHabit -> complete -> delete -> repeat
+      // gave a fresh habit (and a fresh +15 XP) every loop, unlimited. XP is
+      // now capped per Warsaw day at the plan's habit limit (the most habits
+      // a user can legitimately complete in one day); the streak still
+      // advances past the cap, only the XP stops.
+      const limitData = limitSnap.data() || {};
+      const habitXpCountToday = limitData.habitXpAwardedDay === todayKey ? limitData.habitXpAwardedCount || 0 : 0;
+      const habitXpCap = maxHabitsForTier(userSnap.data()?.premiumPlan === "premium");
+      const xpAwarded = action === "complete" && habitXpCountToday < habitXpCap ? HABIT_COMPLETE_XP : 0;
       let userUpdate: ReturnType<typeof applyXpDelta> | null = null;
-      if (action === "complete") {
-        userUpdate = applyXpDelta(userSnap.data()!, HABIT_COMPLETE_XP, new Date());
+      if (xpAwarded > 0) {
+        userUpdate = applyXpDelta(userSnap.data()!, xpAwarded, new Date());
         tx.update(userRef, userUpdate);
+        tx.set(limitRef, { habitXpAwardedDay: todayKey, habitXpAwardedCount: habitXpCountToday + 1 }, { merge: true });
       }
       return { habit: habitUpdate, user: userUpdate, xpAwarded };
     }

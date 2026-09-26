@@ -1,6 +1,6 @@
 import { readFileSync } from "fs";
 import { beforeAll, afterAll, beforeEach, describe, it, expect } from "vitest";
-import { arrayUnion, increment } from "firebase/firestore";
+import { arrayUnion, increment, serverTimestamp } from "firebase/firestore";
 import {
   assertFails,
   assertSucceeds,
@@ -47,6 +47,29 @@ beforeEach(async () => {
 
 function asUser(uid: string) {
   return testEnv.authenticatedContext(uid).firestore();
+}
+// Audit round 16: rate-limited creates/updates now REQUIRE the same batch to
+// stamp rate_limits/{uid}.<field> with request.time (getAfter() in
+// passesRateLimit), exactly like every real client path does. This mirrors
+// asUser(uid).collection(c).doc(d).set/update and .collection(c).add, but
+// commits the write in one batch together with that stamp.
+function stamped(uid: string, field: string) {
+  const db = asUser(uid);
+  const commit = (write: (batch: ReturnType<typeof db.batch>) => void) => {
+    const batch = db.batch();
+    write(batch);
+    batch.set(db.collection("rate_limits").doc(uid), { [field]: serverTimestamp() }, { merge: true });
+    return batch.commit();
+  };
+  return {
+    collection: (c: string) => ({
+      add: (data: Record<string, unknown>) => commit((b) => b.set(db.collection(c).doc(), data)),
+      doc: (d: string) => ({
+        set: (data: Record<string, unknown>) => commit((b) => b.set(db.collection(c).doc(d), data)),
+        update: (data: Record<string, unknown>) => commit((b) => b.update(db.collection(c).doc(d), data)),
+      }),
+    }),
+  };
 }
 function asAnon() {
   return testEnv.unauthenticatedContext().firestore();
@@ -334,7 +357,7 @@ describe("audit C8 -- Tier 2 post update (likes/comments/reactions) had no valid
   it("allows appending exactly one comment with the caller's own authorId", async () => {
     await seedPost("post-1", { authorId: USER_A, comments: [], commentsCount: 0 });
     await assertSucceeds(
-      asUser(USER_B)
+      stamped(USER_B, "lastCommentAt")
         .collection("posts")
         .doc("post-1")
         .update({
@@ -373,7 +396,7 @@ describe("audit C8 -- Tier 2 post update (likes/comments/reactions) had no valid
   it("independent audit round 8 -- still allows a comment on a friends-only post while the caller is in the audience", async () => {
     await seedPost("post-1", { authorId: USER_A, visibility: "friends", audience: [USER_A, USER_B], comments: [], commentsCount: 0 });
     await assertSucceeds(
-      asUser(USER_B)
+      stamped(USER_B, "lastCommentAt")
         .collection("posts")
         .doc("post-1")
         .update({
@@ -398,7 +421,7 @@ describe("audit C8 -- Tier 2 post update (likes/comments/reactions) had no valid
   it("succeeds using arrayUnion()/increment() (the mechanism the client now uses)", async () => {
     await seedPost("post-1", { authorId: USER_A, comments: [], commentsCount: 0 });
     await assertSucceeds(
-      asUser(USER_B)
+      stamped(USER_B, "lastCommentAt")
         .collection("posts")
         .doc("post-1")
         .update({
@@ -411,7 +434,7 @@ describe("audit C8 -- Tier 2 post update (likes/comments/reactions) had no valid
   it("two concurrent-style arrayUnion()/increment() comments both land, unlike the old race-prone approach", async () => {
     await seedPost("post-1", { authorId: USER_A, comments: [], commentsCount: 0 });
     await assertSucceeds(
-      asUser(USER_A)
+      stamped(USER_A, "lastCommentAt")
         .collection("posts")
         .doc("post-1")
         .update({
@@ -420,7 +443,7 @@ describe("audit C8 -- Tier 2 post update (likes/comments/reactions) had no valid
         })
     );
     await assertSucceeds(
-      asUser(USER_B)
+      stamped(USER_B, "lastCommentAt")
         .collection("posts")
         .doc("post-1")
         .update({
@@ -468,7 +491,7 @@ describe("audit C8 -- Tier 2 post update (likes/comments/reactions) had no valid
       await ctx.firestore().collection("rate_limits").doc(USER_B).set({ lastCommentAt: new Date(Date.now() - 10000) });
     });
     await assertSucceeds(
-      asUser(USER_B)
+      stamped(USER_B, "lastCommentAt")
         .collection("posts")
         .doc("post-1")
         .update({
@@ -501,7 +524,7 @@ describe("audit C8 -- Tier 2 post update (likes/comments/reactions) had no valid
   it("allows appending a comment together with a commentAuthorIds arrayUnion of the caller", async () => {
     await seedPost("post-1", { authorId: USER_A, comments: [], commentsCount: 0, commentAuthorIds: [] });
     await assertSucceeds(
-      asUser(USER_B)
+      stamped(USER_B, "lastCommentAt")
         .collection("posts")
         .doc("post-1")
         .update({
@@ -543,7 +566,7 @@ describe("audit C8 -- Tier 2 post update (likes/comments/reactions) had no valid
   it("still allows commenting when the caller omits commentAuthorIds entirely (optional field)", async () => {
     await seedPost("post-1", { authorId: USER_A, comments: [], commentsCount: 0 });
     await assertSucceeds(
-      asUser(USER_B)
+      stamped(USER_B, "lastCommentAt")
         .collection("posts")
         .doc("post-1")
         .update({
@@ -653,7 +676,7 @@ describe("audit C9 -- notifications create had no sender binding", () => {
 
   it("allows creating a notification whose senderId matches the caller", async () => {
     await assertSucceeds(
-      asUser(USER_A)
+      stamped(USER_A, "lastNotificationAt")
         .collection("notifications")
         .add({
           recipientId: USER_B,
@@ -721,7 +744,7 @@ describe("audit C16 -- write-rate-limiting for notifications/posts/deletions_fee
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       await ctx.firestore().collection("rate_limits").doc(USER_A).set({ lastNotificationAt: new Date(Date.now() - 10000) });
     });
-    await assertSucceeds(asUser(USER_A).collection("notifications").add(notificationPayload()));
+    await assertSucceeds(stamped(USER_A, "lastNotificationAt").collection("notifications").add(notificationPayload()));
   });
 
   it("blocks a second post create within the 10s cooldown", async () => {
@@ -748,7 +771,7 @@ describe("audit C16 -- write-rate-limiting for notifications/posts/deletions_fee
 describe("security/perf audit round 14 -- deletions_feedback: real client shape (comments/userId) now succeeds", () => {
   it("allows the real 4-field App.tsx payload {reason, comments, userId, createdAt}", async () => {
     await assertSucceeds(
-      asUser(USER_A).collection("deletions_feedback").add({
+      stamped(USER_A, "lastDeletionFeedbackAt").collection("deletions_feedback").add({
         reason: "too hard",
         comments: "brakuje mi motywacji",
         userId: USER_A,
@@ -759,7 +782,7 @@ describe("security/perf audit round 14 -- deletions_feedback: real client shape 
 
   it("allows an empty comments string (App.tsx sends details || \"\")", async () => {
     await assertSucceeds(
-      asUser(USER_A).collection("deletions_feedback").add({
+      stamped(USER_A, "lastDeletionFeedbackAt").collection("deletions_feedback").add({
         reason: "too hard",
         comments: "",
         userId: USER_A,
@@ -905,7 +928,7 @@ describe("independent review, 2026-09-07 -- rate limiting for reports/friend_req
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       await ctx.firestore().collection("rate_limits").doc(USER_A).set({ lastReportAt: new Date(Date.now() - 10000) });
     });
-    await assertSucceeds(asUser(USER_A).collection("reports").add(reportPayload()));
+    await assertSucceeds(stamped(USER_A, "lastReportAt").collection("reports").add(reportPayload()));
   });
 
   it("rejects a report create padded with an unexpected extra field", async () => {
@@ -926,7 +949,7 @@ describe("independent review, 2026-09-07 -- rate limiting for reports/friend_req
       await ctx.firestore().collection("rate_limits").doc(USER_A).set({ lastFriendRequestAt: new Date(Date.now() - 10000) });
     });
     await assertSucceeds(
-      asUser(USER_A).collection("friend_requests").doc("req_a_to_b").set(friendRequestPayload())
+      stamped(USER_A, "lastFriendRequestAt").collection("friend_requests").doc("req_a_to_b").set(friendRequestPayload())
     );
   });
 
@@ -976,7 +999,7 @@ describe("security/perf audit round 14 -- reports: caller binding, required shap
   it("still allows a create using postId instead of reportedPostId", async () => {
     const payload = reportPayload();
     delete (payload as Record<string, unknown>).reportedPostId;
-    await assertSucceeds(asUser(USER_A).collection("reports").add({ ...payload, postId: "post-1" }));
+    await assertSucceeds(stamped(USER_A, "lastReportAt").collection("reports").add({ ...payload, postId: "post-1" }));
   });
 
   it("rejects a reason over 100 chars", async () => {
@@ -1251,7 +1274,7 @@ describe("independent audit round 7 -- blocked users can no longer comment on or
   it("still allows a comment when no block exists between the two", async () => {
     await seedPost("post-1", { authorId: USER_A, comments: [], commentsCount: 0 });
     await assertSucceeds(
-      asUser(USER_B).collection("posts").doc("post-1").update({
+      stamped(USER_B, "lastCommentAt").collection("posts").doc("post-1").update({
         commentsCount: 1,
         comments: [{ id: "c1", authorId: USER_B, authorName: "User B", content: "hi" }],
       })
@@ -1464,7 +1487,7 @@ describe("independent round-9 audit -- posts document-size caps", () => {
 
   it("still allows a create at exactly the 900,000-char mediaUrl boundary (matches completeChallenge.ts's own cap)", async () => {
     await assertSucceeds(
-      asUser(USER_A)
+      stamped(USER_A, "lastPostAt")
         .collection("posts")
         .doc("post-max-media")
         .set({
@@ -1531,7 +1554,7 @@ describe("independent round-9 audit -- posts document-size caps", () => {
       authorId: USER_A, comments: thirtyNineComments, commentsCount: 39, commentAuthorIds: [USER_A],
     });
     await assertSucceeds(
-      asUser(USER_B)
+      stamped(USER_B, "lastCommentAt")
         .collection("posts")
         .doc("post-almost-full")
         .update({
@@ -1617,7 +1640,7 @@ describe("security/perf audit round 14 (CRITICAL) -- posts create can no longer 
 
   it("still allows a normal create matching what the real client always sends (empty/zero defaults)", async () => {
     await assertSucceeds(
-      asUser(USER_A)
+      stamped(USER_A, "lastPostAt")
         .collection("posts")
         .doc("post-normal-create")
         .set({
@@ -1632,7 +1655,7 @@ describe("security/perf audit round 14 (CRITICAL) -- posts create can no longer 
 
   it("still allows a create that omits the optional engagement fields entirely", async () => {
     await assertSucceeds(
-      asUser(USER_A).collection("posts").doc("post-minimal-create").set(basePost)
+      stamped(USER_A, "lastPostAt").collection("posts").doc("post-minimal-create").set(basePost)
     );
   });
 
@@ -2217,7 +2240,7 @@ describe("audit B9/B10 -- duel status/winner/pool/logs were direct client writes
 
   it("still allows a participant to update the legacy progress sliders", async () => {
     await seedDuel("duel-1");
-    await assertSucceeds(asUser(USER_A).collection("duels").doc("duel-1").update({ player1Progress: 40 }));
+    await assertSucceeds(stamped(USER_A, "lastDuelProgressAt").collection("duels").doc("duel-1").update({ player1Progress: 40 }));
   });
 
   // Security/perf audit (2026-09-18, round 13): player1Progress/
@@ -2251,7 +2274,7 @@ describe("audit B9/B10 -- duel status/winner/pool/logs were direct client writes
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       await ctx.firestore().collection("rate_limits").doc(USER_A).set({ lastDuelProgressAt: new Date(Date.now() - 10000) });
     });
-    await assertSucceeds(asUser(USER_A).collection("duels").doc("duel-1").update({ player1Progress: 40 }));
+    await assertSucceeds(stamped(USER_A, "lastDuelProgressAt").collection("duels").doc("duel-1").update({ player1Progress: 40 }));
   });
 
   // independent review, 2026-09-07: DuelsScreen.tsx's progress slider used
@@ -2286,7 +2309,7 @@ describe("audit B9/B10 -- duel status/winner/pool/logs were direct client writes
 
   it("still allows player2 to update their own progress", async () => {
     await seedDuel("duel-1");
-    await assertSucceeds(asUser(USER_B).collection("duels").doc("duel-1").update({ player2Progress: 40 }));
+    await assertSucceeds(stamped(USER_B, "lastDuelProgressAt").collection("duels").doc("duel-1").update({ player2Progress: 40 }));
   });
 
   it("blocks a participant from deleting an active duel to dodge a loss", async () => {
@@ -3044,6 +3067,74 @@ describe("security/perf audit (2026-09-18, round 13) -- trial_starts is Admin-SD
   it("blocks a client from writing (or resetting) its own trial marker directly", async () => {
     await assertFails(
       asUser(USER_A).collection("trial_starts").doc("hash-2").set({ trialStartDate: new Date().toISOString() })
+    );
+  });
+});
+
+describe("audit round 16 -- rate limits must be stamped in the same write; dailyReviews id binding; dead likes rule", () => {
+  it("rejects a post create that simply skips the rate_limits stamp (the old bypass)", async () => {
+    await assertFails(
+      asUser(USER_A)
+        .collection("posts")
+        .doc("post-unstamped")
+        .set({ authorId: USER_A, authorName: "User A", content: "hi", visibility: "public", createdAt: new Date().toISOString() })
+    );
+  });
+
+  it("rejects an unstamped notification create even when a stale stamp exists", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("rate_limits").doc(USER_A).set({ lastNotificationAt: new Date(Date.now() - 60000) });
+    });
+    await assertFails(asUser(USER_A).collection("notifications").add(notificationPayload()));
+  });
+
+  it("rejects stamping a DIFFERENT field than the one the rule checks", async () => {
+    await assertFails(
+      stamped(USER_A, "lastNotificationAt")
+        .collection("posts")
+        .doc("post-wrong-stamp")
+        .set({ authorId: USER_A, authorName: "User A", content: "hi", visibility: "public", createdAt: new Date().toISOString() })
+    );
+  });
+
+  it("allows a dailyReviews create whose id is bound to the caller and the date", async () => {
+    await assertSucceeds(
+      asUser(USER_A)
+        .collection("dailyReviews")
+        .doc(`review-${USER_A}-2026-09-26`)
+        .set({ userId: USER_A, energyLevel: 7, submittedAt: new Date().toISOString(), date: "2026-09-26" })
+    );
+  });
+
+  it("rejects a dailyReviews create under an arbitrary id or a fake date", async () => {
+    await assertFails(
+      asUser(USER_A)
+        .collection("dailyReviews")
+        .doc("farm-1")
+        .set({ userId: USER_A, energyLevel: 7, submittedAt: new Date().toISOString(), date: "2026-09-26" })
+    );
+    await assertFails(
+      asUser(USER_A)
+        .collection("dailyReviews")
+        .doc(`review-${USER_A}-farm`)
+        .set({ userId: USER_A, energyLevel: 7, submittedAt: new Date().toISOString(), date: "farm" })
+    );
+  });
+
+  it("rejects changing a dailyReviews doc's date after create", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("dailyReviews").doc(`review-${USER_A}-2026-09-26`).set({
+        userId: USER_A, energyLevel: 7, submittedAt: new Date().toISOString(), date: "2026-09-26",
+      });
+    });
+    await assertFails(
+      asUser(USER_A).collection("dailyReviews").doc(`review-${USER_A}-2026-09-26`).update({ date: "2026-09-25" })
+    );
+  });
+
+  it("denies writes to the removed posts/{id}/likes/{uid} subcollection", async () => {
+    await assertFails(
+      asUser(USER_A).collection("posts").doc("post-1").collection("likes").doc(USER_A).set({ junk: "x".repeat(1000) })
     );
   });
 });

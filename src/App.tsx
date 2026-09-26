@@ -4402,7 +4402,9 @@ export default function App() {
         setStats(prev => ({ ...prev, ...result.user }));
         setUser(prev => prev ? { ...prev, weeklyXp: result.user!.weeklyXp, lastXpUpdateWeek: result.user!.lastXpUpdateWeek } : null);
       }
-      triggerAlert(`Nawyk "${completedHabitTitle}" zaliczony na dziś! +15 XP ⚡`);
+      triggerAlert(result.xpAwarded > 0
+        ? `Nawyk "${completedHabitTitle}" zaliczony na dziś! +${result.xpAwarded} XP ⚡`
+        : `Nawyk "${completedHabitTitle}" zaliczony na dziś! (dzienny limit XP za nawyki osiągnięty)`);
     } catch (err) {
       console.error("Error completing habit:", err);
       triggerAlert("Nie udało się zaliczyć nawyku. Spróbuj ponownie.");

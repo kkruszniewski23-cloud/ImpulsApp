@@ -57,19 +57,25 @@ export const awardRewardXp = onCall({ maxInstances: MAX_CALL_INSTANCES }, async 
     if (!reviewDate || typeof reviewDate !== "string") {
       throw new HttpsError("invalid-argument", "Brak daty podsumowania dnia.");
     }
-    // Deterministic ID matches Dashboard.tsx's handleDailyReviewSubmit,
-    // which already writes this document (`review-${uid}-${date}`) as proof
-    // of a real energy-level submission before ever calling this function.
-    // No need to separately verify reviewDate is "really today": each date
-    // maps to at most one such document, and the xpAwarded flag set below
-    // makes that document's reward claimable exactly once regardless of
-    // which date it is -- a stale doc from a past day is exactly as safe to
-    // check against as today's.
+    // Audit round 16 (CRITICAL): the client creates the dailyReviews doc
+    // itself, with any id/date it likes, so "one reward per doc" was one
+    // reward per fabricated date string -- an unlimited XP loop. Only today
+    // or yesterday (late-night / UTC-dated submissions) count, and at most
+    // one daily_review award per Warsaw day via rate_limits.
+    const todayKey = getWarsawDayKey();
+    const yesterdayKey = getWarsawDayKey(new Date(Date.now() - 24 * 60 * 60 * 1000));
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(reviewDate) || (reviewDate !== todayKey && reviewDate !== yesterdayKey)) {
+      throw new HttpsError("invalid-argument", "Nieprawidłowa data podsumowania dnia.");
+    }
     const reviewRef = db.collection("dailyReviews").doc(`review-${uid}-${reviewDate}`);
+    const reviewLimitRef = db.collection("rate_limits").doc(uid);
 
     const result = await db.runTransaction(async (tx) => {
-      const [userSnap, reviewSnap] = await Promise.all([tx.get(userRef), tx.get(reviewRef)]);
+      const [userSnap, reviewSnap, limitSnap] = await Promise.all([tx.get(userRef), tx.get(reviewRef), tx.get(reviewLimitRef)]);
       if (!userSnap.exists) throw new HttpsError("not-found", "Nie znaleziono profilu użytkownika.");
+      if (limitSnap.data()?.dailyReviewAwardedDay === todayKey) {
+        throw new HttpsError("resource-exhausted", "Nagroda za podsumowanie dnia została już dziś przyznana.");
+      }
       if (!reviewSnap.exists) {
         throw new HttpsError("failed-precondition", "Nie znaleziono podsumowania dnia dla podanej daty.");
       }
@@ -81,6 +87,7 @@ export const awardRewardXp = onCall({ maxInstances: MAX_CALL_INSTANCES }, async 
         throw new HttpsError("already-exists", "Nagroda za to podsumowanie dnia została już przyznana.");
       }
       tx.update(reviewRef, { xpAwarded: true });
+      tx.set(reviewLimitRef, { dailyReviewAwardedDay: todayKey }, { merge: true });
 
       const update = applyXpDelta(userSnap.data()!, amount, new Date());
       tx.update(userRef, update);

@@ -12,7 +12,7 @@ import Modal from "./Modal";
 import { Flame, Zap, CheckCircle2, RefreshCw, Calendar, Quote, Sparkles, BookOpen, Clock, Heart, Users, Target, Lock, Check, Upload, Film, Image as ImageIcon, Trash2, X, Moon, Brain, Plus, Crown } from "lucide-react";
 import { db, auth, OperationType, handleFirestoreError } from "../firebase";
 import { collection, query, where, doc, setDoc, onSnapshot, limit } from "firebase/firestore";
-import { getWarsawDayBoundsUtc } from "../utils/dateUtils";
+import { getWarsawDayBoundsUtc, getWarsawDayKey } from "../utils/dateUtils";
 
 interface ReflectionPanelProps {
   challenge: Challenge;
@@ -482,7 +482,7 @@ function Dashboard({
     // field change and firestore.rules would reject the whole resubmission.
     if (auth.currentUser) {
       const userId = auth.currentUser.uid;
-      const reviewDate = new Date().toISOString().split("T")[0];
+      const reviewDate = getWarsawDayKey();
       const reviewId = `review-${userId}-${reviewDate}`;
       try {
         await setDoc(doc(db, "dailyReviews", reviewId), {
