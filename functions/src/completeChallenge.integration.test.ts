@@ -24,6 +24,26 @@ async function seedUser(overrides: Record<string, unknown> = {}): Promise<string
     xp: 0,
     ...overrides,
   });
+  // Audit round 16: completeChallenge pays out from the server-only
+  // challenge_issuance record server.ts writes when it issues a challenge;
+  // mirror that for whatever challenge this test assigns.
+  const ch = overrides.currentChallenge as Record<string, unknown> | undefined;
+  if (ch && typeof ch.id === "string") {
+    await db.collection("challenge_issuance").doc(id).set({
+      day: "seeded",
+      drawCount: 1,
+      issued: {
+        [ch.id]: {
+          xp: ch.xp ?? 50,
+          requiredFocusMinutes: ch.requiredFocusMinutes ?? 0,
+          category: ch.category ?? "Ogólne",
+          title: ch.title ?? "Test",
+          createdAt: new Date().toISOString(),
+          completed: false,
+        },
+      },
+    });
+  }
   return id;
 }
 
@@ -110,10 +130,12 @@ describe("completeChallenge -- rest day is only cleared when actually used (inde
   });
 
   it("clears the rest day when it genuinely bridged a missed day", async () => {
-    const threeDaysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString();
+    // Audit round 16: one rest day covers exactly ONE missed day (it used to
+    // bridge a gap of any length), so the gap here is a single day.
+    const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
     const uid = await seedUser({
       streak: 5,
-      lastCompletedAt: threeDaysAgo, // a real gap -- would normally reset the streak
+      lastCompletedAt: twoDaysAgo, // a real gap -- would normally reset the streak
       isRestDayActive: true,
       restDayDate: new Date().toISOString(),
       availableRestDays: 1,
@@ -125,6 +147,68 @@ describe("completeChallenge -- rest day is only cleared when actually used (inde
     const after = (await db.collection("users").doc(uid).get()).data()!;
     expect(after.streak).toBe(6); // preserved by the rest day, not reset to 1
     expect(after.isRestDayActive).toBe(false); // genuinely consumed this time
+  });
+
+  it("audit round 16: does NOT let one rest day bridge a multi-day gap", async () => {
+    const fourDaysAgo = new Date(Date.now() - 4 * 24 * 60 * 60 * 1000).toISOString();
+    const uid = await seedUser({
+      streak: 5,
+      lastCompletedAt: fourDaysAgo,
+      isRestDayActive: true,
+      restDayDate: new Date().toISOString(),
+      availableRestDays: 1,
+      currentChallenge: { id: "ch-1", title: "Test", xp: 50, category: "Ogólne", completed: false },
+    });
+    await completeChallenge.run(callableRequest({ challengeId: "ch-1" }, uid));
+    const after = (await db.collection("users").doc(uid).get()).data()!;
+    expect(after.streak).toBe(1);
+  });
+});
+
+describe("completeChallenge -- audit round 16: payout comes from the server-only issuance record", () => {
+  it("ignores a client-zeroed requiredFocusMinutes and forged xp/category", async () => {
+    const uid = await seedUser({
+      currentChallenge: { id: "ch-1", title: "Test", xp: 50, category: "Ogólne", completed: false, requiredFocusMinutes: 30 },
+    });
+    // The client rewrites its own currentChallenge after the draw.
+    await db.collection("users").doc(uid).update({
+      currentChallenge: { id: "ch-1", title: "x".repeat(5000), xp: 150, category: "Ciało", completed: false, requiredFocusMinutes: 0 },
+    });
+    await expect(completeChallenge.run(callableRequest({ challengeId: "ch-1" }, uid))).rejects.toMatchObject({
+      code: "failed-precondition",
+    });
+  });
+
+  it("rejects a fabricated challenge id that was never issued", async () => {
+    const uid = await seedUser({
+      currentChallenge: { id: "ch-1", title: "Test", xp: 50, category: "Ogólne", completed: false },
+    });
+    await db.collection("users").doc(uid).update({
+      currentChallenge: { id: "forged", title: "Forged", xp: 150, category: "Ogólne", completed: false },
+    });
+    await expect(completeChallenge.run(callableRequest({ challengeId: "forged" }, uid))).rejects.toMatchObject({
+      code: "failed-precondition",
+    });
+  });
+
+  it("cannot re-complete the same issued challenge by flipping currentChallenge.completed back", async () => {
+    const uid = await seedUser({
+      currentChallenge: { id: "ch-1", title: "Test", xp: 50, category: "Ogólne", completed: false },
+    });
+    await completeChallenge.run(callableRequest({ challengeId: "ch-1" }, uid));
+    await db.collection("users").doc(uid).update({ "currentChallenge.completed": false });
+    await expect(completeChallenge.run(callableRequest({ challengeId: "ch-1" }, uid))).rejects.toMatchObject({
+      code: "already-exists",
+    });
+  });
+
+  it("rejects external (non-Firebase-Storage) media URLs", async () => {
+    const uid = await seedUser({
+      currentChallenge: { id: "ch-1", title: "Test", xp: 50, category: "Ogólne", completed: false },
+    });
+    await expect(
+      completeChallenge.run(callableRequest({ challengeId: "ch-1", mediaUrl: "https://evil.example/pixel.png" }, uid))
+    ).rejects.toMatchObject({ code: "invalid-argument" });
   });
 });
 

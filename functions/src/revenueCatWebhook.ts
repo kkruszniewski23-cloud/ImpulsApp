@@ -64,6 +64,23 @@ export const revenueCatWebhook = onRequest(
     }
 
     const event = req.body?.event;
+    // HIGH fix (audit round 16): TRANSFER events carry no app_user_id --
+    // they list transferred_from / transferred_to instead -- so they fell
+    // into the "missing app_user_id" branch below and were dropped. That is
+    // exactly the event "Restore purchases" on a new account (or a
+    // reinstall with a fresh Firebase uid) produces: the new account never
+    // became premium server-side (every limit/bonus stayed free), while the
+    // old account kept premium it no longer owned.
+    if (event?.type === "TRANSFER") {
+      try {
+        const outcome = await applyTransfer(event);
+        res.status(outcome === "unknown-user" ? 503 : 200).send(outcome === "unknown-user" ? "retry: user profile not yet created" : `ok: transfer ${outcome}`);
+      } catch (error) {
+        logger.error("RevenueCat webhook: error processing TRANSFER:", error);
+        res.status(500).send("internal error");
+      }
+      return;
+    }
     if (!event || typeof event.app_user_id !== "string" || !event.app_user_id) {
       logger.warn("RevenueCat webhook: payload missing event.app_user_id.", { body: req.body });
       res.status(200).send("ignored: missing app_user_id");
@@ -274,3 +291,68 @@ export const revenueCatWebhook = onRequest(
     }
   }
 );
+
+// Firebase uids only -- RevenueCat also lists anonymous ids
+// ("$RCAnonymousID:...") that have no users/ document by design.
+function transferIds(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((v): v is string => typeof v === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(v)).slice(0, 10);
+}
+
+async function applyTransfer(event: Record<string, any>): Promise<"ok" | "duplicate" | "unknown-user" | "noop"> {
+  const toIds = transferIds(event.transferred_to);
+  const fromIds = transferIds(event.transferred_from).filter((id) => !toIds.includes(id));
+  if (toIds.length === 0 && fromIds.length === 0) return "noop";
+
+  const eventId: string | undefined = typeof event.id === "string" ? event.id : undefined;
+  const eventRef = eventId ? db.collection("revenuecat_processed_events").doc(eventId) : null;
+  const eventTimestampMs: number | undefined =
+    typeof event.event_timestamp_ms === "number" ? event.event_timestamp_ms : undefined;
+
+  return db.runTransaction(async (tx) => {
+    if (eventRef && (await tx.get(eventRef)).exists) return "duplicate" as const;
+
+    // All reads first (Firestore transactions), then all writes.
+    const load = async (uid: string, granting: boolean) => {
+      const ref = db.collection("users").doc(uid);
+      const snap = await tx.get(ref);
+      if (!snap.exists) return null;
+      const u = snap.data()!;
+      const lastAppliedMs = typeof u.lastRevenueCatEventAtMs === "number" ? u.lastRevenueCatEventAtMs : 0;
+      if (eventTimestampMs !== undefined && lastAppliedMs > 0 && eventTimestampMs <= lastAppliedMs) return null;
+      const habits = (await tx.get(db.collection("habits").where("userId", "==", uid).limit(50))).docs.map((d) => ({
+        id: d.id,
+        createdAt: typeof d.data().createdAt === "string" ? d.data().createdAt : "",
+        active: d.data().active !== false,
+      }));
+      return { ref, habitChanges: computeActiveStateChanges(habits, granting) };
+    };
+    const grants = await Promise.all(toIds.map((id) => load(id, true)));
+    const revokes = await Promise.all(fromIds.map((id) => load(id, false)));
+
+    // A receiving account whose profile doesn't exist yet: ask RevenueCat to
+    // retry (same reasoning as the "unknown-user" branch of the main path).
+    if (toIds.length > 0 && grants.every((g) => g === null)) {
+      const anyExists = await Promise.all(toIds.map(async (id) => (await tx.get(db.collection("users").doc(id))).exists));
+      if (!anyExists.some(Boolean)) return "unknown-user" as const;
+    }
+
+    const nowIso = new Date().toISOString();
+    const trackingUpdate = eventTimestampMs !== undefined ? { lastRevenueCatEventAtMs: eventTimestampMs } : {};
+    for (const g of grants) {
+      if (!g) continue;
+      // TRANSFER carries no product/expiry; the next RENEWAL/EXPIRATION for
+      // this app_user_id fills those in.
+      tx.update(g.ref, { premiumPlan: "premium", paymentPlan: "premium", subscriptionCancelled: false, updatedAt: nowIso, ...trackingUpdate });
+      for (const c of g.habitChanges) tx.update(db.collection("habits").doc(c.id), { active: c.active });
+    }
+    for (const r of revokes) {
+      if (!r) continue;
+      tx.update(r.ref, { premiumPlan: "free", paymentPlan: "none", subscriptionCancelled: false, subscriptionEndDate: null, updatedAt: nowIso, ...trackingUpdate });
+      for (const c of r.habitChanges) tx.update(db.collection("habits").doc(c.id), { active: c.active });
+    }
+    if (eventRef) tx.set(eventRef, { processedAt: nowIso, eventType: "TRANSFER", transferredTo: toIds, transferredFrom: fromIds });
+    logger.info(`RevenueCat webhook: TRANSFER applied (to: ${toIds.join(",")}; from: ${fromIds.join(",")}).`);
+    return "ok" as const;
+  });
+}

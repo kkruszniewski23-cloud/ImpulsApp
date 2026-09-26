@@ -195,3 +195,35 @@ describe("revenueCatWebhook -- unknown-user outcome must be retryable, not silen
     expect(result.status).toBeGreaterThanOrEqual(500);
   });
 });
+
+describe("audit round 16 -- TRANSFER (restore purchases onto another account)", () => {
+  it("grants premium to transferred_to and revokes it from transferred_from", async () => {
+    const oldUid = await seedUser({ premiumPlan: "premium", paymentPlan: "monthly" });
+    const newUid = await seedUser();
+    const result = await fireWebhook({
+      event: {
+        id: freshId("evt-transfer"),
+        type: "TRANSFER",
+        event_timestamp_ms: Date.now(),
+        transferred_from: [oldUid],
+        transferred_to: [newUid],
+      },
+    });
+    expect(result.status).toBe(200);
+    expect((await db.collection("users").doc(newUid).get()).data()?.premiumPlan).toBe("premium");
+    expect((await db.collection("users").doc(oldUid).get()).data()?.premiumPlan).toBe("free");
+  });
+
+  it("ignores RevenueCat anonymous ids and asks for a retry when no receiving profile exists yet", async () => {
+    const result = await fireWebhook({
+      event: {
+        id: freshId("evt-transfer"),
+        type: "TRANSFER",
+        event_timestamp_ms: Date.now(),
+        transferred_from: ["$RCAnonymousID:abc"],
+        transferred_to: [freshId("not-created-yet")],
+      },
+    });
+    expect(result.status).toBe(503);
+  });
+});

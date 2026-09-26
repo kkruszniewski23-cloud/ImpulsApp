@@ -1518,6 +1518,13 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Audit round 16: server-only record of the challenges server.ts issued
+    // (xp / requiredFocusMinutes / category / title) -- completeChallenge.ts
+    // pays out from here, never from the client-writable currentChallenge.
+    match /challenge_issuance/{uid} {
+      allow read, write: if false;
+    }
+
     // O. Rate limit markers (audit C16). One doc per user; each field is a
     // timestamp checked by passesRateLimit() above and written as
     // serverTimestamp() by the client alongside the create it's gating

@@ -3138,3 +3138,12 @@ describe("audit round 16 -- rate limits must be stamped in the same write; daily
     );
   });
 });
+
+describe("audit round 16 -- challenge_issuance is server-only", () => {
+  it("denies the owner reading or writing their own issuance record", async () => {
+    await assertFails(asUser(USER_A).collection("challenge_issuance").doc(USER_A).get());
+    await assertFails(
+      asUser(USER_A).collection("challenge_issuance").doc(USER_A).set({ issued: { x: { xp: 150, requiredFocusMinutes: 0 } } })
+    );
+  });
+});

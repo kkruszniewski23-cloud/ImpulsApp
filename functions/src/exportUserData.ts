@@ -114,6 +114,7 @@ export const exportUserData = onCall({ memory: "512MiB", timeoutSeconds: 120, ma
     reactedElsewhereSnap,
     reportsFiledSnap,
     trialStartSnap,
+    challengeIssuanceSnap,
   ] = await Promise.all([
     db.collection("users").doc(uid).get(),
     db.collection("users").doc(uid).collection("private").doc("pii").get(),
@@ -209,6 +210,8 @@ export const exportUserData = onCall({ memory: "512MiB", timeoutSeconds: 120, ma
     // capped either.
     db.collection("reports").where("reportedBy", "==", uid).get(),
     trialStartsEmailKey ? db.collection("trial_starts").doc(trialStartsEmailKey).get() : Promise.resolve(null),
+    // Audit round 16: server.ts's record of the challenges issued to this user.
+    db.collection("challenge_issuance").doc(uid).get(),
   ]);
 
   // A duel the user's on either side of should appear once, not duplicated
@@ -282,5 +285,6 @@ export const exportUserData = onCall({ memory: "512MiB", timeoutSeconds: 120, ma
     reactionsOnOtherPosts,
     reportsFiled: mapDocs(reportsFiledSnap),
     trialStart: trialStartSnap ? mapDoc(trialStartSnap) : null,
+    challengeIssuance: mapDoc(challengeIssuanceSnap),
   };
 });

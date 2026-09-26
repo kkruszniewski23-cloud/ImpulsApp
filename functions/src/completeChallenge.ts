@@ -44,6 +44,39 @@ interface CompleteChallengeRequest {
  * also legitimately write them and haven't been migrated yet -- migrating
  * those, and duel XP (which shares handleAwardXp), is Milestone D.
  */
+// Transition window for challenges drawn before challenge_issuance existed
+// (only for accounts that have no issuance record at all yet).
+const LEGACY_UNISSUED_CUTOFF_MS = Date.parse("2026-10-05T00:00:00Z");
+
+interface IssuedChallenge {
+  xp: number;
+  requiredFocusMinutes: number;
+  category: string;
+  title: string;
+}
+
+function sanitizeIssued(src: Record<string, unknown>): IssuedChallenge {
+  const num = (v: unknown, fallback: number, max: number) =>
+    typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.min(max, v)) : fallback;
+  return {
+    xp: num(src.xp, 50, 150),
+    requiredFocusMinutes: num(src.requiredFocusMinutes, 0, 240),
+    category: typeof src.category === "string" && src.category.trim() ? src.category.trim().slice(0, 50) : "Ogólne",
+    title: typeof src.title === "string" && src.title.trim() ? src.title.trim().slice(0, 200) : "Wyzwanie dnia",
+  };
+}
+
+// Audit round 16: any https:// URL used to be accepted as post media --
+// an arbitrary external image (tracking pixel, offensive content hosted
+// elsewhere) rendered in everyone's feed. Only Firebase Storage URLs now.
+function isFirebaseStorageUrl(value: string): boolean {
+  try {
+    return new URL(value).hostname === "firebasestorage.googleapis.com";
+  } catch {
+    return false;
+  }
+}
+
 export const completeChallenge = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) {
@@ -70,7 +103,7 @@ export const completeChallenge = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
       typeof data.mediaUrl === "string" &&
       data.mediaUrl.length > 0 &&
       data.mediaUrl.length <= MAX_MEDIA_URL_LENGTH &&
-      (/^data:(image|video)\//.test(data.mediaUrl) || data.mediaUrl.startsWith("https://"));
+      (/^data:(image|video)\//.test(data.mediaUrl) || isFirebaseStorageUrl(data.mediaUrl));
     if (!isPlausibleMediaUrl) {
       throw new HttpsError("invalid-argument", "Nieprawidłowy format lub zbyt duży rozmiar załączonych mediów.");
     }
@@ -144,13 +177,26 @@ export const completeChallenge = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
   // case to a fixed amount per day instead of leaving call frequency
   // unlimited) rather than building a full server-side challenge catalog,
   // which is a larger, separate change.
-  const MAX_CHALLENGE_COMPLETIONS_PER_DAY = 10;
+  // Audit round 16: the app only ever lets a user complete ONE challenge a
+  // day (App.tsx blocks picking another drawn challenge once one is done);
+  // 2 leaves room for a challenge drawn before midnight and completed after
+  // it, followed by that new day's own challenge.
+  const MAX_CHALLENGE_COMPLETIONS_PER_DAY = 2;
   const limitRef = db.collection("rate_limits").doc(uid);
+  // HIGH fix (audit round 16): currentChallenge is client-writable, so the
+  // reward inputs read from it could be forged -- requiredFocusMinutes set
+  // to 0 skipped the focus-lock requirement, xp was only clamped to 150, the
+  // category picked which attribute got the XP, the title (unbounded) was
+  // copied into a public post, and an entirely fabricated challenge could be
+  // "completed". server.ts's /api/challenge/generate now records every
+  // challenge it issues in challenge_issuance/{uid} (firestore.rules: no
+  // client access at all); those issued values are what count here.
+  const issuanceRef = db.collection("challenge_issuance").doc(uid);
 
   const trialActive = await isTrialActiveForEmail(request.auth?.token?.email);
 
   const result = await db.runTransaction(async (tx) => {
-    const [userSnap, limitSnap] = await Promise.all([tx.get(userRef), tx.get(limitRef)]);
+    const [userSnap, limitSnap, issuanceSnap] = await Promise.all([tx.get(userRef), tx.get(limitRef), tx.get(issuanceRef)]);
     if (!userSnap.exists) {
       throw new HttpsError("not-found", "Nie znaleziono profilu użytkownika.");
     }
@@ -165,6 +211,24 @@ export const completeChallenge = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
     }
     if (currentChallenge.completed) {
       throw new HttpsError("already-exists", "To wyzwanie zostało już ukończone.");
+    }
+
+    const issued = issuanceSnap.data()?.issued?.[challengeId];
+    let authoritative: IssuedChallenge;
+    if (issued && typeof issued === "object") {
+      if (issued.completed === true) {
+        throw new HttpsError("already-exists", "To wyzwanie zostało już ukończone.");
+      }
+      authoritative = sanitizeIssued(issued);
+    } else if (!issuanceSnap.exists && Date.now() < LEGACY_UNISSUED_CUTOFF_MS) {
+      // Challenges generated before this record existed: accepted (with the
+      // old clamps) only for a short transition window.
+      authoritative = sanitizeIssued(currentChallenge);
+    } else {
+      throw new HttpsError(
+        "failed-precondition",
+        "Nie znaleziono tego wyzwania w rejestrze wydanych wyzwań. Wylosuj nowe wyzwanie i spróbuj ponownie."
+      );
     }
 
     const limitData = limitSnap.data() || {};
@@ -182,7 +246,7 @@ export const completeChallenge = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
     // written by endFocusSession, from real elapsed server time -- never
     // client-supplied -- so this check can't be satisfied by anything but a
     // genuinely completed Forest-lock session.
-    const requiredFocusMinutes = currentChallenge.requiredFocusMinutes || 0;
+    const requiredFocusMinutes = authoritative.requiredFocusMinutes;
     if (requiredFocusMinutes > 0) {
       const spentFocusMinutes = currentChallenge.focusMinutesSpent || 0;
       if (spentFocusMinutes < requiredFocusMinutes) {
@@ -232,7 +296,7 @@ export const completeChallenge = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
     // genuine challenge could ever have carried, regardless of what the
     // client's own document actually contains.
     const MAX_CHALLENGE_BASE_XP = 150;
-    const rawChallengeXp = typeof currentChallenge.xp === "number" ? currentChallenge.xp : 50;
+    const rawChallengeXp = authoritative.xp;
     const cappedChallengeXp = Math.max(0, Math.min(MAX_CHALLENGE_BASE_XP, rawChallengeXp));
     let baseXP = cappedChallengeXp * challengeMultiplier;
     if (isPremium) {
@@ -244,7 +308,7 @@ export const completeChallenge = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
     const mainXp = applyMainXp(u.xp || 0, u.level || 1, totalAwardedXP);
 
     // 3. Attribute XP (Ciało/Umysł/Praca).
-    const attribute = mapCategoryToAttribute(currentChallenge.category || "Ogólne");
+    const attribute = mapCategoryToAttribute(authoritative.category);
     const totals = {
       Ciało: u.totalBodyXp ?? u.bodyXp ?? 0,
       Umysł: u.totalMindXp ?? u.mindXp ?? 0,
@@ -277,6 +341,10 @@ export const completeChallenge = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
     // matches what was actually awarded, regardless of what was there before.
     const completedChallenge = {
       ...currentChallenge,
+      title: authoritative.title,
+      category: authoritative.category,
+      xp: authoritative.xp,
+      requiredFocusMinutes: authoritative.requiredFocusMinutes,
       completed: true,
       completedAt: nowIso,
       isGolden: isGoldenToday,
@@ -337,8 +405,8 @@ export const completeChallenge = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
       authorName: u.name || "Użytkownik",
       authorNickname: nickname,
       authorLevel: mainXp.level,
-      content: `${nickname} właśnie wykonał swoje zadanie! "${currentChallenge.title}"`,
-      category: currentChallenge.category || "Ogólne",
+      content: `${nickname} właśnie wykonał swoje zadanie! "${authoritative.title}"`,
+      category: authoritative.category,
       likes: 0,
       commentsCount: 0,
       comments: [],
@@ -350,6 +418,9 @@ export const completeChallenge = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
       ...(data.mediaUrl ? { mediaUrl: data.mediaUrl, mediaType: data.mediaType || "image" } : {}),
     };
     tx.set(postRef, post);
+    if (issuanceSnap.exists) {
+      tx.set(issuanceRef, { issued: { [challengeId]: { completed: true, completedAt: nowIso } } }, { merge: true });
+    }
 
     // audit (independent review, 4th audit round): completion history used
     // to exist only as a client-side localStorage array (App.tsx's

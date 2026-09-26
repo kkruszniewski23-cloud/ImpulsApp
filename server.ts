@@ -553,7 +553,7 @@ Zwróć odpowiedź w ścisłym formacie JSON zgodnym ze strukturą.`;
     }
     const generated = JSON.parse(responseText.trim());
     const challenge = {
-      id: `challenge-${Date.now()}`,
+      id: `challenge-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`,
       title: generated.title,
       description: generated.description,
       quote: generated.quote,
@@ -607,15 +607,43 @@ Zwróć odpowiedź w ścisłym formacie JSON zgodnym ze strukturą.`;
       return res.status(503).json({ error: "Usługa jest chwilowo niedostępna." });
     }
     const userRef = firestoreForWrite.collection("users").doc(req.uid!);
+    // Audit round 16 (HIGH): challenge_issuance/{uid} is the server-only
+    // record of what was actually issued (firestore.rules deny all client
+    // access). completeChallenge.ts takes xp/requiredFocusMinutes/category/
+    // title from here instead of the client-writable currentChallenge, and
+    // the daily draw count lives here too -- drawnChallengesThisDay is a
+    // client-writable field the client itself resets to [] every new day,
+    // so it could equally be reset at will to draw (and bill Gemini)
+    // without limit.
+    const issuanceRef = firestoreForWrite.collection("challenge_issuance").doc(req.uid!);
     try {
       await firestoreForWrite.runTransaction(async (tx) => {
-        const userSnap = await tx.get(userRef);
+        const [userSnap, issuanceSnap] = await Promise.all([tx.get(userRef), tx.get(issuanceRef)]);
         if (!userSnap.exists) {
           throw USER_PROFILE_NOT_FOUND;
         }
-        if (countDrawnToday(userSnap.data()) >= MAX_DAILY_CHALLENGE_DRAWS) {
+        const issuance = issuanceSnap.data() || {};
+        const issuedDrawsToday = issuance.day === todayKey && typeof issuance.drawCount === "number" ? issuance.drawCount : 0;
+        if (countDrawnToday(userSnap.data()) >= MAX_DAILY_CHALLENGE_DRAWS || issuedDrawsToday >= MAX_DAILY_CHALLENGE_DRAWS) {
           throw DAILY_DRAW_LIMIT_EXCEEDED;
         }
+        // Keep only recent entries (a challenge drawn late yesterday can
+        // still be completed just after midnight) so the doc stays small.
+        const cutoffMs = Date.now() - 2 * 24 * 60 * 60 * 1000;
+        const previous = (issuance.issued && typeof issuance.issued === "object" ? issuance.issued : {}) as Record<string, { createdAt?: string }>;
+        const issued: Record<string, unknown> = {};
+        for (const [id, entry] of Object.entries(previous)) {
+          if (entry && typeof entry.createdAt === "string" && new Date(entry.createdAt).getTime() >= cutoffMs) issued[id] = entry;
+        }
+        issued[challenge.id] = {
+          xp: challenge.xp,
+          requiredFocusMinutes: Math.max(0, Math.min(240, Number(challenge.requiredFocusMinutes) || 0)),
+          category: String(challenge.category).slice(0, 50),
+          title: String(challenge.title ?? "").slice(0, 200),
+          createdAt: challenge.createdAt,
+          completed: false,
+        };
+        tx.set(issuanceRef, { day: todayKey, drawCount: issuedDrawsToday + 1, issued });
         tx.update(userRef, {
           currentChallenge: challenge,
           drawnChallengesThisDay: FieldValue.arrayUnion(challenge),

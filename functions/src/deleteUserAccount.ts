@@ -379,6 +379,7 @@ export const deleteUserAccount = onCall({ memory: "512MiB", timeoutSeconds: 120,
     await db.collection("users").doc(uid).collection("private").doc("badgeProgress").delete();
     await db.collection("users").doc(uid).collection("private").doc("pii").delete();
     await db.collection("rate_limits").doc(uid).delete();
+    await db.collection("challenge_issuance").doc(uid).delete();
     await db.collection("users").doc(uid).delete();
 
     try {
