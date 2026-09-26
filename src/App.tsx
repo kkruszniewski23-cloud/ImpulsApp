@@ -152,6 +152,27 @@ export function mapCategoryToAttribute(category: string): 'Ciało' | 'Umysł' | 
   return 'Umysł';
 }
 
+const TRIAL_DAYS = 3;
+/** Days left of the 3-day trial started at startIso (3 if not started yet). */
+function trialDaysLeftFrom(startIso: string | null): number {
+  if (!startIso) return TRIAL_DAYS;
+  const startMs = new Date(startIso).getTime();
+  if (Number.isNaN(startMs)) return 0;
+  const timeLeftMs = TRIAL_DAYS * 24 * 60 * 60 * 1000 - (Date.now() - startMs);
+  return timeLeftMs <= 0 ? 0 : Math.ceil(timeLeftMs / (24 * 60 * 60 * 1000));
+}
+
+/**
+ * Decision after audit round 16: the server only honours the trial for an
+ * email Firebase Auth marks verified (OTP-confirmed, or Google/Apple). The
+ * UI must not show Premium the server will then refuse.
+ */
+function hasVerifiedEmailOrSocial(): boolean {
+  const u = auth.currentUser;
+  if (!u) return true;
+  return u.emailVerified || !u.providerData.some(p => p.providerId === "password");
+}
+
 export function enrichChallengeWithRPG(challenge: Challenge | null): Challenge | null {
   if (!challenge) return null;
   const attr = mapCategoryToAttribute(challenge.category);
@@ -1021,7 +1042,15 @@ export default function App() {
         isRestDayActive: resolvedIsRestDayActive,
         restDayDate: dbRestDayDate
       }));
-      setPremiumPlan(d.premiumPlan || "free");
+      // Audit round 17: this listener fires on EVERY change to the user doc
+      // (a completed challenge, XP, a duel payout...) and used to write the
+      // raw Firestore premiumPlan -- "free" for a trial user, since only the
+      // webhook writes that field -- silently ending the trial in the UI
+      // after the first profile update. Paid plan, or an active trial the
+      // server also honours, keeps "premium".
+      const hasPaidPlan = typeof d.paymentPlan === "string" && d.paymentPlan !== "none";
+      const trialOn = hasVerifiedEmailOrSocial() && trialDaysLeftFrom(typeof d.trialStartDate === "string" ? d.trialStartDate : null) > 0;
+      setPremiumPlan(d.premiumPlan === "premium" || hasPaidPlan || trialOn ? "premium" : "free");
       setPaymentPlan(d.paymentPlan || "none");
       setSubscriptionStartDate(d.subscriptionStartDate || null);
       setSubscriptionCancelled(d.subscriptionCancelled || false);
@@ -1482,15 +1511,7 @@ export default function App() {
   }, [user, stats, currentChallenge, drawnChallengesThisDay, history, isRegistered, premiumPlan, isEmailConfirmed, goals, habits, reflections, paymentPlan]);
 
   // Dynamic 3-day free trial calculation helper
-  const getTrialDaysLeft = () => {
-    if (!trialStartDate) return 3;
-    const startMs = new Date(trialStartDate).getTime();
-    const elapsedMs = Date.now() - startMs;
-    const threeDaysMs = 3 * 24 * 60 * 60 * 1000;
-    const timeLeftMs = threeDaysMs - elapsedMs;
-    if (timeLeftMs <= 0) return 0;
-    return Math.ceil(timeLeftMs / (24 * 60 * 60 * 1000));
-  };
+  const getTrialDaysLeft = () => trialDaysLeftFrom(trialStartDate);
 
   // Cancelled subscription expiration checker
   useEffect(() => {
@@ -1513,10 +1534,15 @@ export default function App() {
   // Sync premiumPlan state to active trial start date + actual paid sub
   useEffect(() => {
     if (!isRegistered) return;
-    if (paymentPlan === "monthly" || paymentPlan === "lifetime") {
+    // Audit round 17: the RevenueCat webhook stores the store PRODUCT ID in
+    // paymentPlan (e.g. "impuls_pro_monthly"), never the literal "monthly",
+    // so a paying user fell through to the trial branch and was flipped to
+    // "free" locally once their 3 trial days had passed. Any non-"none"
+    // paymentPlan is a paid plan (same definition as isPro).
+    if (paymentPlan !== "none") {
       setPremiumPlan("premium");
     } else {
-      const daysLeft = getTrialDaysLeft();
+      const daysLeft = hasVerifiedEmailOrSocial() ? getTrialDaysLeft() : 0;
       if (daysLeft > 0) {
         setPremiumPlan("premium");
       } else {
@@ -1529,7 +1555,7 @@ export default function App() {
     // function itself would only make this fire on every render (its
     // reference changes every time) without changing what it computes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trialStartDate, paymentPlan, isRegistered]);
+  }, [trialStartDate, paymentPlan, isRegistered, emailVerifiedTick]);
 
   // Unified automatic badge monitoring and rewarding hook. The unlock-rule
   // evaluation and XP/level math themselves are pure functions in
@@ -3334,7 +3360,7 @@ export default function App() {
         friendReqBatch.set(doc(db, "friend_requests", reqId), {
           senderId: auth.currentUser.uid,
           senderNickname: user?.nickname || auth.currentUser?.email?.split("@")[0] || "uzytkownik",
-          senderName: user?.name || "Krzysztof",
+          senderName: user?.name || "Użytkownik",
           receiverId: foundUser.id,
           receiverNickname: foundUser.nickname || foundUser.name.toLowerCase().replace(/\s+/g, ""),
           receiverName: foundUser.name,
@@ -3351,7 +3377,9 @@ export default function App() {
           senderName: user?.nickname || user?.name || auth.currentUser?.email?.split("@")[0] || "Użytkownik",
           type: "friend_request",
           postId: "",
-          commentText: user?.name ? `${user.name} zaprosił Cię do grona znajomych! 👤` : "Dostałeś nowe zaproszenie do znajomych!",
+          // No commentText (audit round 17): firestore.rules only accept
+          // free text on comment notifications; the list already renders
+          // "wysłał Ci zaproszenie do znajomych" from the type.
           postContentSnippet: "",
           read: false,
           createdAt: new Date().toISOString()
@@ -3444,7 +3472,6 @@ export default function App() {
                 senderName: user?.nickname || user?.name || auth.currentUser?.email?.split("@")[0] || "Użytkownik",
                 type: "friend_accept",
                 postId: "",
-                commentText: user?.name ? `${user.name} zaakceptował Twoje zaproszenie do grona znajomych! 🎉` : "Twoje zaproszenie do znajomych zostało zaakceptowane!",
                 postContentSnippet: "",
                 read: false,
                 createdAt: new Date().toISOString()
@@ -3674,6 +3701,13 @@ export default function App() {
   const handleReactToPost = useCallback(async (postId: string, reactionType: string, _authorId?: string) => {
     const currentUser = auth.currentUser;
     if (!currentUser) return;
+    // Decision after audit round 16: firestore.rules/awardReactionXp
+    // require a verified email -- say why up front instead of a generic
+    // permission error.
+    if (!hasVerifiedEmailOrSocial()) {
+      triggerAlert("Potwierdź adres e-mail (pasek u góry ekranu), aby reagować na wpisy.");
+      return;
+    }
 
     // Security/perf audit (2026-09-18, round 13): no guard existed against
     // a rapid repeated tap on the same post firing overlapping calls --
@@ -3786,12 +3820,19 @@ export default function App() {
   // Community.tsx's CommentSection can guard its submit button against a
   // double submit -- see that component's own comment.
   const handleAddComment = useCallback(async (postId: string, commentText: string): Promise<boolean> => {
+    // Decision after audit round 16: firestore.rules/awardReactionXp
+    // require a verified email -- say why up front instead of a generic
+    // permission error.
+    if (!hasVerifiedEmailOrSocial()) {
+      triggerAlert("Potwierdź adres e-mail (pasek u góry ekranu), aby komentować.");
+      return false;
+    }
     // 1. Generate local comment object for instantaneous responsive feedback
     const timestampStr = new Date().toISOString();
     const newCommentLocal = {
       id: `comment-${Date.now()}`,
       authorId: auth.currentUser?.uid,
-      authorName: user?.name || "Krzysztof",
+      authorName: user?.name || "Użytkownik",
       content: commentText,
       timeString: "przed chwilą",
       createdAt: timestampStr
@@ -3945,6 +3986,13 @@ export default function App() {
       triggerAlert("Musisz być zalogowany, aby dodać wpis! ❌");
       return;
     }
+    // Decision after audit round 16: firestore.rules/awardReactionXp
+    // require a verified email -- say why up front instead of a generic
+    // permission error.
+    if (!hasVerifiedEmailOrSocial()) {
+      triggerAlert("Potwierdź adres e-mail (pasek u góry ekranu), aby publikować wpisy.");
+      return;
+    }
     const activePseudonim = user?.nickname || user?.name?.toLowerCase().replace(/\s+/g, "") || auth.currentUser?.email?.split("@")[0] || "uzytkownik";
     // audit C10: visibility alone was never enforced server-side -- any
     // signed-in user's direct Firestore query could read every "private"
@@ -3959,7 +4007,7 @@ export default function App() {
         : [];
     const newPost = {
       authorId: auth.currentUser.uid, // STRICT ENFORCEMENT: auth.currentUser.uid only, no fallbacks
-      authorName: user?.name || "Krzysztof",
+      authorName: user?.name || "Użytkownik",
       authorNickname: activePseudonim,
       authorLevel: stats.level,
       authorAvatar: user?.avatarUrl || "",
@@ -4093,7 +4141,7 @@ export default function App() {
         reportedPostId: postId,
         reporterId: auth.currentUser.uid,
         reportedBy: auth.currentUser.uid,
-        reporterName: user?.name || "Krzysztof",
+        reporterName: user?.name || "Użytkownik",
         reason,
         explanation: explanation || "",
         status: "pending",
@@ -4589,7 +4637,7 @@ export default function App() {
       const activePseudonim = user?.nickname || user?.name?.toLowerCase().replace(/\s+/g, "") || auth.currentUser?.email?.split("@")[0] || "uzytkownik";
       const newPost = {
         authorId: auth.currentUser.uid, // STRICT ENFORCEMENT: auth.currentUser.uid only, no fallbacks
-        authorName: user?.name || "Krzysztof",
+        authorName: user?.name || "Użytkownik",
         authorNickname: activePseudonim,
         authorAvatar: user?.avatarUrl || "",
         authorLevel: stats.level,
@@ -5148,7 +5196,7 @@ export default function App() {
         const { loggedUser, stats: hydratedStats } = buildSessionFromUserData({
           userData,
           piiData,
-          name: userData.name || credentials.user.displayName || "Krzysztof",
+          name: userData.name || credentials.user.displayName || "Użytkownik",
           nickname: userData.nickname || "",
           email: credentials.user.email || "",
           avatarUrl: userData.avatarUrl || "",

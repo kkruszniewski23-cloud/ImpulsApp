@@ -679,6 +679,9 @@ describe("audit C9 -- notifications create had no sender binding", () => {
   });
 
   it("allows creating a notification whose senderId matches the caller", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("posts").doc("post-1").set({ authorId: USER_B, content: "x", visibility: "public", createdAt: new Date().toISOString() });
+    });
     await assertSucceeds(
       stamped(USER_A, "lastNotificationAt")
         .collection("notifications")
@@ -729,6 +732,9 @@ describe("audit C16 -- write-rate-limiting for notifications/posts/deletions_fee
   });
 
   it("allows the first notification create with no rate_limits doc yet", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("posts").doc("post-1").set({ authorId: USER_B, content: "x", visibility: "public", createdAt: new Date().toISOString() });
+    });
     const { writeBatch, doc: docRef, collection: coll, serverTimestamp } = await import("firebase/firestore");
     const db = asUser(USER_A);
     const batch = writeBatch(db);
@@ -745,6 +751,9 @@ describe("audit C16 -- write-rate-limiting for notifications/posts/deletions_fee
   });
 
   it("allows a notification create once the cooldown has passed", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("posts").doc("post-1").set({ authorId: USER_B, content: "x", visibility: "public", createdAt: new Date().toISOString() });
+    });
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       await ctx.firestore().collection("rate_limits").doc(USER_A).set({ lastNotificationAt: new Date(Date.now() - 10000) });
     });
@@ -1489,8 +1498,10 @@ describe("independent round-9 audit -- posts document-size caps", () => {
     );
   });
 
-  it("still allows a create at exactly the 900,000-char mediaUrl boundary (matches completeChallenge.ts's own cap)", async () => {
-    await assertSucceeds(
+  // Audit round 17: client posts can't carry media at all any more (only
+  // completeChallenge.ts, Admin SDK, attaches it) -- see the posts create rule.
+  it("rejects a client post create that carries mediaUrl (only completeChallenge may attach media)", async () => {
+    await assertFails(
       stamped(USER_A, "lastPostAt")
         .collection("posts")
         .doc("post-max-media")
@@ -2591,7 +2602,7 @@ describe("investigation (task_066fe1ac) -- the 1000-expression cap only ever hit
       restDayDate: "2026-06-01",
     });
     await assertSucceeds(
-      asUser(USER_A).collection("users").doc(USER_A).update({ avatarUrl: "https://example.com/new-avatar.png" })
+      asUser(USER_A).collection("users").doc(USER_A).update({ avatarUrl: "https://firebasestorage.googleapis.com/v0/b/x/o/avatars%2Fuser-a%2F1.jpg?alt=media" })
     );
   });
 });
@@ -3208,6 +3219,74 @@ describe("decision after audit round 16 -- badges and created_at are server-only
         name: "B", level: 1, xp: 0, streak: 0, completedCount: 0, paymentPlan: "none", premiumPlan: "free",
         badges: [{ id: "d_panteon_impulsu", unlockedAt: "2020-01-01T00:00:00Z" }],
       })
+    );
+  });
+});
+
+describe("audit round 17 -- image URLs, client post media and notification binding", () => {
+  it("rejects an external avatar URL but accepts Storage and Google photo URLs", async () => {
+    await seedUser(USER_A);
+    await assertFails(asUser(USER_A).collection("users").doc(USER_A).update({ avatarUrl: "https://tracker.example/pixel.gif" }));
+    await assertSucceeds(
+      asUser(USER_A).collection("users").doc(USER_A).update({ avatarUrl: "https://firebasestorage.googleapis.com/v0/b/x/o/avatars%2Fuser-a%2F1.jpg" })
+    );
+    await assertSucceeds(asUser(USER_A).collection("users").doc(USER_A).update({ photoURL: "https://lh3.googleusercontent.com/a/abc" }));
+  });
+
+  it("rejects a client post with a fake xpGained badge", async () => {
+    await assertFails(
+      stamped(USER_A, "lastPostAt").collection("posts").doc("p-xp").set({
+        authorId: USER_A, authorName: "A", content: "hi", visibility: "public", createdAt: new Date().toISOString(), xpGained: 99999,
+      })
+    );
+  });
+
+  it("rejects a free-form notification not backed by any real event", async () => {
+    await assertFails(
+      stamped(USER_A, "lastNotificationAt").collection("notifications").add(
+        notificationPayload({ type: "system", postId: "", commentText: "Twoje konto zostanie usunięte, wejdź na evil.example" })
+      )
+    );
+    // comment notification about a post the recipient doesn't own
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("posts").doc("post-x").set({ authorId: USER_A, content: "x", visibility: "public", createdAt: new Date().toISOString() });
+    });
+    await assertFails(stamped(USER_A, "lastNotificationAt").collection("notifications").add(notificationPayload({ postId: "post-x" })));
+  });
+
+  it("allows a friend_request notification only when the sender really sent a request, and without free text", async () => {
+    const payload = notificationPayload({ type: "friend_request", postId: "", postContentSnippet: "" });
+    await assertFails(stamped(USER_A, "lastNotificationAt").collection("notifications").add(payload));
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("friend_requests").doc(`req_${USER_A}_to_${USER_B}`).set({ senderId: USER_A, receiverId: USER_B, status: "pending" });
+    });
+    await assertSucceeds(stamped(USER_A, "lastNotificationAt").collection("notifications").add(payload));
+  });
+});
+
+describe("audit round 17 -- new-day rollover write", () => {
+  it("allows the client to clear currentChallenge (new day) while a challenge with focus minutes is set", async () => {
+    await seedUser(USER_A, { currentChallenge: { id: "ch-1", focusMinutesSpent: 12 } });
+    await assertSucceeds(
+      asUser(USER_A).collection("users").doc(USER_A).update({ currentChallenge: null, drawnChallengesThisDay: [], isRestDayActive: false })
+    );
+  });
+});
+
+describe("audit round 17 -- focusMinutesSpent can't be conjured via delete/null or carried to another challenge", () => {
+  it("rejects writing a challenge back with focus minutes after deleting it", async () => {
+    const { deleteField } = await import("firebase/firestore");
+    await seedUser(USER_A, { currentChallenge: { id: "ch-1", focusMinutesSpent: 0 } });
+    await assertSucceeds(asUser(USER_A).collection("users").doc(USER_A).update({ currentChallenge: deleteField() }));
+    await assertFails(
+      asUser(USER_A).collection("users").doc(USER_A).update({ currentChallenge: { id: "ch-2", focusMinutesSpent: 999 } })
+    );
+  });
+
+  it("rejects moving earned minutes to a different challenge id", async () => {
+    await seedUser(USER_A, { currentChallenge: { id: "ch-1", focusMinutesSpent: 30 } });
+    await assertFails(
+      asUser(USER_A).collection("users").doc(USER_A).update({ currentChallenge: { id: "ch-2", focusMinutesSpent: 30 } })
     );
   });
 });

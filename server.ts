@@ -813,7 +813,6 @@ Wymagania:
 
 // Local cancellations storage for administrator review
 interface CancellationFeedback {
-  email: string;
   userId: string;
   reason: string;
   cancelledAt: string;
@@ -852,10 +851,11 @@ app.post("/api/subscription/cancel", requireAuth, (req: AuthedRequest, res) => {
   // this field. sanitizeForLog() already both strips control characters and
   // caps length in one call, so it fixes both here.
   const cancellation: CancellationFeedback = {
-    email: req.callerEmail || "unknown@example.com",
+    // Audit round 17: the uid identifies the account; the email address
+    // (personal data) no longer goes into Cloud Run logs.
     userId: req.uid!,
     reason: sanitizeForLog(reason.trim()),
-    cancelledAt: typeof cancelledAt === "string" ? cancelledAt : new Date().toISOString()
+    cancelledAt: typeof cancelledAt === "string" ? sanitizeForLog(cancelledAt.slice(0, 40)) : new Date().toISOString()
   };
 
   cancellationsList.push(cancellation);
@@ -1800,7 +1800,10 @@ app.post("/api/password-reset", async (req, res) => {
     // reads) regardless of anything else this endpoint does, reopening a
     // smaller version of the same enumeration gap audit finding #26 was
     // meant to close.
-    const uid = snapshot.empty ? cleanNickname : snapshot.docs[0].id;
+    // Audit round 17: the typed nickname itself used to be the fallback doc
+    // id -- one containing "/" built an invalid path and turned the generic
+    // answer into a 500. A fixed placeholder keeps the same timing profile.
+    const uid = snapshot.empty ? "__no_such_user__" : snapshot.docs[0].id;
     const userData = snapshot.empty ? null : snapshot.docs[0].data();
 
     // 2. Fetch the private subcollection document /users/{uid}/private/pii to verify email matches

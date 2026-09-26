@@ -200,7 +200,12 @@ export const completeChallenge = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
   const trialActive = await isTrialActiveForToken(request.auth?.token);
 
   const result = await db.runTransaction(async (tx) => {
-    const [userSnap, limitSnap, issuanceSnap] = await Promise.all([tx.get(userRef), tx.get(limitRef), tx.get(issuanceRef)]);
+    const [userSnap, limitSnap, issuanceSnap, focusSessionsSnap] = await Promise.all([
+      tx.get(userRef),
+      tx.get(limitRef),
+      tx.get(issuanceRef),
+      tx.get(userRef.collection("focusSessions").where("challengeId", "==", challengeId).limit(100)),
+    ]);
     if (!userSnap.exists) {
       throw new HttpsError("not-found", "Nie znaleziono profilu użytkownika.");
     }
@@ -250,9 +255,19 @@ export const completeChallenge = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
     // written by endFocusSession, from real elapsed server time -- never
     // client-supplied -- so this check can't be satisfied by anything but a
     // genuinely completed Forest-lock session.
+    //
+    // HIGH fix (audit round 17): currentChallenge.focusMinutesSpent is still
+    // a field on the client-writable users doc -- firestore.rules only stop
+    // it from changing on the SAME challenge, so deleting currentChallenge
+    // and writing it back with focusMinutesSpent: 999 passed the check with
+    // no focus session at all. The minutes are now summed from the
+    // server-only focusSessions records endFocusSession wrote for this
+    // challenge.
     const requiredFocusMinutes = authoritative.requiredFocusMinutes;
     if (requiredFocusMinutes > 0) {
-      const spentFocusMinutes = currentChallenge.focusMinutesSpent || 0;
+      const spentFocusMinutes = focusSessionsSnap.docs
+        .filter((d) => d.data().status === "completed")
+        .reduce((sum, d) => sum + (Number(d.data().elapsedMinutes) || 0), 0);
       if (spentFocusMinutes < requiredFocusMinutes) {
         throw new HttpsError(
           "failed-precondition",

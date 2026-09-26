@@ -30,6 +30,23 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    // Audit round 17: profile pictures are rendered for every viewer, so an
+    // arbitrary URL was a tracking pixel (logging every viewer's IP) or a
+    // way around moderation. Only the app's own Storage bucket and Google
+    // account photos (Google sign-in) are accepted, or "" (none).
+    function isAllowedAvatarUrl(u) {
+      return u == null || (u is string && (u == ''
+        || u.matches('^https://(firebasestorage[.]googleapis[.]com|lh[0-9][.]googleusercontent[.]com)/.*$')));
+    }
+
+    // Only changed avatar fields are checked, so an old profile carrying a
+    // legacy value isn't locked out of every other update.
+    function avatarFieldsAllowed(before, after) {
+      return (before.get('avatarUrl', null) == after.get('avatarUrl', null) || isAllowedAvatarUrl(after.get('avatarUrl', null)))
+        && (before.get('photoURL', null) == after.get('photoURL', null) || isAllowedAvatarUrl(after.get('photoURL', null)))
+        && (before.get('photoUrl', null) == after.get('photoUrl', null) || isAllowedAvatarUrl(after.get('photoUrl', null)));
+    }
+
     function isOwner(userId) {
       return isSignedIn() && request.auth.uid == userId;
     }
@@ -181,11 +198,21 @@ service cloud.firestore {
       // then immediately pass completeChallenge's server-side check that
       // trusts this field. Only endFocusSession (Admin SDK, real elapsed
       // server time) may ever increase it above 0.
-      return !before.keys().hasAny(['currentChallenge'])
-        || !after.keys().hasAny(['currentChallenge'])
-        || (before.currentChallenge.get('id', null) != after.currentChallenge.get('id', null)
-            && after.currentChallenge.get('focusMinutesSpent', 0) == 0)
-        || before.currentChallenge.get('focusMinutesSpent', 0) == after.currentChallenge.get('focusMinutesSpent', 0);
+      //
+      // Audit round 17: rewritten null-safe. The old form dereferenced
+      // before/after.currentChallenge directly, so the client's own new-day
+      // rollover write ({currentChallenge: null}) hit an evaluation error and
+      // was ALWAYS rejected; and a deleted/null challenge could be written
+      // back with any focusMinutesSpent, and minutes could be carried over
+      // to a different challenge id. (completeChallenge.ts no longer trusts
+      // this field at all -- it sums server focusSessions -- this keeps the
+      // displayed value honest.)
+      let b = before.get('currentChallenge', null);
+      let a = after.get('currentChallenge', null);
+      return a == null
+        || a.get('focusMinutesSpent', 0) == 0
+        || (b != null && b.get('id', null) == a.get('id', null)
+            && b.get('focusMinutesSpent', 0) == a.get('focusMinutesSpent', 0));
     }
 
     // isRestDayActive/restDayDate stay client-writable, but ONLY in the
@@ -466,6 +493,17 @@ service cloud.firestore {
         && data.createdAt is string && data.createdAt.size() <= 40;
     }
 
+    function isBackedNotification(data) {
+      return (data.type == 'friend_request'
+          && !data.keys().hasAny(['commentText'])
+          && exists(/databases/$(database)/documents/friend_requests/$('req_' + data.senderId + '_to_' + data.recipientId)))
+        || (data.type == 'friend_accept'
+          && !data.keys().hasAny(['commentText'])
+          && get(/databases/$(database)/documents/friend_requests/$('req_' + data.recipientId + '_to_' + data.senderId)).data.status == 'accepted')
+        || (data.type == 'comment'
+          && get(/databases/$(database)/documents/posts/$(data.postId)).data.authorId == data.recipientId);
+    }
+
     function isValidInAppNotification(data) {
       // hasOnly() + commentText cap added (independent review, 2026-09-07):
       // this only ever validated the required fields -- commentText (a
@@ -701,6 +739,7 @@ service cloud.firestore {
       // start at their fixed initial values -- not merely be well-typed.
       allow create: if isOwner(userId) && isValidId(userId)
                     && request.resource.data.keys().hasAll(['name', 'level', 'xp', 'streak', 'completedCount'])
+                    && isAllowedAvatarUrl(request.resource.data.get('avatarUrl', null))
                     && request.resource.data.keys().hasOnly([
                       'name', 'nickname', 'nicknameLowercase', 'interests', 'goals', 'ageRange', 'difficulty',
                       'level', 'xp', 'streak', 'completedCount', 'avatarUrl',
@@ -752,6 +791,7 @@ service cloud.firestore {
       allow update: if isAdmin() || (isOwner(userId) && isValidId(userId) && isValidUserPublic(request.resource.data)
                     && preservesFocusMinutes(resource.data, request.resource.data)
                     && onlyExpiresRestDay(resource.data, request.resource.data)
+                    && avatarFieldsAllowed(resource.data, request.resource.data)
                     // paymentPlan/premiumPlan/subscription* are deliberately absent
                     // from this list -- only the RevenueCat webhook (Admin SDK) may
                     // write them now. See Milestone B of the audit remediation plan.
@@ -949,6 +989,11 @@ service cloud.firestore {
                     && request.resource.data.authorId == request.auth.uid
                     && isValidFeedPost(request.resource.data)
                     && request.resource.data.get('comments', []) == []
+                    // Audit round 17: media and the "+N XP" badge only ever
+                    // come from completeChallenge.ts (Admin SDK). A client
+                    // post could otherwise embed any external image/video URL
+                    // (tracking, unmoderated content) or show fake XP.
+                    && !request.resource.data.keys().hasAny(['mediaUrl', 'mediaType', 'xpGained'])
                     && request.resource.data.get('commentAuthorIds', []) == []
                     && request.resource.data.get('reactorIds', []) == []
                     && request.resource.data.get('likes', 0) == 0
@@ -1146,6 +1191,15 @@ service cloud.firestore {
       // a scripted blast loop.
       allow create: if isSignedIn() && isValidId(notificationId) && isValidInAppNotification(request.resource.data)
                     && request.resource.data.senderId == request.auth.uid
+                    // Audit round 17: any account could send anyone a
+                    // notification of any type with up to 2000 chars of free
+                    // text (spam/phishing), unrelated to any real event. Each
+                    // client-created type must now point at the real thing it
+                    // announces: a pending invite from the sender, an invite
+                    // the recipient sent and the sender accepted, or a post of
+                    // the recipient's. Other types (reactions, duels) are only
+                    // ever written by Cloud Functions.
+                    && isBackedNotification(request.resource.data)
                     // App Store release readiness review (independent audit
                     // round 7): a notification is a direct-contact vector
                     // exactly like a friend request or comment -- without

@@ -55,8 +55,11 @@ export const createSmartGoal = onCall({ maxInstances: MAX_CALL_INSTANCES }, asyn
 
   const data = request.data as CreateSmartGoalRequest;
   const title = typeof data?.title === "string" ? data.title.trim() : "";
-  const measurable = typeof data?.measurable === "string" ? data.measurable.trim() : "";
-  const targetDate = typeof data?.targetDate === "string" ? data.targetDate.trim() : "";
+  // Audit round 17: these two were stored uncapped -- an oversized value
+  // later made every client update of the goal (toggling a step) fail
+  // firestore.rules' size validation of the whole document.
+  const measurable = typeof data?.measurable === "string" ? data.measurable.trim().slice(0, MAX_TEXT_LENGTH) : "";
+  const targetDate = typeof data?.targetDate === "string" ? data.targetDate.trim().slice(0, 40) : "";
   if (!title || title.length > MAX_TITLE_LENGTH || !measurable || !targetDate) {
     throw new HttpsError("invalid-argument", "Uzupełnij kluczowe pola celu SMART (tytuł, mierzalność, data docelowa).");
   }

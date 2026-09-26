@@ -341,15 +341,31 @@ describe("completeChallenge -- focus-time-gated challenges (audit B13, regressio
     expect(after.currentChallenge.completed).toBe(false); // never completed
   });
 
-  it("allows completion once focusMinutesSpent meets requiredFocusMinutes", async () => {
+  it("allows completion once real focus sessions for this challenge reach requiredFocusMinutes", async () => {
     const uid = await seedUser({
       currentChallenge: {
         id: "ch-1", title: "Test", xp: 50, category: "Ogólne", completed: false,
         requiredFocusMinutes: 25, focusMinutesSpent: 25,
       },
     });
+    // Audit round 17: the payout counts endFocusSession's server records,
+    // not the client-writable focusMinutesSpent field.
+    await db.collection("users").doc(uid).collection("focusSessions").add({ challengeId: "ch-1", status: "completed", elapsedMinutes: 15 });
+    await db.collection("users").doc(uid).collection("focusSessions").add({ challengeId: "ch-1", status: "completed", elapsedMinutes: 10 });
+    await db.collection("users").doc(uid).collection("focusSessions").add({ challengeId: "other", status: "completed", elapsedMinutes: 100 });
     const result = await completeChallenge.run(callableRequest({ challengeId: "ch-1" }, uid));
     expect(result.post).toBeTruthy();
+  });
+
+  it("audit round 17: rejects a forged focusMinutesSpent with no real focus session behind it", async () => {
+    const uid = await seedUser({
+      currentChallenge: {
+        id: "ch-1", title: "Test", xp: 50, category: "Ogólne", completed: false,
+        requiredFocusMinutes: 25, focusMinutesSpent: 999,
+      },
+    });
+    await db.collection("users").doc(uid).collection("focusSessions").add({ challengeId: "ch-1", status: "active" });
+    await expect(completeChallenge.run(callableRequest({ challengeId: "ch-1" }, uid))).rejects.toThrow(/wymaga co najmniej 25 minut/);
   });
 
   it("allows completion with no focus time at all when requiredFocusMinutes is absent (a normal, non-focus-gated challenge)", async () => {
