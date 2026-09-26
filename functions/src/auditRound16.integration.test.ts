@@ -5,6 +5,9 @@ import { createHabit } from "./createHabit";
 import { completeHabitAction } from "./completeHabitAction";
 import { db } from "./admin";
 import { toTotalXp, getWarsawDayKey } from "./domain/xp";
+import { trialEmailKey } from "./premium";
+import { activateRestDay } from "./activateRestDay";
+import { createDuel, resolveDuelAction, submitDuelDay } from "./duelActions";
 
 // Audit round 16 regressions: each describe block below reproduces an
 // exploit that was live before its fix, asserting the secured behavior.
@@ -107,6 +110,141 @@ describe("R16-2: create/complete/delete habit loop can't farm unlimited XP", () 
 
     const u = await getUser(uid);
     // Free tier allows 1 habit, so one day's worth of genuine habit XP is 15.
+    expect(toTotalXp(u.level, u.xp)).toBe(15);
+  });
+});
+
+describe("R16-5: the 3-day trial is honoured server-side (not only in the client's React state)", () => {
+  async function seedTrial(email: string, startedMsAgo: number) {
+    await db.collection("trial_starts").doc(trialEmailKey(email)).set({
+      trialStartDate: new Date(Date.now() - startedMsAgo).toISOString(),
+    });
+  }
+
+  it("lets a user inside the trial window create a 2nd habit (premium limit)", async () => {
+    const uid = await seedUser({ premiumPlan: "free" });
+    const email = `${uid}@trial.test`;
+    await seedTrial(email, 60 * 60 * 1000);
+    const token = { email };
+    await createHabit.run(callableRequest({ title: "A", unit: "min", targetValue: 5 }, uid, token));
+    await expect(
+      createHabit.run(callableRequest({ title: "B", unit: "min", targetValue: 5 }, uid, token))
+    ).resolves.toBeTruthy();
+  });
+
+  it("falls back to the free limit once the trial has expired", async () => {
+    const uid = await seedUser({ premiumPlan: "free" });
+    const email = `${uid}@trial.test`;
+    await seedTrial(email, 4 * 24 * 60 * 60 * 1000);
+    const token = { email };
+    await createHabit.run(callableRequest({ title: "A", unit: "min", targetValue: 5 }, uid, token));
+    await expect(
+      createHabit.run(callableRequest({ title: "B", unit: "min", targetValue: 5 }, uid, token))
+    ).rejects.toMatchObject({ code: "resource-exhausted" });
+  });
+});
+
+describe("R16-4: activateRestDay keeps a per-day history for computeStreak", () => {
+  it("appends today's Warsaw day to restDayDates", async () => {
+    const uid = await seedUser({ availableRestDays: 2, restDayDates: ["2026-01-01"] });
+    await activateRestDay.run(callableRequest({}, uid));
+    const u = await getUser(uid);
+    expect(u.restDayDates).toEqual(["2026-01-01", getWarsawDayKey()]);
+    expect(u.availableRestDays).toBe(1);
+  });
+});
+
+describe("R16-6: duels -- input validation, accepter limit, stalled opponents, no minted XP", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+
+  async function seedDuel(data: Record<string, unknown>) {
+    const ref = db.collection("duels").doc();
+    await ref.set(data);
+    return ref;
+  }
+
+  it("rejects a duel with a huge durationDays or unknown verificationType", async () => {
+    const a = await seedUser({ level: 5 });
+    const b = await seedUser({ level: 5 });
+    await expect(
+      createDuel.run(callableRequest({ opponentId: b, challengeTitle: "X", stakeXp: 10, durationDays: 1e9 }, a))
+    ).rejects.toMatchObject({ code: "invalid-argument" });
+    await expect(
+      createDuel.run(callableRequest({ opponentId: b, challengeTitle: "X", stakeXp: 10, verificationType: "<script>" }, a))
+    ).rejects.toMatchObject({ code: "invalid-argument" });
+  });
+
+  it("stops a free user from accepting a 2nd concurrent duel", async () => {
+    const a = await seedUser({ level: 5 });
+    const b = await seedUser({ level: 5 });
+    const c = await seedUser({ level: 5 });
+    await seedDuel({ player1Id: c, player2Id: b, status: "active", xpPool: 20 });
+    const invite = await seedDuel({ player1Id: a, player2Id: b, status: "pending", xpPool: 20, player2XpBet: 10 });
+    await expect(
+      resolveDuelAction.run(callableRequest({ duelId: invite.id, action: "accept_invite" }, b))
+    ).rejects.toMatchObject({ code: "resource-exhausted" });
+  });
+
+  it("lets a player claim the opponent missed a day in the regular (ONGOING) phase", async () => {
+    const a = await seedUser();
+    const b = await seedUser();
+    const duel = await seedDuel({
+      player1Id: a, player1Name: "A", player2Id: b, player2Name: "B",
+      status: "active", phase: "ONGOING", durationDays: 1, currentDay: 1, xpPool: 20,
+      startedAt: new Date(Date.now() - 2 * DAY).toISOString(),
+      player1DailyLogs: [{ dayNumber: 1, status: "approved" }],
+      player2DailyLogs: [{ dayNumber: 1, status: "pending" }],
+    });
+    const res = (await submitDuelDay.run(
+      callableRequest({ duelId: duel.id, action: "claim_missed_opponent", dayNumber: 1 }, a)
+    )) as { isDuelFinished: boolean; winnerId: string };
+    expect(res.isDuelFinished).toBe(true);
+    expect(res.winnerId).toBe(a);
+    const u = await getUser(a);
+    expect(toTotalXp(u.level, u.xp)).toBe(20);
+  });
+
+  it("auto-approves a proof the opponent ignored for 48h", async () => {
+    const a = await seedUser();
+    const b = await seedUser();
+    const duel = await seedDuel({
+      player1Id: a, player1Name: "A", player2Id: b, player2Name: "B",
+      status: "active", phase: "ONGOING", durationDays: 7, currentDay: 1, xpPool: 20,
+      startedAt: new Date(Date.now() - 3 * DAY).toISOString(),
+      player1DailyLogs: [{ dayNumber: 1, status: "submitted_for_review", submittedAt: new Date(Date.now() - 49 * 60 * 60 * 1000).toISOString() }],
+      player2DailyLogs: [],
+    });
+    await submitDuelDay.run(callableRequest({ duelId: duel.id, action: "claim_review_timeout", dayNumber: 1 }, a));
+    const d = (await db.collection("duels").doc(duel.id).get()).data()!;
+    expect(d.player1DailyLogs[0].status).toBe("approved");
+  });
+
+  it("does not mint 100 XP when a duel with a 0 pool finishes", async () => {
+    const a = await seedUser();
+    const b = await seedUser();
+    const duel = await seedDuel({
+      player1Id: a, player1Name: "A", player2Id: b, player2Name: "B",
+      status: "active", phase: "ONGOING", durationDays: 1, currentDay: 1, xpPool: 0,
+      startedAt: new Date(Date.now() - 2 * DAY).toISOString(),
+      player1DailyLogs: [{ dayNumber: 1, status: "approved" }],
+      player2DailyLogs: [{ dayNumber: 1, status: "pending" }],
+    });
+    await submitDuelDay.run(callableRequest({ duelId: duel.id, action: "claim_missed_opponent", dayNumber: 1 }, a));
+    const u = await getUser(a);
+    expect(toTotalXp(u.level, u.xp)).toBe(0);
+  });
+
+  it("lets the raiser withdraw an unanswered raise after 24h (refunded)", async () => {
+    const a = await seedUser();
+    const b = await seedUser();
+    const duel = await seedDuel({
+      player1Id: a, player2Id: b, status: "pending_ultimatum", lastActionBy: a, proposedAddedXp: 15, xpPool: 20,
+      raisedAt: new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString(),
+    });
+    await resolveDuelAction.run(callableRequest({ duelId: duel.id, action: "withdraw_raise" }, a));
+    const d = (await db.collection("duels").doc(duel.id).get()).data()!;
+    expect(d.status).toBe("active");
+    const u = await getUser(a);
     expect(toTotalXp(u.level, u.xp)).toBe(15);
   });
 });

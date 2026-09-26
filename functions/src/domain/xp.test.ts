@@ -263,8 +263,31 @@ describe("computeStreak", () => {
     expect(computeStreak(4, "2026-05-10T02:00:00Z", false, null, now)).toEqual({ streak: 4, usedRestDay: false });
   });
 
-  it("preserves the streak when a rest day is active", () => {
-    expect(computeStreak(4, "2026-05-07T10:00:00Z", true, null, now)).toEqual({ streak: 5, usedRestDay: true });
+  it("a rest day activated today retroactively covers exactly one missed day", () => {
+    // Last completion 05-08, missed 05-09, rest day activated today (05-10).
+    expect(computeStreak(4, "2026-05-08T10:00:00Z", true, "2026-05-10", now)).toEqual({ streak: 5, usedRestDay: true });
+  });
+
+  // audit round 16: an active rest day used to preserve a gap of any length.
+  it("does NOT let one active rest day bridge a multi-day gap", () => {
+    expect(computeStreak(4, "2026-05-07T10:00:00Z", true, "2026-05-10", now)).toEqual({ streak: 1, usedRestDay: false });
+    expect(computeStreak(4, "2026-04-10T10:00:00Z", true, null, now)).toEqual({ streak: 1, usedRestDay: false });
+  });
+
+  it("does NOT let one rest day on a single missed date cover the other missed dates", () => {
+    // Missed 05-07, 05-08, 05-09; only 05-08 was a rest day.
+    expect(computeStreak(4, "2026-05-06T10:00:00Z", false, "2026-05-08", now)).toEqual({ streak: 1, usedRestDay: false });
+  });
+
+  it("bridges a multi-day gap when every missed day has its own rest day (restDayDates history)", () => {
+    expect(computeStreak(4, "2026-05-07T10:00:00Z", false, "", now, ["2026-05-08", "2026-05-09"])).toEqual({
+      streak: 5,
+      usedRestDay: true,
+    });
+  });
+
+  it("does not bump the streak on a same-day resubmission even with a rest day active", () => {
+    expect(computeStreak(4, "2026-05-10T02:00:00Z", true, "2026-05-10", now)).toEqual({ streak: 4, usedRestDay: false });
   });
 
   it("preserves the streak when a missed day was covered by a rest day", () => {
@@ -292,20 +315,20 @@ describe("computeStreak", () => {
   // Warsaw day-key string, no real-world timezone/DST involved at all)
   // finds it correctly.
   it("preserves the streak when the covering rest day falls on Poland's DST spring-forward day (2026-03-29, a 23h Warsaw day)", () => {
-    // "Today" is 2026-03-30 (Warsaw); last completion 2026-03-27 -> a
-    // 3-Warsaw-day gap, straddling March 29 exactly where DST starts.
+    // "Today" is 2026-03-30 (Warsaw); last completion 2026-03-28 -> the one
+    // missed Warsaw day is March 29, exactly where DST starts.
     const springNow = new Date("2026-03-29T22:00:00Z");
-    expect(computeStreak(4, "2026-03-27T10:00:00Z", false, "2026-03-29T12:00:00Z", springNow)).toEqual({
+    expect(computeStreak(4, "2026-03-28T10:00:00Z", false, "2026-03-29T12:00:00Z", springNow)).toEqual({
       streak: 5,
       usedRestDay: true,
     });
   });
 
-  it("preserves the streak when the covering rest day falls the day before Poland's DST fall-back day (2026-10-23, straddling the 2026-10-25 25h Warsaw day)", () => {
-    // "Today" is 2026-10-25 (Warsaw); last completion 2026-10-22 -> a
-    // 3-Warsaw-day gap, straddling October 25 exactly where DST ends.
+  it("preserves the streak when the covering rest days straddle Poland's DST fall-back day (2026-10-25, a 25h Warsaw day)", () => {
+    // "Today" is 2026-10-25 (Warsaw); last completion 2026-10-22 -> missed
+    // October 23 and 24, each covered by its own rest day.
     const autumnNow = new Date("2026-10-25T22:00:00Z");
-    expect(computeStreak(4, "2026-10-22T10:00:00Z", false, "2026-10-23T12:00:00Z", autumnNow)).toEqual({
+    expect(computeStreak(4, "2026-10-22T10:00:00Z", false, "2026-10-24", autumnNow, ["2026-10-23T12:00:00Z"])).toEqual({
       streak: 5,
       usedRestDay: true,
     });

@@ -1,6 +1,7 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
 import { db, MAX_CALL_INSTANCES } from "./admin";
+import { isTrialActiveForEmail } from "./premium";
 import {
   applyMainXp,
   applyAttributeXp,
@@ -146,6 +147,8 @@ export const completeChallenge = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
   const MAX_CHALLENGE_COMPLETIONS_PER_DAY = 10;
   const limitRef = db.collection("rate_limits").doc(uid);
 
+  const trialActive = await isTrialActiveForEmail(request.auth?.token?.email);
+
   const result = await db.runTransaction(async (tx) => {
     const [userSnap, limitSnap] = await Promise.all([tx.get(userRef), tx.get(limitRef)]);
     if (!userSnap.exists) {
@@ -198,7 +201,8 @@ export const completeChallenge = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
       u.lastCompletedAt || null,
       !!u.isRestDayActive,
       u.restDayDate || null,
-      now
+      now,
+      u.restDayDates || []
     );
 
     // 2. Main XP/level.
@@ -209,7 +213,7 @@ export const completeChallenge = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
     // nothing stopped someone from setting xpMultiplier to anything they
     // liked (audit B14). uid + calendar day always produces the same
     // result, so this can't be re-rolled by retrying either.
-    const isPremium = u.premiumPlan === "premium";
+    const isPremium = u.premiumPlan === "premium" || trialActive;
     const isGoldenToday = isGoldenDayForUser(uid, getWarsawDayKey(now));
     const challengeMultiplier = isGoldenToday ? 3 : 1;
     // audit (independent review, 5th audit round): currentChallenge.xp was

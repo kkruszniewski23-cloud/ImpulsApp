@@ -26,6 +26,15 @@ export function maxActiveDuelsForTier(isPremium: boolean): number {
   return isPremium ? MAX_ACTIVE_DUELS_PREMIUM : MAX_ACTIVE_DUELS_FREE;
 }
 
+// Audit round 16: createDuel accepted any durationDays (1e9 built a logs
+// array far past Firestore's 1 MiB doc limit, bricking the duel) and any
+// category/verificationType value. The UI only ever offers these.
+export const ALLOWED_DUEL_DURATIONS = [1, 7, 30];
+export const ALLOWED_VERIFICATION_TYPES = ["PHOTO", "NOTE", "HONOR"];
+// How long a submitted proof may wait for the opponent's verdict before the
+// submitter can claim it approved (the opponent simply went silent).
+export const DUEL_REVIEW_TIMEOUT_MS = 48 * 60 * 60 * 1000;
+
 export function isNonTerminalDuelStatus(status: unknown): boolean {
   return status !== "completed";
 }
@@ -36,6 +45,7 @@ export interface DailyLog {
   proofUrl?: string;
   proofText?: string;
   rejectReason?: string;
+  submittedAt?: string; // when the proof was sent for review (audit round 16: review timeout)
 }
 
 export function initLogs(existingLogs: DailyLog[] | undefined, length: number): DailyLog[] {
@@ -53,6 +63,7 @@ function cleanLog(l: DailyLog): DailyLog {
   if (l.proofUrl != null) item.proofUrl = l.proofUrl;
   if (l.proofText != null) item.proofText = l.proofText;
   if (l.rejectReason != null) item.rejectReason = l.rejectReason;
+  if (l.submittedAt != null) item.submittedAt = l.submittedAt;
   return item;
 }
 

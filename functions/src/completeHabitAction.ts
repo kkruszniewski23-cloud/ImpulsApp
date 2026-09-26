@@ -3,6 +3,7 @@ import { logger } from "firebase-functions";
 import { db, MAX_CALL_INSTANCES } from "./admin";
 import { applyXpDelta, getWarsawDayKey } from "./domain/xp";
 import { maxHabitsForTier } from "./domain/habits";
+import { isTrialActiveForEmail } from "./premium";
 
 // audit (independent review, 2026-09-07): habits/{id}.currentStreak and
 // lastCompletedAt used to be the client's own direct Firestore writes --
@@ -47,6 +48,8 @@ export const completeHabitAction = onCall({ maxInstances: MAX_CALL_INSTANCES }, 
   const habitRef = db.collection("habits").doc(habitId);
   const userRef = db.collection("users").doc(uid);
   const limitRef = db.collection("rate_limits").doc(uid);
+
+  const trialActive = await isTrialActiveForEmail(request.auth?.token?.email);
 
   const result = await db.runTransaction(async (tx) => {
     const [habitSnap, userSnap, limitSnap] = await Promise.all([tx.get(habitRef), tx.get(userRef), tx.get(limitRef)]);
@@ -110,7 +113,7 @@ export const completeHabitAction = onCall({ maxInstances: MAX_CALL_INSTANCES }, 
       // advances past the cap, only the XP stops.
       const limitData = limitSnap.data() || {};
       const habitXpCountToday = limitData.habitXpAwardedDay === todayKey ? limitData.habitXpAwardedCount || 0 : 0;
-      const habitXpCap = maxHabitsForTier(userSnap.data()?.premiumPlan === "premium");
+      const habitXpCap = maxHabitsForTier(userSnap.data()?.premiumPlan === "premium" || trialActive);
       const xpAwarded = action === "complete" && habitXpCountToday < habitXpCap ? HABIT_COMPLETE_XP : 0;
       let userUpdate: ReturnType<typeof applyXpDelta> | null = null;
       if (xpAwarded > 0) {

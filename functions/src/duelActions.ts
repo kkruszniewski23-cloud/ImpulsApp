@@ -1,8 +1,20 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
 import { db, isAdminUser, storageBucket, MAX_CALL_INSTANCES } from "./admin";
+import { isTrialActiveForEmail } from "./premium";
 import { applyXpDelta, toTotalXp } from "./domain/xp";
-import { initLogs, evaluateDuel, DailyLog, DuelPhase, DailyStatus, maxActiveDuelsForTier, isNonTerminalDuelStatus } from "./domain/duel";
+import {
+  initLogs,
+  evaluateDuel,
+  DailyLog,
+  DuelPhase,
+  DailyStatus,
+  maxActiveDuelsForTier,
+  isNonTerminalDuelStatus,
+  ALLOWED_DUEL_DURATIONS,
+  ALLOWED_VERIFICATION_TYPES,
+  DUEL_REVIEW_TIMEOUT_MS,
+} from "./domain/duel";
 
 /**
  * Every action here runs inside a Firestore transaction and re-checks the
@@ -113,6 +125,19 @@ export const createDuel = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (re
   if (!Number.isFinite(stakeXp) || stakeXp <= 0 || stakeXp > MAX_DUEL_STAKE) {
     throw new HttpsError("invalid-argument", "Nieprawidłowa wysokość stawki.");
   }
+  // Audit round 16: these were stored unvalidated (any type/size) -- see
+  // ALLOWED_DUEL_DURATIONS' comment. Non-string physicalStake also crashed
+  // on .trim() with an opaque "internal" error.
+  const requestedDuration = data?.durationDays == null ? 7 : Number(data.durationDays);
+  if (!ALLOWED_DUEL_DURATIONS.includes(requestedDuration)) {
+    throw new HttpsError("invalid-argument", "Nieprawidłowy czas trwania pojedynku.");
+  }
+  const verificationType = typeof data?.verificationType === "string" ? data.verificationType.toUpperCase() : "HONOR";
+  if (!ALLOWED_VERIFICATION_TYPES.includes(verificationType)) {
+    throw new HttpsError("invalid-argument", "Nieprawidłowy sposób weryfikacji.");
+  }
+  const category = typeof data?.category === "string" && data.category.trim() ? data.category.trim().slice(0, 50) : "Rozwój";
+  const physicalStakeInput = typeof data?.physicalStake === "string" ? data.physicalStake : "";
 
   const duelRef = db.collection("duels").doc();
   // audit (independent review, 6th audit round): createDuel had NO rate
@@ -145,6 +170,8 @@ export const createDuel = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (re
   const asPlayer1Query = db.collection("duels").where("player1Id", "==", uid).limit(MAX_DUELS_TO_SCAN);
   const asPlayer2Query = db.collection("duels").where("player2Id", "==", uid).limit(MAX_DUELS_TO_SCAN);
 
+  const trialActive = await isTrialActiveForEmail(request.auth?.token?.email);
+
   const result = await db.runTransaction(async (tx) => {
     const [{ ref: p1Ref, data: p1 }, { data: p2 }, limitSnap, blockSnapA, blockSnapB, asPlayer1Snap, asPlayer2Snap] = await Promise.all([
       getUserOrThrow(tx, uid),
@@ -168,7 +195,7 @@ export const createDuel = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (re
     const activeDuelCount =
       asPlayer1Snap.docs.filter((d) => isNonTerminalDuelStatus(d.data().status)).length +
       asPlayer2Snap.docs.filter((d) => isNonTerminalDuelStatus(d.data().status)).length;
-    const isPremium = p1.premiumPlan === "premium";
+    const isPremium = p1.premiumPlan === "premium" || trialActive;
     const activeDuelLimit = maxActiveDuelsForTier(isPremium);
     if (activeDuelCount >= activeDuelLimit) {
       throw new HttpsError(
@@ -188,8 +215,8 @@ export const createDuel = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (re
 
     const now = new Date();
     const nowIso = now.toISOString();
-    const resolvedDurationDays = Math.max(1, Math.floor(Number(data.durationDays) || 7));
-    const physicalStake = (data.physicalStake || "").trim().slice(0, 200) || "Duma i chwała";
+    const resolvedDurationDays = requestedDuration;
+    const physicalStake = physicalStakeInput.trim().slice(0, 200) || "Duma i chwała";
 
     tx.set(limitRef, { lastDuelCreatedAt: nowIso }, { merge: true });
     tx.update(p1Ref, applyXpDelta(p1, -stakeXp, now));
@@ -211,7 +238,7 @@ export const createDuel = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (re
       player2Progress: 0,
 
       challengeTitle,
-      category: data.category || "Rozwój",
+      category,
       xpPool: stakeXp * 2,
       player1XpBet: stakeXp,
       player2XpBet: stakeXp,
@@ -225,7 +252,7 @@ export const createDuel = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (re
       opponentId,
       title: challengeTitle,
       durationDays: resolvedDurationDays,
-      verificationType: data.verificationType || "HONOR",
+      verificationType,
       stakeXP: stakeXp,
       totalPoolXP: stakeXp * 2,
       physicalStake,
@@ -238,9 +265,15 @@ export const createDuel = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (re
   return result;
 });
 
+function nowFallbackIso(): string {
+  return new Date().toISOString();
+}
+
+const RAISE_RESPONSE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
 interface DuelActionRequest {
   duelId: string;
-  action: "accept_invite" | "decline_invite" | "cancel" | "raise_stake" | "accept_ultimatum" | "surrender" | "report_dispute";
+  action: "accept_invite" | "decline_invite" | "cancel" | "raise_stake" | "accept_ultimatum" | "withdraw_raise" | "surrender" | "report_dispute";
   addedXp?: number;
   customReward?: string;
   reason?: string;
@@ -311,7 +344,27 @@ export const resolveDuelAction = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
         if (!isPlayer2) throw new HttpsError("permission-denied", "Tylko wyzwany gracz może zaakceptować.");
         if (duel.status !== "pending") throw new HttpsError("failed-precondition", "Ten pojedynek nie oczekuje już na akceptację.");
 
+        // Audit round 16: createDuel enforces the per-plan concurrent-duel
+        // limit for the CHALLENGER only -- the accepting side was never
+        // checked, so a free user could accept any number of invites and
+        // hold many active duels at once. Counted here: every non-terminal
+        // duel of the accepter except this one, ignoring invites they have
+        // merely RECEIVED (still pending, not yet committed to).
+        const [asP1Snap, asP2Snap] = await Promise.all([
+          tx.get(db.collection("duels").where("player1Id", "==", uid).limit(50)),
+          tx.get(db.collection("duels").where("player2Id", "==", uid).limit(50)),
+        ]);
+        const committedCount =
+          asP1Snap.docs.filter((d) => isNonTerminalDuelStatus(d.data().status)).length +
+          asP2Snap.docs.filter((d) => d.id !== duelId && isNonTerminalDuelStatus(d.data().status) && d.data().status !== "pending").length;
         const { ref: userRef, data: u } = await getUserOrThrow(tx, uid);
+        const acceptLimit = maxActiveDuelsForTier(u.premiumPlan === "premium" || (await isTrialActiveForEmail(request.auth?.token?.email)));
+        if (committedCount >= acceptLimit) {
+          throw new HttpsError(
+            "resource-exhausted",
+            `Masz już ${committedCount} otwarty(e) pojedynek(i) -- limit Twojego planu to ${acceptLimit}. Zakończ któryś, aby przyjąć to wyzwanie.`
+          );
+        }
         const bet = duel.player2XpBet || 0;
         if (toTotalXp(u.level, u.xp) < bet) {
           throw new HttpsError("failed-precondition", "Masz za mało XP, aby zaakceptować to wyzwanie.");
@@ -371,7 +424,8 @@ export const resolveDuelAction = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
           status: "pending_ultimatum",
           lastActionBy: uid,
           proposedAddedXp: addedXp,
-          proposedReward: (data.customReward || "").slice(0, 200),
+          proposedReward: typeof data.customReward === "string" ? data.customReward.slice(0, 200) : "",
+          raisedAt: nowIso,
           updatedAt: nowIso,
         });
         return { message: `Podbiłeś stawkę o +${addedXp} XP. Rywal musi wyrównać lub spasować.` };
@@ -410,6 +464,24 @@ export const resolveDuelAction = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
           updatedAt: nowIso,
         });
         return { message: `Zaakceptowałeś ultimatum! Pula XP wzrosła o ${proposedAddedXp * 2} XP.` };
+      }
+
+      // Audit round 16: a raise froze the duel ("pending_ultimatum" blocks
+      // every submitDuelDay action) until the OTHER player answered -- if
+      // they never did, the raiser's XP and the whole duel were stuck
+      // forever. After 24h without an answer the raiser may take it back.
+      case "withdraw_raise": {
+        if (duel.status !== "pending_ultimatum") throw new HttpsError("failed-precondition", "Nie ma podbicia do wycofania.");
+        if (duel.lastActionBy !== uid) throw new HttpsError("permission-denied", "Możesz wycofać tylko własne podbicie.");
+        const raisedAtMs = new Date(duel.raisedAt || duel.updatedAt || 0).getTime();
+        if (Date.now() - raisedAtMs < RAISE_RESPONSE_WINDOW_MS) {
+          throw new HttpsError("failed-precondition", "Rywal ma 24h na odpowiedź. Spróbuj wycofać podbicie później.");
+        }
+        const refund = duel.proposedAddedXp || 0;
+        const { ref: userRef, data: u } = await getUserOrThrow(tx, uid);
+        if (refund > 0) tx.update(userRef, applyXpDelta(u, refund, now));
+        tx.update(duelRef, { status: "active", proposedAddedXp: 0, proposedReward: "", updatedAt: nowIso });
+        return { message: `Wycofałeś podbicie. ${refund} XP wróciło na Twoje konto.` };
       }
 
       case "surrender": {
@@ -462,7 +534,7 @@ export const resolveDuelAction = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
         if (duel.status !== "active" && duel.status !== "pending_ultimatum") {
           throw new HttpsError("failed-precondition", "Tylko aktywny pojedynek można zgłosić do sporu.");
         }
-        const reason = (data.reason || "").trim().slice(0, 500);
+        const reason = (typeof data.reason === "string" ? data.reason : "").trim().slice(0, 500);
         tx.update(duelRef, {
           status: "disputed",
           disputeReportedBy: uid,
@@ -484,7 +556,7 @@ export const resolveDuelAction = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
 
 interface SubmitDuelDayRequest {
   duelId: string;
-  action: "submit" | "approve" | "reject" | "claim_missed_self" | "claim_missed_opponent";
+  action: "submit" | "approve" | "reject" | "claim_missed_self" | "claim_missed_opponent" | "claim_review_timeout";
   dayNumber: number;
   proofUrl?: string;
   proofText?: string;
@@ -583,6 +655,7 @@ export const submitDuelDay = onCall({ maxInstances: MAX_CALL_INSTANCES }, async 
           proofUrl: verificationType === "PHOTO" ? data.proofUrl : undefined,
           proofText: verificationType === "NOTE" ? data.proofText?.trim() : undefined,
           rejectReason: undefined,
+          submittedAt: new Date().toISOString(),
         });
         message = `Wysłano dowód dla Dnia ${dayNumber}! Czekaj na zatwierdzenie przez przeciwnika.`;
         break;
@@ -597,12 +670,15 @@ export const submitDuelDay = onCall({ maxInstances: MAX_CALL_INSTANCES }, async 
         break;
       }
       case "reject": {
-        if (!data.rejectReason?.trim()) throw new HttpsError("invalid-argument", "Podanie powodu odrzucenia jest wymagane.");
+        // Audit round 16: a non-string crashed on .trim() ("internal"), and
+        // the length was uncapped straight into the duel doc's logs array.
+        const rejectReason = typeof data.rejectReason === "string" ? data.rejectReason.trim().slice(0, 500) : "";
+        if (!rejectReason) throw new HttpsError("invalid-argument", "Podanie powodu odrzucenia jest wymagane.");
         const target = opponentLogs.find((l) => l.dayNumber === dayNumber);
         if (target?.status !== "submitted_for_review") {
           throw new HttpsError("failed-precondition", "Ten dzień nie czeka na weryfikację.");
         }
-        opponentLogs = setStatus(opponentLogs, dayNumber, { status: "rejected" as DailyStatus, rejectReason: data.rejectReason.trim() });
+        opponentLogs = setStatus(opponentLogs, dayNumber, { status: "rejected" as DailyStatus, rejectReason });
         message = `Odrzuciłeś realizację Dnia ${dayNumber}.`;
         break;
       }
@@ -623,7 +699,14 @@ export const submitDuelDay = onCall({ maxInstances: MAX_CALL_INSTANCES }, async 
         break;
       }
       case "claim_missed_opponent": {
-        if (phase !== "SUDDEN_DEATH") throw new HttpsError("failed-precondition", "Zgłoszenie spóźnienia rywala jest dostępne tylko w dogrywce.");
+        // HIGH fix (audit round 16): this used to be SUDDEN_DEATH-only, so
+        // in the regular (ONGOING) phase an opponent who simply stopped
+        // submitting left their days "pending" forever -- evaluateDuel
+        // never finalized the duel, the pool stayed locked, and a free
+        // user's single duel slot was blocked permanently. The 24h deadline
+        // check below applies the same way in both phases.
+        if (phase === "COMPLETED") throw new HttpsError("failed-precondition", "Ten pojedynek już się zakończył.");
+        if (!duel.startedAt) throw new HttpsError("failed-precondition", "Brak daty rozpoczęcia pojedynku.");
         // audit (post-merge review): this used to only check phase/status,
         // with no check that the opponent's 24h submission window for
         // `dayNumber` had actually elapsed -- the same way `submit` above
@@ -633,7 +716,7 @@ export const submitDuelDay = onCall({ maxInstances: MAX_CALL_INSTANCES }, async 
         // zero real wait. Mirrors submit's elapsed-time gate: a day's
         // window only closes once a full multiple of 24h since startedAt
         // has passed for that day number.
-        if (duel.startedAt) {
+        {
           const dayDeadlineMs = new Date(duel.startedAt).getTime() + dayNumber * 24 * 60 * 60 * 1000;
           if (Date.now() < dayDeadlineMs) {
             throw new HttpsError("failed-precondition", "Termin 24h na przesłanie dowodu przez rywala jeszcze nie minął.");
@@ -644,7 +727,24 @@ export const submitDuelDay = onCall({ maxInstances: MAX_CALL_INSTANCES }, async 
           throw new HttpsError("failed-precondition", "Przeciwnik nie przegapił jeszcze tego dnia.");
         }
         opponentLogs = setStatus(opponentLogs, dayNumber, { status: "missed" as DailyStatus });
-        message = "Zgłoszono spóźnienie rywala. Pojedynek zostanie rozstrzygnięty.";
+        message = "Zgłoszono spóźnienie rywala.";
+        break;
+      }
+      // Audit round 16: the mirror-image stall -- the opponent never
+      // approves or rejects a submitted proof. After 48h of silence the
+      // submitter may claim the day approved.
+      case "claim_review_timeout": {
+        if (phase === "COMPLETED") throw new HttpsError("failed-precondition", "Ten pojedynek już się zakończył.");
+        const own = myLogs.find((l) => l.dayNumber === dayNumber);
+        if (own?.status !== "submitted_for_review") {
+          throw new HttpsError("failed-precondition", "Ten dzień nie czeka na weryfikację.");
+        }
+        const submittedMs = new Date(own.submittedAt || duel.updatedAt || nowFallbackIso()).getTime();
+        if (Date.now() - submittedMs < DUEL_REVIEW_TIMEOUT_MS) {
+          throw new HttpsError("failed-precondition", "Rywal ma 48h na weryfikację dowodu. Spróbuj później.");
+        }
+        myLogs = setStatus(myLogs, dayNumber, { status: "approved" as DailyStatus });
+        message = `Rywal nie zweryfikował Dnia ${dayNumber} w 48h -- dzień został zaliczony automatycznie.`;
         break;
       }
       default:
@@ -682,7 +782,10 @@ export const submitDuelDay = onCall({ maxInstances: MAX_CALL_INSTANCES }, async 
       updateData.winnerId = evaluation.winnerId;
       updateData.winnerName = evaluation.winnerName;
 
-      const pool = duel.xpPool || 100;
+      // Audit round 16: `|| 100` minted 100 XP out of nothing whenever the
+      // pool was legitimately 0 (e.g. after an admin refund +
+      // restore_to_active). No XP may enter the economy here.
+      const pool = typeof duel.xpPool === "number" ? duel.xpPool : 0;
       if (evaluation.winnerId === "tie") {
         // audit (independent review, 2026-09-07): Math.floor(pool/2) for
         // both players silently dropped 1 XP into the void whenever pool

@@ -31,7 +31,11 @@ interface DailyLog {
   proofUrl?: string; // Dla zdjęć
   proofText?: string; // Dla notatek
   rejectReason?: string; // Dla odrzuceń przez arbitraż
+  submittedAt?: string; // Kiedy wysłano dowód (limit 48h na weryfikację)
 }
+
+// Mirrors functions/src/domain/duel.ts's DUEL_REVIEW_TIMEOUT_MS.
+const DUEL_REVIEW_TIMEOUT_MS = 48 * 60 * 60 * 1000;
 
 interface ActiveDuelScreenProps {
   duel: {
@@ -202,7 +206,7 @@ function ActiveDuelScreen({ duel, onClose, onOpenNotifications }: ActiveDuelScre
   const [isSubmittingAction, setIsSubmittingAction] = useState(false);
 
   const submitDayAction = async (
-    action: "submit" | "approve" | "reject" | "claim_missed_self" | "claim_missed_opponent",
+    action: "submit" | "approve" | "reject" | "claim_missed_self" | "claim_missed_opponent" | "claim_review_timeout",
     dayNumber: number,
     extra?: { proofUrl?: string; proofText?: string; rejectReason?: string }
   ) => {
@@ -746,6 +750,17 @@ function ActiveDuelScreen({ duel, onClose, onOpenNotifications }: ActiveDuelScre
                         Oczekiwanie na ruch przeciwnika...
                       </p>
                     )}
+                    {currentMyDayLog.status === 'submitted_for_review' && currentMyDayLog.submittedAt &&
+                      Date.now() - new Date(currentMyDayLog.submittedAt).getTime() >= DUEL_REVIEW_TIMEOUT_MS && (
+                      <button
+                        type="button"
+                        disabled={isSubmittingAction}
+                        onClick={async () => { await submitDayAction("claim_review_timeout", selectedDay); }}
+                        className="mt-2 w-full py-2.5 rounded-xl bg-slate-950 hover:bg-slate-900 border border-amber-500/30 text-amber-300 font-bold text-[11px] uppercase tracking-wider transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                      >
+                        Rywal nie zweryfikował w 48h -- zalicz dzień
+                      </button>
+                    )}
                     {currentMyDayLog.status === 'approved' && (
                       <p className="text-emerald-400 font-bold flex items-center justify-center gap-1.5">
                         <CheckCircle2 className="w-4 h-4 text-emerald-400" />
@@ -911,19 +926,21 @@ function ActiveDuelScreen({ duel, onClose, onOpenNotifications }: ActiveDuelScre
                         ? "Przeciwnik przegapił termin dla tego dnia." 
                         : `Przeciwnik nie dostarczył jeszcze dowodu dla Dnia ${selectedDay}.`}
                     </p>
-                    {duelPhase === 'SUDDEN_DEATH' && currentOpponentDayLog.status === 'pending' && (
+                    {duelPhase !== 'COMPLETED' && currentOpponentDayLog.status === 'pending' && (
                       <button
                         type="button"
                         disabled={isSubmittingAction}
                         onClick={async () => {
-                          if (confirm(`Czy upłynął już termin 24h na dodanie dowodu przez rywala? Kliknięcie zakończy pojedynek Twoim zwycięstwem!`)) {
+                          if (confirm(duelPhase === 'SUDDEN_DEATH'
+                            ? `Czy upłynął już termin 24h na dodanie dowodu przez rywala? Kliknięcie zakończy pojedynek Twoim zwycięstwem!`
+                            : `Czy upłynął już termin 24h na dodanie dowodu przez rywala? Dzień zostanie oznaczony jako przegapiony przez rywala.`)) {
                             await submitDayAction("claim_missed_opponent", selectedDay);
                           }
                         }}
                         className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-red-950/40 hover:bg-red-950 border border-red-500/40 text-red-400 text-[10px] font-extrabold uppercase tracking-wide cursor-pointer transition-all disabled:opacity-60 disabled:cursor-not-allowed"
                       >
                         <Clock className="w-3.5 h-3.5" />
-                        <span>Rywal spóźnił się (Claim Victory)</span>
+                        <span>{duelPhase === 'SUDDEN_DEATH' ? 'Rywal spóźnił się (Claim Victory)' : 'Rywal przegapił termin'}</span>
                       </button>
                     )}
                   </div>

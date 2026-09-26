@@ -106,6 +106,7 @@ service cloud.firestore {
         && (!data.keys().hasAny(['walkthroughCompleted']) || (data.walkthroughCompleted is bool || data.walkthroughCompleted == null))
         && (!data.keys().hasAny(['isRestDayActive']) || (data.isRestDayActive is bool || data.isRestDayActive == null))
         && (!data.keys().hasAny(['restDayDate']) || (data.restDayDate is string || data.restDayDate == null))
+        && (!data.keys().hasAny(['restDayDates']) || (data.restDayDates is list && data.restDayDates.size() <= 14))
         && (!data.keys().hasAny(['availableRestDays']) || (data.availableRestDays is int || data.availableRestDays is float || data.availableRestDays == null))
         && (!data.keys().hasAny(['leagueTier']) || (data.leagueTier is string || data.leagueTier == null))
         && (!data.keys().hasAny(['leagueGroupId']) || (data.leagueGroupId is string || data.leagueGroupId == null))

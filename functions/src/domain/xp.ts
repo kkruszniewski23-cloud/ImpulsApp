@@ -306,50 +306,67 @@ export function computeStreak(
   lastCompletedAtVal: unknown,
   isRestDayActive: boolean,
   restDayDateVal: unknown,
-  now: Date = new Date()
+  now: Date = new Date(),
+  restDayDatesVal: unknown = []
 ): StreakResult {
   const differenceInDays = warsawDayDiff(lastCompletedAtVal, now);
 
-  let isMissedDayCoveredByRestDay = false;
-  if (differenceInDays > 1 && restDayDateVal) {
-    const restDayKey = warsawDayDiff(restDayDateVal, now) >= 0 ? getWarsawDayKey(new Date(restDayDateVal as string)) : null;
-    if (restDayKey) {
-      // audit finding #28: this used to build each missed day via
-      // `new Date(now); missedDate.setDate(missedDate.getDate() - i)` --
-      // getDate()/setDate() read/write the DAY in the RUNTIME's local
-      // timezone (usually UTC for Cloud Functions, but not guaranteed), then
-      // that instant got converted to its Europe/Warsaw calendar day. Warsaw
-      // civil days aren't uniformly 24h (23h the day DST starts, 25h the day
-      // it ends, last Sunday of March/October) -- stepping back in fixed
-      // 24-UTC-hour increments and only THEN mapping to a Warsaw day can
-      // skip or double-hit a Warsaw calendar day right at that boundary.
-      // Instead, do pure calendar-day arithmetic on the Warsaw day KEY
-      // itself (same trick warsawDayDiff already uses above): anchor
-      // "today" at UTC midnight of its own Warsaw day-key string, then
-      // subtracting i*24h from THAT is exact Gregorian day-counting with no
-      // timezone or DST involved at all.
-      const todayWarsawMidnightUtc = new Date(`${getWarsawDayKey(now)}T00:00:00Z`);
-      for (let i = 1; i < differenceInDays; i++) {
-        const missedDateKey = new Date(todayWarsawMidnightUtc.getTime() - i * 24 * 60 * 60 * 1000)
-          .toISOString()
-          .slice(0, 10);
-        if (missedDateKey === restDayKey) {
-          isMissedDayCoveredByRestDay = true;
-          break;
-        }
-      }
-    }
+  if (lastCompletedAtVal == null || differenceInDays < 0) {
+    return { streak: 1, usedRestDay: false };
   }
-
+  // Audit round 16: the same-day check used to run AFTER the rest-day
+  // branch, so a second completion on the same day with a rest day active
+  // bumped the streak by one extra for free.
+  if (differenceInDays === 0) {
+    return { streak: currentStreak, usedRestDay: false };
+  }
   if (differenceInDays === 1) {
     return { streak: currentStreak + 1, usedRestDay: false };
   }
-  if (isRestDayActive || isMissedDayCoveredByRestDay) {
-    return { streak: currentStreak + 1, usedRestDay: true };
+
+  // HIGH fix (audit round 16): any active rest day used to preserve a gap of
+  // ANY length (`isRestDayActive || covered`), and one rest day matching ANY
+  // missed day covered all of them -- a single rest day saved a 30-day
+  // break. Now every missed Warsaw day must be covered by its own rest day:
+  // - each date in restDayDates (server-only history kept by
+  //   activateRestDay) and the legacy single restDayDate cover exactly that
+  //   day;
+  // - a rest day activated TODAY (or a legacy active one with no date) may
+  //   instead cover exactly one missed day retroactively -- the "I missed
+  //   yesterday, save my streak" flow the widget offers.
+  const covered = new Set<string>();
+  const toDayKey = (v: unknown): string | null => {
+    if (typeof v !== "string" || !v) return null;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+    const d = new Date(v);
+    return isNaN(d.getTime()) ? null : getWarsawDayKey(d);
+  };
+  if (Array.isArray(restDayDatesVal)) {
+    for (const v of restDayDatesVal) {
+      const key = toDayKey(v);
+      if (key) covered.add(key);
+    }
   }
-  if (differenceInDays > 1 || lastCompletedAtVal == null || differenceInDays < 0) {
+  const legacyKey = toDayKey(restDayDateVal);
+  if (legacyKey) covered.add(legacyKey);
+
+  const todayKey = getWarsawDayKey(now);
+  let retroactiveCovers = isRestDayActive && (legacyKey === null || legacyKey === todayKey) ? 1 : 0;
+
+  // audit finding #28: pure calendar-day arithmetic on the Warsaw day KEY
+  // (anchor "today" at UTC midnight of its own key string, step back whole
+  // 24h days) so DST transitions can't skip or double-hit a day.
+  const todayWarsawMidnightUtc = new Date(`${todayKey}T00:00:00Z`);
+  for (let i = 1; i < differenceInDays; i++) {
+    const missedDateKey = new Date(todayWarsawMidnightUtc.getTime() - i * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+    if (covered.has(missedDateKey)) continue;
+    if (retroactiveCovers > 0) {
+      retroactiveCovers -= 1;
+      continue;
+    }
     return { streak: 1, usedRestDay: false };
   }
-  // differenceInDays === 0: already completed today, unchanged.
-  return { streak: currentStreak, usedRestDay: false };
+  return { streak: currentStreak + 1, usedRestDay: true };
 }

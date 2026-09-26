@@ -21,6 +21,8 @@ import { getWarsawDayKey } from "./domain/xp";
  * day). Using getWarsawDayKey() here for both makes the comparison actually
  * work.
  */
+const RESTDAY_HISTORY_LIMIT = 14;
+
 export const activateRestDay = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
@@ -54,10 +56,21 @@ export const activateRestDay = onCall({ maxInstances: MAX_CALL_INSTANCES }, asyn
       throw new HttpsError("failed-precondition", "Nie masz dostępnych dni regeneracji!");
     }
 
+    // Audit round 16: restDayDate alone is overwritten by the next
+    // activation, so computeStreak couldn't tell which of several missed days
+    // were really covered -- it guessed generously instead (one rest day
+    // bridged any gap). restDayDates keeps a short, server-only history so
+    // every missed day must be covered by its own rest day.
+    const previousDates: string[] = Array.isArray(data.restDayDates)
+      ? data.restDayDates.filter((d: unknown): d is string => typeof d === "string")
+      : [];
+    const restDayDates = [...previousDates.filter((d) => d !== todayKey), todayKey].slice(-RESTDAY_HISTORY_LIMIT);
+
     const update = {
       availableRestDays: availableRestDays - 1,
       isRestDayActive: true,
       restDayDate: todayKey,
+      restDayDates,
       updatedAt: now.toISOString(),
     };
     tx.update(userRef, update);

@@ -5349,7 +5349,7 @@ export default function App() {
                       onAddHabit={handleAddHabit}
                       onEditHabit={handleEditHabit}
                       onDeleteHabit={handleDeleteHabit}
-                      isPremiumForHabits={paymentPlan !== "none"}
+                      isPremiumForHabits={isPro}
                       reflections={reflections}
                       onSubmitReflection={handleSubmitReflection}
                       drawnChallengesThisDay={drawnChallengesThisDay}
@@ -5365,23 +5365,12 @@ export default function App() {
                       onUpdateStats={handleUpdateUserStats}
                       onNavigateToTab={handleNavigateToTab}
                       onFocusMinutesUpdated={handleFocusMinutesUpdated}
-                      // MEDIUM fix (independent audit round 9, task #171): NOT
-                      // the general isPro (premiumPlan === "premium" ||
-                      // paymentPlan !== "none") -- premiumPlan alone is also
-                      // forced "premium" locally during the free-trial
-                      // simulation (see the trial effect above, keyed off
-                      // trialStartDate), a state that never reaches Firestore.
-                      // completeChallenge.ts's own premium-bonus check reads
-                      // only the real Firestore premiumPlan, so trial users
-                      // were shown a 1.1x bonus here that the server never
-                      // actually paid out. paymentPlan is untouched by the
-                      // trial simulation and is always kept in sync with the
-                      // real Firestore/RevenueCat value (see the webhook,
-                      // which writes premiumPlan and paymentPlan together
-                      // atomically), so paymentPlan !== "none" is exactly
-                      // completeChallenge.ts's own check, expressed in terms
-                      // this client can compute honestly.
-                      hasServerPremiumBonus={paymentPlan !== "none"}
+                      // Audit round 16: the server now honours the 3-day
+                      // trial too (functions/src/premium.ts reads the
+                      // server-owned trial_starts record), so the
+                      // trial-inclusive isPro is again exactly what
+                      // completeChallenge.ts/createHabit.ts enforce.
+                      hasServerPremiumBonus={isPro}
                     />
                   )}
                   {activeTab === "community" && (

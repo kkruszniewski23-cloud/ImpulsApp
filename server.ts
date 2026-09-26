@@ -668,7 +668,16 @@ app.post("/api/analytics/ai-insight", requireAuth, async (req: AuthedRequest, re
   }
   try {
     const userSnap = await firestore.collection("users").doc(req.uid!).get();
-    const isPremium = userSnap.exists && userSnap.data()?.premiumPlan === "premium";
+    let isPremium = userSnap.exists && userSnap.data()?.premiumPlan === "premium";
+    // Audit round 16: the 3-day trial is server-known too (trial_starts,
+    // written only by claimTrialStartDate) -- same check as
+    // functions/src/premium.ts's isTrialActiveForEmail.
+    if (!isPremium && req.callerEmail) {
+      const emailKey = crypto.createHash("sha256").update(req.callerEmail.trim().toLowerCase()).digest("hex");
+      const trialSnap = await firestore.collection("trial_starts").doc(emailKey).get();
+      const startMs = new Date(String(trialSnap.data()?.trialStartDate ?? "")).getTime();
+      isPremium = !Number.isNaN(startMs) && Date.now() >= startMs && Date.now() - startMs < 3 * 24 * 60 * 60 * 1000;
+    }
     if (!isPremium) {
       return res.status(403).json({ error: "Analiza AI jest dostępna wyłącznie w planie Premium." });
     }

@@ -288,6 +288,8 @@ interface DashboardProps {
   // RevenueCat webhook always writes atomically together with
   // premiumPlan === "premium" -- see revenueCatWebhook.ts -- and which the
   // trial simulation never touches).
+  // Audit round 16: the server now recognises the 3-day trial as well
+  // (functions/src/premium.ts), so App.tsx passes the trial-inclusive isPro.
   hasServerPremiumBonus?: boolean;
 }
 
@@ -1003,10 +1005,8 @@ function Dashboard({
       {(() => {
         // Custom-habits feature: limit is a UI preview only -- createHabit.ts
         // always re-derives the real premiumPlan server-side and is the
-        // actual gate. isPremiumForHabits is the trial-excluded signal (see
-        // its prop comment) so this preview can't drift from what the
-        // server will actually allow, the same class of bug already fixed
-        // once for the XP bonus preview.
+        // actual gate (which, since audit round 16, also honours the 3-day
+        // trial -- so App.tsx passes the trial-inclusive isPro here).
         const habitLimit = isPremiumForHabits ? 10 : 1;
         const activeHabitsCount = habits.filter(h => h.active !== false).length;
         const canAddHabit = activeHabitsCount < habitLimit;

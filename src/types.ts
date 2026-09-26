@@ -57,6 +57,7 @@ export interface UserStats {
   availableRestDays?: number;
   isRestDayActive?: boolean;
   restDayDate?: string;
+  restDayDates?: string[]; // server-only history of activated rest days (activateRestDay)
   bodyXp?: number;
   mindXp?: number;
   workXp?: number;

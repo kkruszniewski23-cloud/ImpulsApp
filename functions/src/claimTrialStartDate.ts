@@ -1,6 +1,6 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
-import * as crypto from "crypto";
 import { db, MAX_CALL_INSTANCES } from "./admin";
+import { trialEmailKey } from "./premium";
 
 /**
  * Security/perf audit (2026-09-18, round 13): App.tsx's registration flow
@@ -41,7 +41,7 @@ export const claimTrialStartDate = onCall({ maxInstances: MAX_CALL_INSTANCES }, 
     return { trialStartDate: new Date().toISOString() };
   }
 
-  const emailKey = crypto.createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
+  const emailKey = trialEmailKey(email);
   const ref = db.collection("trial_starts").doc(emailKey);
 
   const trialStartDate = await db.runTransaction(async (tx) => {

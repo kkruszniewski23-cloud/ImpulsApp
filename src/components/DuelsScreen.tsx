@@ -64,6 +64,7 @@ interface FirestoreDuel {
   lastActionBy?: string;
   proposedAddedXp?: number;
   proposedReward?: string;
+  raisedAt?: string;
   winnerId?: string;
   winnerName?: string;
   startedAt?: string;
@@ -316,6 +317,24 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
       onOpenNotifications(`⚔️ ${response.data?.message || "Zaakceptowałeś ultimatum!"}`);
     } catch (error: any) {
       onOpenNotifications(`❌ ${error?.message || "Nie udało się zaakceptować ultimatum."}`);
+    } finally {
+      pendingDuelActionIdsRef.current.delete(duelId);
+    }
+  };
+
+  // Audit round 16: withdraw_raise -- the rival has 24h to answer a raise;
+  // after that the raiser can take it back instead of the duel staying
+  // frozen forever (see duelActions.ts).
+  const handleWithdrawRaise = async (duelId: string) => {
+    if (!auth.currentUser) return;
+    if (pendingDuelActionIdsRef.current.has(duelId)) return;
+
+    pendingDuelActionIdsRef.current.add(duelId);
+    try {
+      const response: any = await callDuelActionGuarded({ duelId, action: "withdraw_raise" });
+      onOpenNotifications(`↩️ ${response.data?.message || "Wycofałeś podbicie."}`);
+    } catch (error: any) {
+      onOpenNotifications(`❌ ${error?.message || "Nie udało się wycofać podbicia."}`);
     } finally {
       pendingDuelActionIdsRef.current.delete(duelId);
     }
@@ -790,6 +809,15 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
                       <p className="text-[10px] text-slate-400 animate-pulse">
                         Zaproponowałeś podbicie o +{duel.proposedAddedXp} XP i nagrodę "{duel.proposedReward}".
                       </p>
+                      {Date.now() - new Date(duel.raisedAt || duel.updatedAt || Date.now()).getTime() >= 24 * 60 * 60 * 1000 && (
+                        <button
+                          type="button"
+                          onClick={() => handleWithdrawRaise(duel.id)}
+                          className="mt-2 w-full bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 font-bold text-[11px] py-2.5 px-3 rounded-xl cursor-pointer transition-all min-h-[44px]"
+                        >
+                          Rywal nie odpowiada od 24h -- wycofaj podbicie (+{duel.proposedAddedXp} XP)
+                        </button>
+                      )}
                     </div>
                   )
                 ) : duel.status === "disputed" ? (
