@@ -9,9 +9,15 @@ import { useOnlineStatus } from "../hooks/useOnlineStatus";
 interface OnboardingProps {
   onComplete: (prefs: UserPreferences) => void;
   onBackToWelcome?: () => void;
+  // Audit round 16: set when the account already exists via Google/Apple
+  // sign-in. The email/password fields used to be mandatory here anyway --
+  // the password was then silently discarded, and the typed email (not the
+  // Google one) was stored as the account's email.
+  socialEmail?: string | null;
 }
 
-export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingProps) {
+export default function Onboarding({ onComplete, onBackToWelcome, socialEmail }: OnboardingProps) {
+  const isSocial = !!socialEmail;
   const { t } = useTranslation();
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [selectedInterests, setSelectedInterests] = useState<string[]>([]);
@@ -113,6 +119,7 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
   const passwordsMatch = password === confirmPassword && password.length > 0;
   
   const isPasswordValid = hasMinLength && hasUppercase && hasDigit && hasSpecialChar && passwordsMatch;
+  const credentialsOk = isSocial || (!!email.trim() && isPasswordValid);
   const [difficulty, setDifficulty] = useState<"beginner" | "intermediate" | "advanced" | "expert">("intermediate");
   // audit E5: no acceptance was ever collected or recorded at registration,
   // despite Regulamin/Polityka Prywatności existing as linked documents --
@@ -400,6 +407,7 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
               )}
             </div>
 
+            {!isSocial && (<>
             {/* Email */}
             <div>
               <label htmlFor="input-email" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
@@ -508,6 +516,7 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
                 </button>
               </div>
             </div>
+            </>)}
 
             {/* Age Segment */}
             <div>
@@ -632,8 +641,7 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
                   nickname.trim().length < 3 ||
                   isNicknameTaken ||
                   isCheckingNickname ||
-                  !email.trim() ||
-                  !isPasswordValid ||
+                  !credentialsOk ||
                   !policyAccepted
                 }
                 onClick={() => {
@@ -643,15 +651,14 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
                     nickname.trim().length >= 3 &&
                     !isNicknameTaken &&
                     !isCheckingNickname &&
-                    email.trim() &&
-                    isPasswordValid &&
+                    credentialsOk &&
                     policyAccepted
                   ) {
                     onComplete({
                       name: name.trim(),
                       nickname: nickname.trim().toLowerCase(),
-                      email: email.trim(),
-                      password,
+                      email: isSocial ? (socialEmail as string) : email.trim(),
+                      password: isSocial ? "" : password,
                       interests: selectedInterests,
                       goals: selectedGoals,
                       ageRange,
@@ -666,8 +673,7 @@ export default function Onboarding({ onComplete, onBackToWelcome }: OnboardingPr
                   nickname.trim().length >= 3 &&
                   !isNicknameTaken &&
                   !isCheckingNickname &&
-                  email.trim() &&
-                  isPasswordValid &&
+                  credentialsOk &&
                   policyAccepted
                     ? "bg-white text-slate-950 hover:bg-slate-50 shadow-lg cursor-pointer"
                     : "bg-slate-800 text-slate-500 cursor-not-allowed"

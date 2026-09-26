@@ -86,7 +86,7 @@ describe("awardRewardXp -- daily_review", () => {
 
   it("credits XP when a matching dailyReviews doc exists for that user", async () => {
     const uid = await seedUser({ level: 1, xp: 0 });
-    const reviewDate = "2026-06-01";
+    const reviewDate = getWarsawDayKey(); // audit round 16: only today/yesterday qualify
     await seedReview(uid, reviewDate);
 
     const result = await awardRewardXp.run(callableRequest({ reason: "daily_review", reviewDate }, uid));
@@ -99,19 +99,19 @@ describe("awardRewardXp -- daily_review", () => {
   it("rejects a reviewDate with no matching document", async () => {
     const uid = await seedUser();
     await expect(
-      awardRewardXp.run(callableRequest({ reason: "daily_review", reviewDate: "2026-01-01" }, uid))
+      awardRewardXp.run(callableRequest({ reason: "daily_review", reviewDate: getWarsawDayKey() }, uid))
     ).rejects.toThrow(/Nie znaleziono podsumowania/);
   });
 
   it("blocks a second claim for the same review", async () => {
     const uid = await seedUser({ level: 1, xp: 0 });
-    const reviewDate = "2026-06-02";
+    const reviewDate = getWarsawDayKey(); // audit round 16: only today/yesterday qualify
     await seedReview(uid, reviewDate);
 
     await awardRewardXp.run(callableRequest({ reason: "daily_review", reviewDate }, uid));
     await expect(
       awardRewardXp.run(callableRequest({ reason: "daily_review", reviewDate }, uid))
-    ).rejects.toThrow(/już przyznana/);
+    ).rejects.toThrow(/przyznana/);
   });
 
   // The review doc's id is always built server-side as review-${callerUid}-
@@ -124,7 +124,7 @@ describe("awardRewardXp -- daily_review", () => {
   it("rejects a review doc whose internal userId disagrees with its own id (defense-in-depth)", async () => {
     const attacker = await seedUser();
     const someoneElsesUid = await seedUser();
-    const reviewDate = "2026-06-03";
+    const reviewDate = getWarsawDayKey(); // audit round 16: only today/yesterday qualify
     await seedReview(attacker, reviewDate, { userId: someoneElsesUid });
     await expect(
       awardRewardXp.run(callableRequest({ reason: "daily_review", reviewDate }, attacker))

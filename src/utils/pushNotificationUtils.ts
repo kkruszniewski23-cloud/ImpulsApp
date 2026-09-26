@@ -42,6 +42,18 @@ async function persistToken(uid: string, token: string): Promise<void> {
  * still show as consented with a live, unused token sitting in Firestore
  * (audit E4).
  */
+// Audit round 16: logging out left this device's FCM token on the account,
+// so on a shared/handed-over device the next person kept receiving the
+// previous account's pushes (duel invites, comments, streak reminders).
+// Called before signOut (the write needs the still-valid session); the
+// next login on this device re-registers its token as usual.
+export async function clearPushTokenForLogout(uid: string): Promise<void> {
+  await setDoc(doc(db, "users", uid, "private", "pii"), {
+    notification_token: deleteField(),
+    updatedAt: new Date().toISOString()
+  }, { merge: true });
+}
+
 export async function persistPushDenial(uid: string): Promise<void> {
   const userRef = doc(db, "users", uid);
   await updateDoc(userRef, {

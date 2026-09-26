@@ -24,7 +24,7 @@ const LeagueScreen = lazy(() => import("./components/LeagueScreen"));
 const AdminPanel = lazy(() => import("./components/AdminPanel"));
 const DuelsScreen = lazy(() => import("./components/DuelsScreen"));
 import { markAppOpened } from "./utils/notificationsService";
-import { requestPushPermission, persistPushDenial } from "./utils/pushNotificationUtils";
+import { requestPushPermission, persistPushDenial, clearPushTokenForLogout } from "./utils/pushNotificationUtils";
 import { getWeekKey, getWarsawMonthKey, getWarsawDayKey, isGoldenDayForUser } from "./utils/dateUtils";
 import { clearAvatarCache } from "./utils/imageCache";
 import { UserPreferences, UserStats, Challenge, FeedPost, Badge, SmartGoal, GoalStep, DailyReflection, InAppNotification, Habit, RewardXpReason, RewardXpProof, CompleteHabitActionResult } from "./types";
@@ -2749,7 +2749,9 @@ export default function App() {
         };
 
         const newPrivatePii = {
-          email: preferences.email,
+          // Audit round 16: the provider-verified account email, not
+          // whatever was typed into the onboarding form.
+          email: auth.currentUser.email || preferences.email,
           isEmailConfirmed: true,
           // Proof of consent (audit E5): recorded server-write-time, not
           // from client input, and firestore.rules requires this field on
@@ -4788,6 +4790,14 @@ export default function App() {
 
   const handleLogout = useCallback(async () => {
     try {
+      // Best-effort, bounded: never let a slow/offline write block logout.
+      const loggingOutUid = auth.currentUser?.uid;
+      if (loggingOutUid) {
+        await Promise.race([
+          clearPushTokenForLogout(loggingOutUid).catch((e) => console.warn("Failed to clear push token on logout:", e)),
+          new Promise((resolve) => setTimeout(resolve, 3000)),
+        ]);
+      }
       await signOut(auth);
       // audit finding #40: clearAvatarCache() existed but nothing ever
       // called it -- a device switching between accounts kept the previous
@@ -5828,6 +5838,7 @@ export default function App() {
             <Onboarding 
               onComplete={handleOnboardingComplete} 
               onBackToWelcome={() => setShowOnboarding(false)}
+              socialEmail={auth.currentUser?.email ?? null}
             />
           </div>
         )}

@@ -1095,7 +1095,12 @@ app.post("/api/send-code", async (req, res) => {
   }
 
   const { email } = req.body;
-  if (!email || typeof email !== "string" || !email.includes("@")) {
+  // Audit round 16 (MEDIUM): only `includes("@")` was checked -- a value like
+  // "a@x.com,b@y.com" (or with spaces/angle brackets) is a recipient LIST to
+  // the SMTP fallback (nodemailer), so one request mailed a code to many
+  // arbitrary addresses (spam relay), and an unbounded length went straight
+  // into the Firestore doc id / logs. One plain address, RFC length limit.
+  if (!email || typeof email !== "string" || email.length > 254 || !/^[^\s@,;<>()"]+@[^\s@,;<>()"]+\.[^\s@,;<>()"]{2,}$/.test(email.trim())) {
     return res.status(400).json({ error: "Podaj prawidłowy adres e-mail." });
   }
 
