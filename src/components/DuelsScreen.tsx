@@ -84,6 +84,13 @@ interface DuelsScreenProps {
   onOpenNotifications: (text: string) => void;
 }
 
+// Mirrors functions/src/duelActions.ts EARLY_SURRENDER_WINDOW_MS: surrender
+// within 24h of the start cancels the duel and refunds both stakes.
+function isEarlySurrender(duel: { startedAt?: string }): boolean {
+  const started = duel.startedAt ? new Date(duel.startedAt).getTime() : NaN;
+  return Number.isFinite(started) && Date.now() - started < 24 * 60 * 60 * 1000;
+}
+
 function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
   const [loading, setLoading] = useState<boolean>(true);
   const [activeDuels, setActiveDuels] = useState<FirestoreDuel[]>([]);
@@ -798,7 +805,7 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
                           onClick={() => handleSurrender(duel.id)}
                           className="w-full bg-slate-950 hover:bg-rose-950/40 border border-slate-800 hover:border-rose-500/30 text-slate-400 hover:text-rose-200 font-bold text-xs py-2.5 px-3 rounded-xl cursor-pointer transition-all text-center min-h-[44px]"
                         >
-                          Poddaję się (Tracę {isPlayer1 ? duel.player1XpBet : duel.player2XpBet} XP)
+                          {isEarlySurrender(duel) ? "Poddaję się (pojedynek zostanie anulowany, stawki wracają)" : `Poddaję się (Tracę ${isPlayer1 ? duel.player1XpBet : duel.player2XpBet} XP)`}
                         </button>
                       </div>
                     </div>
@@ -933,7 +940,7 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
                         onClick={() => handleSurrender(duel.id)}
                         className="w-full bg-slate-950 hover:bg-rose-950/40 border border-slate-850 hover:border-rose-500/30 text-slate-400 hover:text-rose-200 font-bold text-xs py-2.5 px-3 rounded-xl cursor-pointer transition-all text-center min-h-[44px]"
                       >
-                        Poddaj się (Tracę {isPlayer1 ? duel.player1XpBet : duel.player2XpBet} XP)
+                        {isEarlySurrender(duel) ? "Poddaj się (anulowanie, stawki wracają)" : `Poddaj się (Tracę ${isPlayer1 ? duel.player1XpBet : duel.player2XpBet} XP)`}
                       </button>
 
                       <button
@@ -1036,6 +1043,16 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
                       <span className="text-[9px] font-bold text-slate-500 bg-slate-500/10 px-2.5 py-1 rounded-full border border-slate-500/20 shrink-0">
                         Odrzucone
                       </span>
+                    ) : d.winnerId === "cancelled" ? (
+                      // Audit round 17: surrender within 24h -> stakes refunded.
+                      <span className="text-[9px] font-bold text-slate-400 bg-slate-500/10 px-2.5 py-1 rounded-full border border-slate-500/20 shrink-0">
+                        Anulowany
+                      </span>
+                    ) : d.winnerId === "tie" ? (
+                      // Audit round 17: a tie used to be shown as "Przegrana".
+                      <span className="text-[9px] font-bold text-amber-400 bg-amber-500/10 px-2.5 py-1 rounded-full border border-amber-500/20 shrink-0">
+                        Remis
+                      </span>
                     ) : (
                       <span className="text-[9px] font-bold text-rose-500 bg-rose-500/10 px-2.5 py-1 rounded-full border border-rose-500/20 shrink-0">
                         Przegrana
@@ -1050,7 +1067,13 @@ function DuelsScreen({ userXp, onOpenNotifications }: DuelsScreenProps) {
                   <div className="flex justify-between items-center text-[10px] text-slate-500 font-mono border-t border-slate-900/60 pt-2.5 gap-2">
                     <span className="truncate">Kategoria: <strong className="text-slate-400">{d.category}</strong></span>
                     <span className="shrink-0 font-bold text-indigo-400">
-                      🏆 {isIWinner ? `+${d.xpPool} XP` : "0 XP"}
+                      🏆 {isIWinner
+                        ? `+${d.xpPool} XP`
+                        : d.winnerId === "cancelled"
+                          ? "zwrot stawki"
+                          : d.winnerId === "tie"
+                            ? `+${Math.floor((d.xpPool || 0) / 2)} XP`
+                            : "0 XP"}
                     </span>
                   </div>
                 </div>

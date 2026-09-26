@@ -149,6 +149,22 @@ export function applyXpDelta(
 }
 
 /**
+ * Decision after audit round 17: XP that only moves between players in a
+ * duel (stakes, refunds, pool payouts) changes xp/level but NOT the weekly/
+ * monthly ranking counters -- otherwise two accounts of the same person
+ * could funnel XP into one account's league/leaderboard via a duel the other
+ * immediately surrenders.
+ */
+export function applyLevelXpDelta(
+  userData: { xp?: number; level?: number },
+  amount: number,
+  now: Date = new Date()
+): { xp: number; level: number; updatedAt: string } {
+  const mainXp = applyMainXp(userData.xp || 0, userData.level || 1, amount);
+  return { xp: mainXp.xp, level: mainXp.level, updatedAt: now.toISOString() };
+}
+
+/**
  * Mirrors src/utils/dateUtils.ts getWeekKey exactly. See that file for the
  * full rationale (audit G1): the old version used date.getDay()/getDate()
  * straight off the Date object -- this function runs inside a Cloud

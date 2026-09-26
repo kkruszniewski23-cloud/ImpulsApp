@@ -2,7 +2,7 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
 import { db, isAdminUser, storageBucket, MAX_CALL_INSTANCES } from "./admin";
 import { isTrialActiveForToken } from "./premium";
-import { applyXpDelta, toTotalXp } from "./domain/xp";
+import { applyLevelXpDelta, toTotalXp } from "./domain/xp";
 import {
   initLogs,
   evaluateDuel,
@@ -219,7 +219,7 @@ export const createDuel = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (re
     const physicalStake = physicalStakeInput.trim().slice(0, 200) || "Duma i chwała";
 
     tx.set(limitRef, { lastDuelCreatedAt: nowIso }, { merge: true });
-    tx.update(p1Ref, applyXpDelta(p1, -stakeXp, now));
+    tx.update(p1Ref, applyLevelXpDelta(p1, -stakeXp, now));
     tx.set(duelRef, {
       player1Id: uid,
       player1Name: p1.name || "Użytkownik",
@@ -269,6 +269,7 @@ function nowFallbackIso(): string {
   return new Date().toISOString();
 }
 
+const EARLY_SURRENDER_WINDOW_MS = 24 * 60 * 60 * 1000;
 const RAISE_RESPONSE_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 interface DuelActionRequest {
@@ -370,7 +371,7 @@ export const resolveDuelAction = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
           throw new HttpsError("failed-precondition", "Masz za mało XP, aby zaakceptować to wyzwanie.");
         }
 
-        tx.update(userRef, applyXpDelta(u, -bet, now));
+        tx.update(userRef, applyLevelXpDelta(u, -bet, now));
         tx.update(duelRef, { status: "active", startedAt: nowIso, updatedAt: nowIso });
         return { message: "Zaakceptowałeś pojedynek! Walka rozpoczyna się natychmiast." };
       }
@@ -382,7 +383,7 @@ export const resolveDuelAction = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
         const { ref: p1Ref, data: p1 } = await getUserOrThrow(tx, duel.player1Id);
         const refund = duel.player1XpBet || 0;
 
-        tx.update(p1Ref, applyXpDelta(p1, refund, now));
+        tx.update(p1Ref, applyLevelXpDelta(p1, refund, now));
         tx.update(duelRef, { status: "completed", winnerId: "declined", winnerName: "Odrzucono wyzwanie", updatedAt: nowIso });
         return { message: `Odrzuciłeś wyzwanie. Zakład ${refund} XP wrócił do przeciwnika.` };
       }
@@ -394,7 +395,7 @@ export const resolveDuelAction = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
         const { ref: p1Ref, data: p1 } = await getUserOrThrow(tx, uid);
         const refund = duel.player1XpBet || 0;
 
-        tx.update(p1Ref, applyXpDelta(p1, refund, now));
+        tx.update(p1Ref, applyLevelXpDelta(p1, refund, now));
         tx.delete(duelRef);
         return { message: `Anulowano wyzwanie. Zakład ${refund} XP wrócił na Twoje konto.` };
       }
@@ -419,7 +420,7 @@ export const resolveDuelAction = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
           throw new HttpsError("failed-precondition", "Masz za mało XP, aby podbić stawkę o tyle punktów.");
         }
 
-        tx.update(userRef, applyXpDelta(u, -addedXp, now));
+        tx.update(userRef, applyLevelXpDelta(u, -addedXp, now));
         tx.update(duelRef, {
           status: "pending_ultimatum",
           lastActionBy: uid,
@@ -452,7 +453,7 @@ export const resolveDuelAction = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
         const updatedPhysicalStakes = [...(duel.physicalStakes || [])];
         if (proposedReward.trim() !== "") updatedPhysicalStakes.push(proposedReward.trim());
 
-        tx.update(userRef, applyXpDelta(u, -proposedAddedXp, now));
+        tx.update(userRef, applyLevelXpDelta(u, -proposedAddedXp, now));
         tx.update(duelRef, {
           status: "active",
           xpPool: (duel.xpPool || 0) + proposedAddedXp * 2,
@@ -479,7 +480,7 @@ export const resolveDuelAction = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
         }
         const refund = duel.proposedAddedXp || 0;
         const { ref: userRef, data: u } = await getUserOrThrow(tx, uid);
-        if (refund > 0) tx.update(userRef, applyXpDelta(u, refund, now));
+        if (refund > 0) tx.update(userRef, applyLevelXpDelta(u, refund, now));
         tx.update(duelRef, { status: "active", proposedAddedXp: 0, proposedReward: "", updatedAt: nowIso });
         return { message: `Wycofałeś podbicie. ${refund} XP wróciło na Twoje konto.` };
       }
@@ -504,16 +505,38 @@ export const resolveDuelAction = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
         const pendingRaise = duel.status === "pending_ultimatum" ? (duel.proposedAddedXp || 0) : 0;
         const raiserId = duel.lastActionBy;
 
+        // Decision after audit round 17: surrendering within 24h of the start
+        // is the XP-funnelling pattern (a second account concedes at once),
+        // so nobody wins the pool: each player just gets their own stake
+        // back, plus an unmatched raise to whoever raised it.
+        const startedMs = duel.startedAt ? new Date(duel.startedAt).getTime() : NaN;
+        if (Number.isFinite(startedMs) && Date.now() - startedMs < EARLY_SURRENDER_WINDOW_MS) {
+          const p1 = await getUserOrThrow(tx, duel.player1Id);
+          const p2 = await getUserOrThrow(tx, duel.player2Id);
+          const p1Refund = (duel.player1XpBet || 0) + (raiserId === duel.player1Id ? pendingRaise : 0);
+          const p2Refund = (duel.player2XpBet || 0) + (raiserId === duel.player2Id ? pendingRaise : 0);
+          if (p1Refund > 0) tx.update(p1.ref, applyLevelXpDelta(p1.data, p1Refund, now));
+          if (p2Refund > 0) tx.update(p2.ref, applyLevelXpDelta(p2.data, p2Refund, now));
+          tx.update(duelRef, {
+            status: "completed",
+            winnerId: "cancelled",
+            winnerName: "Anulowany",
+            surrenderedBy: uid,
+            updatedAt: nowIso,
+          });
+          return { message: "Poddałeś pojedynek w ciągu pierwszych 24h -- pojedynek anulowano, a obie strony odzyskały swoje stawki." };
+        }
+
         const { ref: winnerRef, data: winner } = await getUserOrThrow(tx, winnerId);
         const raiserFetch = pendingRaise > 0 && raiserId && raiserId !== winnerId
           ? await getUserOrThrow(tx, raiserId)
           : null;
 
         if (raiserFetch) {
-          tx.update(winnerRef, applyXpDelta(winner, pool, now));
-          tx.update(raiserFetch.ref, applyXpDelta(raiserFetch.data, pendingRaise, now));
+          tx.update(winnerRef, applyLevelXpDelta(winner, pool, now));
+          tx.update(raiserFetch.ref, applyLevelXpDelta(raiserFetch.data, pendingRaise, now));
         } else {
-          tx.update(winnerRef, applyXpDelta(winner, pool + pendingRaise, now));
+          tx.update(winnerRef, applyLevelXpDelta(winner, pool + pendingRaise, now));
         }
         tx.update(duelRef, { status: "completed", winnerId, winnerName, updatedAt: nowIso });
         return {
@@ -795,11 +818,11 @@ export const submitDuelDay = onCall({ maxInstances: MAX_CALL_INSTANCES }, async 
         const remainder = pool - splitXp * 2;
         const { ref: p1Ref, data: p1 } = await getUserOrThrow(tx, duel.player1Id);
         const { ref: p2Ref, data: p2 } = await getUserOrThrow(tx, duel.player2Id);
-        tx.update(p1Ref, applyXpDelta(p1, splitXp + remainder, new Date()));
-        tx.update(p2Ref, applyXpDelta(p2, splitXp, new Date()));
+        tx.update(p1Ref, applyLevelXpDelta(p1, splitXp + remainder, new Date()));
+        tx.update(p2Ref, applyLevelXpDelta(p2, splitXp, new Date()));
       } else {
         const { ref: winnerRef, data: winner } = await getUserOrThrow(tx, evaluation.winnerId);
-        tx.update(winnerRef, applyXpDelta(winner, pool, new Date()));
+        tx.update(winnerRef, applyLevelXpDelta(winner, pool, new Date()));
       }
     }
 
@@ -873,10 +896,10 @@ export const adminResolveDuel = onCall({ maxInstances: MAX_CALL_INSTANCES }, asy
           : null;
 
         if (raiserFetch) {
-          tx.update(winnerRef, applyXpDelta(winner, pool, now));
-          tx.update(raiserFetch.ref, applyXpDelta(raiserFetch.data, pendingRaise, now));
+          tx.update(winnerRef, applyLevelXpDelta(winner, pool, now));
+          tx.update(raiserFetch.ref, applyLevelXpDelta(raiserFetch.data, pendingRaise, now));
         } else {
-          tx.update(winnerRef, applyXpDelta(winner, pool + pendingRaise, now));
+          tx.update(winnerRef, applyLevelXpDelta(winner, pool + pendingRaise, now));
         }
         tx.update(duelRef, {
           status: "completed",
@@ -930,11 +953,11 @@ export const adminResolveDuel = onCall({ maxInstances: MAX_CALL_INSTANCES }, asy
 
         if (p1Refund) {
           const extra = pendingRaise > 0 && duel.lastActionBy === duel.player1Id ? pendingRaise : 0;
-          tx.update(p1Refund.ref, applyXpDelta(p1Refund.data, p1Bet + extra, now));
+          tx.update(p1Refund.ref, applyLevelXpDelta(p1Refund.data, p1Bet + extra, now));
         }
         if (p2Refund) {
           const extra = pendingRaise > 0 && duel.lastActionBy === duel.player2Id ? pendingRaise : 0;
-          tx.update(p2Refund.ref, applyXpDelta(p2Refund.data, p2Bet + extra, now));
+          tx.update(p2Refund.ref, applyLevelXpDelta(p2Refund.data, p2Bet + extra, now));
         }
 
         tx.update(duelRef, {
