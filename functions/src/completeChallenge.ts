@@ -1,7 +1,7 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
 import { db, MAX_CALL_INSTANCES } from "./admin";
-import { isTrialActiveForEmail } from "./premium";
+import { isTrialActiveForToken } from "./premium";
 import {
   applyMainXp,
   applyAttributeXp,
@@ -88,7 +88,11 @@ export const completeChallenge = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
   if (!challengeId || typeof challengeId !== "string") {
     throw new HttpsError("invalid-argument", "Brak challengeId.");
   }
-  const visibility = data.visibility === "private" || data.visibility === "friends" ? data.visibility : "public";
+  // Decision after audit round 16: publishing to others requires a verified
+  // email (firestore.rules' posts create does the same for client posts),
+  // so an unverified account's completion post stays private.
+  const requestedVisibility = data.visibility === "private" || data.visibility === "friends" ? data.visibility : "public";
+  const visibility = request.auth?.token?.email_verified === true ? requestedVisibility : "private";
 
   // audit finding #22: mediaUrl/mediaType used to be trusted with only a
   // presence check -- any string, any length, landed straight in the post
@@ -193,7 +197,7 @@ export const completeChallenge = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
   // client access at all); those issued values are what count here.
   const issuanceRef = db.collection("challenge_issuance").doc(uid);
 
-  const trialActive = await isTrialActiveForEmail(request.auth?.token?.email);
+  const trialActive = await isTrialActiveForToken(request.auth?.token);
 
   const result = await db.runTransaction(async (tx) => {
     const [userSnap, limitSnap, issuanceSnap] = await Promise.all([tx.get(userRef), tx.get(limitRef), tx.get(issuanceRef)]);

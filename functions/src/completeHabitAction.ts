@@ -2,8 +2,8 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
 import { db, MAX_CALL_INSTANCES } from "./admin";
 import { applyXpDelta, getWarsawDayKey } from "./domain/xp";
-import { maxHabitsForTier } from "./domain/habits";
-import { isTrialActiveForEmail } from "./premium";
+import { maxHabitsForTier, computeActiveStateChanges } from "./domain/habits";
+import { isTrialActiveForToken } from "./premium";
 
 // audit (independent review, 2026-09-07): habits/{id}.currentStreak and
 // lastCompletedAt used to be the client's own direct Firestore writes --
@@ -49,7 +49,7 @@ export const completeHabitAction = onCall({ maxInstances: MAX_CALL_INSTANCES }, 
   const userRef = db.collection("users").doc(uid);
   const limitRef = db.collection("rate_limits").doc(uid);
 
-  const trialActive = await isTrialActiveForEmail(request.auth?.token?.email);
+  const trialActive = await isTrialActiveForToken(request.auth?.token);
 
   const result = await db.runTransaction(async (tx) => {
     const [habitSnap, userSnap, limitSnap] = await Promise.all([tx.get(habitRef), tx.get(userRef), tx.get(limitRef)]);
@@ -71,6 +71,29 @@ export const completeHabitAction = onCall({ maxInstances: MAX_CALL_INSTANCES }, 
         "failed-precondition",
         "Ten nawyk jest zamrożony (przekroczono limit planu darmowego). Usuń nadmiarowe nawyki lub wróć do Premium, aby go odblokować."
       );
+    }
+
+    // Decision after audit round 16: the trial's end has no webhook event,
+    // so habits beyond the free limit are frozen here on first use as well
+    // (freezeHabitsAfterTrial does the same daily for the UI). Same
+    // oldest-first rule as revenueCatWebhook.ts.
+    const hasPremiumAccess = userSnap.data()?.premiumPlan === "premium" || trialActive;
+    if (!hasPremiumAccess) {
+      const allHabitsSnap = await tx.get(db.collection("habits").where("userId", "==", uid).limit(50));
+      const changes = computeActiveStateChanges(
+        allHabitsSnap.docs.map((d) => ({
+          id: d.id,
+          createdAt: typeof d.data().createdAt === "string" ? d.data().createdAt : "",
+          active: d.data().active !== false,
+        })),
+        false
+      );
+      if (changes.length > 0) {
+        for (const c of changes) tx.update(db.collection("habits").doc(c.id), { active: c.active });
+        if (changes.some((c) => c.id === habitId && !c.active)) {
+          return { frozenNow: true as const };
+        }
+      }
     }
 
     const streak = habit.currentStreak || 0;
@@ -151,6 +174,13 @@ export const completeHabitAction = onCall({ maxInstances: MAX_CALL_INSTANCES }, 
     tx.update(userRef, userUpdate);
     return { habit: habitUpdate, user: userUpdate, xpAwarded: HABIT_LEVELUP_XP };
   });
+
+  if ("frozenNow" in result) {
+    throw new HttpsError(
+      "failed-precondition",
+      "Okres próbny się zakończył -- ten nawyk został zamrożony (plan darmowy pozwala na 1 aktywny nawyk). Usuń nadmiarowe nawyki lub przejdź na Premium, aby go odblokować."
+    );
+  }
 
   logger.info(`completeHabitAction: ${uid} performed '${action}' on habit ${habitId} (+${result.xpAwarded} XP).`);
   return result;

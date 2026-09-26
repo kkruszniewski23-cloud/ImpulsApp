@@ -1,6 +1,6 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
-import { db, MAX_CALL_INSTANCES_EXPENSIVE_READ } from "./admin";
+import { db, authAdmin, MAX_CALL_INSTANCES_EXPENSIVE_READ } from "./admin";
 import { applyXpDelta, toTotalXp, getWarsawDayKey, getWarsawDayOfWeek, getWarsawHour, XpFieldUpdate } from "./domain/xp";
 import { BADGE_XP_BONUS } from "./domain/badgeCatalog";
 
@@ -69,12 +69,16 @@ function computeServerVerifiedUnlocks(params: {
   ownPostStats: OwnPostStatsShape[];
   reactionsGivenCount: number;
   reactedAuthorsCount: number;
+  accountCreatedAt?: string;
 }): Set<string> {
   const { userData, historyCompletedAts, hasImagePost, ownPostStats, reactionsGivenCount, reactedAuthorsCount } = params;
   const streak = userData.streak || 0;
   const completedCount = userData.completedCount || 0;
   const cumulativeXp = toTotalXp(userData.level || 1, userData.xp || 0);
-  const createdAtStr: string | undefined = typeof userData.created_at === "string" ? userData.created_at : undefined;
+  // Decision after audit round 16: users.created_at was client-writable, so
+  // b_szybki_start ("completed on the day you registered") could be spoofed
+  // by moving it. Firebase Auth's own account creation time is used instead.
+  const createdAtStr: string | undefined = params.accountCreatedAt;
 
   const verified = new Set<string>();
 
@@ -267,7 +271,16 @@ export const awardBadgeUnlocks = onCall({ memory: "512MiB", timeoutSeconds: 120,
   const ownPostStats: OwnPostStatsShape[] = ownPostStatsSnap ? ownPostStatsSnap.docs.map((d) => d.data() as OwnPostStatsShape) : [];
   const hasImagePost = hasImagePostSnap ? !hasImagePostSnap.empty : false;
 
+  let accountCreatedAt: string | undefined;
+  try {
+    const creationTime = (await authAdmin.getUser(uid)).metadata.creationTime;
+    accountCreatedAt = creationTime ? new Date(creationTime).toISOString() : undefined;
+  } catch (err) {
+    logger.warn(`awardBadgeUnlocks: could not read Auth creation time for ${uid}.`, err);
+  }
+
   const verifiedUnlocks = computeServerVerifiedUnlocks({
+    accountCreatedAt,
     userData: userDataPre,
     historyCompletedAts,
     hasImagePost,

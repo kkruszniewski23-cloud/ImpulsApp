@@ -390,6 +390,11 @@ export default function App() {
   const [loginPassword, setLoginPassword] = useState<string>("");
   const [loginError, setLoginError] = useState<string | null>(null);
   const [unconfirmedEmailToVerify, setUnconfirmedEmailToVerify] = useState<string | null>(null);
+  // Decision after audit round 16: email/password accounts whose address
+  // Firebase Auth doesn't mark verified (legacy accounts, or a failed
+  // confirm call right after registration) can verify from inside the app.
+  const [showVerifyExistingEmail, setShowVerifyExistingEmail] = useState(false);
+  const [emailVerifiedTick, setEmailVerifiedTick] = useState(0);
   // MEDIUM fix (security/perf audit round 15): handleLoginMock had no guard
   // against a double submit -- the submit button had no disabled state at
   // all, so a double tap (or Enter-key repeat) while the first
@@ -2604,6 +2609,8 @@ export default function App() {
         xp: _xp, level: _level, monthlyXp: _monthlyXp, lastXpUpdateMonth: _lastXpUpdateMonth,
         weeklyXp: _weeklyXp, lastXpUpdateWeek: _lastXpUpdateWeek, availableRestDays: _availableRestDays,
         isRestDayActive: _isRestDayActive, restDayDate: _restDayDate,
+        // badges are server-only too (awardBadgeUnlocks) since audit round 16.
+        badges: _badges,
         ...firestoreSafeUpdate
       } = updated;
       if (Object.keys(firestoreSafeUpdate).length === 0) return;
@@ -2730,7 +2737,6 @@ export default function App() {
           xp: 0,
           streak: 0,
           completedCount: 0,
-          badges: DEFAULT_BADGES,
           avatarUrl: preferences.avatarUrl || "",
           paymentPlan: "none",
           premiumPlan: "free",
@@ -2826,6 +2832,27 @@ export default function App() {
     const authResult = await createUserWithEmailAndPassword(auth, tempUser.email, tempUser.password);
     const userId = authResult.user.uid;
 
+    // Decision after audit round 16: the OTP code this address just passed
+    // is turned into Firebase Auth's own emailVerified flag server-side
+    // (rules/functions require it for posts, comments, reactions, trial).
+    // Non-fatal: if it fails, the in-app "confirm your email" banner lets the
+    // user verify later instead of losing the fresh account.
+    try {
+      const idToken = await authResult.user.getIdToken();
+      const confirmRes = await fetch(getApiUrl("/api/confirm-email-verified"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
+      });
+      if (confirmRes.ok) {
+        await authResult.user.reload();
+        await authResult.user.getIdToken(true);
+      } else {
+        console.warn("confirm-email-verified failed:", confirmRes.status);
+      }
+    } catch (e) {
+      console.warn("confirm-email-verified failed:", e);
+    }
+
     // FIX (independent review, 2026-09-10 -- real production bug report:
     // users who hit a transient failure here got "e-mail już zajęty" on
     // every later registration attempt with that address, even though no
@@ -2870,7 +2897,6 @@ export default function App() {
         xp: 0,
         streak: 0,
         completedCount: 0,
-        badges: DEFAULT_BADGES,
         avatarUrl: tempUser.avatarUrl || "",
         paymentPlan: "none",
         premiumPlan: "free",
@@ -4409,7 +4435,10 @@ export default function App() {
         : `Nawyk "${completedHabitTitle}" zaliczony na dziś! (dzienny limit XP za nawyki osiągnięty)`);
     } catch (err) {
       console.error("Error completing habit:", err);
-      triggerAlert("Nie udało się zaliczyć nawyku. Spróbuj ponownie.");
+      const code = (err as { code?: string })?.code;
+      triggerAlert(code === "functions/failed-precondition" || code === "functions/already-exists"
+        ? (err as Error).message
+        : "Nie udało się zaliczyć nawyku. Spróbuj ponownie.");
     }
   }, [habits, triggerAlert, isOnline]);
 
@@ -4909,8 +4938,31 @@ export default function App() {
 
       // Krok 1: Wymuszenie Re-autentykacji (Zabezpieczenie Firebase)
       const isGoogleUser = currentUser.providerData.some(p => p.providerId === "google.com");
+      const isAppleUser = currentUser.providerData.some(p => p.providerId === "apple.com");
       try {
-        if (isGoogleUser) {
+        if (isAppleUser && !isGoogleUser) {
+          // Audit round 16 follow-up: Apple accounts have no password, so
+          // they used to fall into the password branch below and could
+          // never delete their account.
+          triggerAlert("Wymagana bezpieczna re-autentykacja Apple.");
+          const { OAuthProvider } = await import("firebase/auth");
+          if (isNativeApp()) {
+            const { FirebaseAuthentication } = await import("@capacitor-firebase/authentication");
+            const result = await withAuthTimeout(FirebaseAuthentication.signInWithApple({}), "FirebaseAuthentication.signInWithApple()");
+            if (!result.credential?.idToken) {
+              throw new Error("Nie udało się pobrać tokenu autoryzacji Apple w trybie natywnym.");
+            }
+            const credential = new OAuthProvider("apple.com").credential({
+              idToken: result.credential.idToken,
+              rawNonce: result.credential.nonce,
+            });
+            await reauthenticateWithCredential(currentUser, credential);
+          } else {
+            const result = await signInWithPopup(auth, appleProvider);
+            const credential = OAuthProvider.credentialFromResult(result);
+            if (credential) await reauthenticateWithCredential(currentUser, credential);
+          }
+        } else if (isGoogleUser) {
           triggerAlert("Wymagana bezpieczna re-autentykacja Google. Autoryzuj działanie w otwartym oknie.");
           let credential;
           if (isNativeApp()) {
@@ -4982,6 +5034,10 @@ export default function App() {
       // functions/src/deleteUserAccount.ts) -- jeśli cokolwiek po drodze się
       // nie uda, cała operacja rzuca błąd i konto NIE znika z Auth, więc
       // użytkownik (lub ponowna próba) wciąż może ją dokończyć.
+      // deleteUserAccount requires a sign-in from the last 5 minutes
+      // (auth_time); make sure the callable carries the token minted by the
+      // re-authentication above, not an older cached one.
+      await currentUser.getIdToken(true);
       const deleteAccountFn = httpsCallable(functions, "deleteUserAccount", { timeout: CALLABLE_TIMEOUT_MS_LONG });
       await deleteAccountFn();
 
@@ -5032,7 +5088,10 @@ export default function App() {
 
     } catch (err) {
       console.error("Krytyczny błąd w procesie usuwania konta:", err);
-      triggerAlert("Wystąpił nieoczekiwany błąd podczas usuwania Twojego konta. Spróbuj powtórzyć operację lub zaloguj się ponownie.");
+      const code = (err as { code?: string })?.code;
+      triggerAlert(code === "functions/failed-precondition"
+        ? (err as Error).message
+        : "Wystąpił nieoczekiwany błąd podczas usuwania Twojego konta. Spróbuj powtórzyć operację lub zaloguj się ponownie.");
     }
   }, [triggerAlert]);
 
@@ -5335,6 +5394,16 @@ export default function App() {
               />
             ) : (
               <div className="flex flex-col h-full relative">
+                {emailVerifiedTick >= 0 && auth.currentUser && !auth.currentUser.emailVerified &&
+                  auth.currentUser.providerData.some(p => p.providerId === "password") && auth.currentUser.email && (
+                  <button
+                    type="button"
+                    onClick={() => setShowVerifyExistingEmail(true)}
+                    className="w-full shrink-0 px-4 py-2 bg-amber-500/15 border-b border-amber-500/30 text-amber-200 text-xs font-semibold text-left"
+                  >
+                    ✉️ Potwierdź adres e-mail, aby publikować wpisy, komentować, reagować i korzystać z okresu próbnego. Dotknij, aby wysłać kod.
+                  </button>
+                )}
                 {/* Content viewport area */}
                 <div className="flex-1 overflow-hidden h-full">
                 <Suspense fallback={
@@ -5855,6 +5924,25 @@ export default function App() {
                 setTempUser(null);
                 localStorage.removeItem("dc_temp_user");
               }}
+              onOpenNotifications={triggerAlert}
+            />
+          </div>
+        )}
+
+        {showVerifyExistingEmail && auth.currentUser?.email && (
+          <div className="absolute inset-0 z-40 bg-slate-950 flex flex-col justify-between overflow-y-auto">
+            <EmailConfirmation
+              email={auth.currentUser.email}
+              getAuthToken={async () => (auth.currentUser ? auth.currentUser.getIdToken() : null)}
+              onConfirmSuccess={async () => {
+                if (auth.currentUser) {
+                  await auth.currentUser.reload();
+                  await auth.currentUser.getIdToken(true);
+                }
+                setShowVerifyExistingEmail(false);
+                setEmailVerifiedTick(t => t + 1);
+              }}
+              onBackToRegister={() => setShowVerifyExistingEmail(false)}
               onOpenNotifications={triggerAlert}
             />
           </div>

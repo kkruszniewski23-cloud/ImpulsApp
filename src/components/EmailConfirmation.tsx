@@ -8,9 +8,12 @@ interface EmailConfirmationProps {
   onConfirmSuccess: () => Promise<void>;
   onBackToRegister: () => void;
   onOpenNotifications: (text: string) => void;
+  // Set when verifying an account that already exists and is signed in:
+  // the ID token lets server.ts mark that account's email verified directly.
+  getAuthToken?: () => Promise<string | null>;
 }
 
-export default function EmailConfirmation({ email, onConfirmSuccess, onBackToRegister, onOpenNotifications }: EmailConfirmationProps) {
+export default function EmailConfirmation({ email, onConfirmSuccess, onBackToRegister, onOpenNotifications, getAuthToken }: EmailConfirmationProps) {
   const cleanedEmail = email.trim().toLowerCase();
   const [code, setCode] = useState("");
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -91,9 +94,10 @@ export default function EmailConfirmation({ email, onConfirmSuccess, onBackToReg
 
     try {
       // 1. Verify code against backend express state
+      const idToken = getAuthToken ? await getAuthToken() : null;
       const verifyResponse = await fetch(getApiUrl("/api/verify-code"), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}) },
         body: JSON.stringify({ email: cleanedEmail, code: code.trim() })
       });
 
@@ -104,7 +108,7 @@ export default function EmailConfirmation({ email, onConfirmSuccess, onBackToReg
 
       // 2. Code is validated on server, proceed to Firebase account creation
       await onConfirmSuccess();
-      onOpenNotifications("Konto zostało pomyślnie aktywowane! Witaj w Impuls! 🎉");
+      onOpenNotifications(getAuthToken ? "Adres e-mail potwierdzony! ✅" : "Konto zostało pomyślnie aktywowane! Witaj w Impuls! 🎉");
     } catch (err: any) {
       console.error("Verification code confirmation failed:", err);
       const errMsg = err?.message || String(err);

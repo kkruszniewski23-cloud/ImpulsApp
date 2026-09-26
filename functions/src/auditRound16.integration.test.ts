@@ -8,6 +8,7 @@ import { toTotalXp, getWarsawDayKey } from "./domain/xp";
 import { trialEmailKey } from "./premium";
 import { activateRestDay } from "./activateRestDay";
 import { createDuel, resolveDuelAction, submitDuelDay } from "./duelActions";
+import { awardReactionXp } from "./awardReactionXp";
 
 // Audit round 16 regressions: each describe block below reproduces an
 // exploit that was live before its fix, asserting the secured behavior.
@@ -125,7 +126,7 @@ describe("R16-5: the 3-day trial is honoured server-side (not only in the client
     const uid = await seedUser({ premiumPlan: "free" });
     const email = `${uid}@trial.test`;
     await seedTrial(email, 60 * 60 * 1000);
-    const token = { email };
+    const token = { email, email_verified: true };
     await createHabit.run(callableRequest({ title: "A", unit: "min", targetValue: 5 }, uid, token));
     await expect(
       createHabit.run(callableRequest({ title: "B", unit: "min", targetValue: 5 }, uid, token))
@@ -136,7 +137,7 @@ describe("R16-5: the 3-day trial is honoured server-side (not only in the client
     const uid = await seedUser({ premiumPlan: "free" });
     const email = `${uid}@trial.test`;
     await seedTrial(email, 4 * 24 * 60 * 60 * 1000);
-    const token = { email };
+    const token = { email, email_verified: true };
     await createHabit.run(callableRequest({ title: "A", unit: "min", targetValue: 5 }, uid, token));
     await expect(
       createHabit.run(callableRequest({ title: "B", unit: "min", targetValue: 5 }, uid, token))
@@ -246,5 +247,72 @@ describe("R16-6: duels -- input validation, accepter limit, stalled opponents, n
     expect(d.status).toBe("active");
     const u = await getUser(a);
     expect(toTotalXp(u.level, u.xp)).toBe(15);
+  });
+});
+
+describe("decision after audit round 16: verified email required for trial and reactions", () => {
+  it("does not grant the trial to an unverified email", async () => {
+    const uid = await seedUser({ premiumPlan: "free" });
+    const email = `${uid}@trial.test`;
+    await db.collection("trial_starts").doc(trialEmailKey(email)).set({ trialStartDate: new Date().toISOString() });
+    const token = { email, email_verified: false };
+    await createHabit.run(callableRequest({ title: "A", unit: "min", targetValue: 5 }, uid, token));
+    await expect(
+      createHabit.run(callableRequest({ title: "B", unit: "min", targetValue: 5 }, uid, token))
+    ).rejects.toMatchObject({ code: "resource-exhausted" });
+  });
+
+  it("rejects reactions from an unverified account", async () => {
+    const uid = await seedUser();
+    await expect(
+      awardReactionXp.run(callableRequest({ postId: "any", reactionType: "like" }, uid, { email_verified: false }))
+    ).rejects.toMatchObject({ code: "failed-precondition" });
+  });
+});
+
+describe("decision after audit round 16: account deletion requires a recent sign-in", () => {
+  it("rejects deleteUserAccount when the last sign-in is older than 5 minutes", async () => {
+    const { deleteUserAccount } = await import("./deleteUserAccount");
+    const uid = await seedUser();
+    await expect(
+      deleteUserAccount.run(callableRequest({}, uid, { auth_time: Math.floor(Date.now() / 1000) - 3600 }))
+    ).rejects.toMatchObject({ code: "failed-precondition" });
+    expect((await db.collection("users").doc(uid).get()).exists).toBe(true);
+  });
+});
+
+describe("decision after audit round 16: habits freeze when the trial ends", () => {
+  async function seedHabitDoc(userId: string, createdAt: string) {
+    const ref = db.collection("habits").doc();
+    await ref.set({ userId, title: "H", currentStreak: 0, targetValue: 5, unit: "min", level: 1, lastCompletedAt: null, active: true, createdAt });
+    return ref.id;
+  }
+
+  it("the daily job freezes every habit but the oldest for a lapsed trial user", async () => {
+    const { freezeHabitsForExpiredTrials } = await import("./trialExpiry");
+    const uid = await seedUser({ premiumPlan: "free", trialStartDate: new Date(Date.now() - 4 * 24 * 60 * 60 * 1000).toISOString() });
+    const oldest = await seedHabitDoc(uid, "2026-01-01T00:00:00Z");
+    const newer = await seedHabitDoc(uid, "2026-01-02T00:00:00Z");
+    await freezeHabitsForExpiredTrials();
+    expect((await db.collection("habits").doc(oldest).get()).data()?.active).toBe(true);
+    expect((await db.collection("habits").doc(newer).get()).data()?.active).toBe(false);
+  });
+
+  it("completeHabitAction freezes an over-limit habit of a free user instead of completing it", async () => {
+    const uid = await seedUser({ premiumPlan: "free" });
+    await seedHabitDoc(uid, "2026-01-01T00:00:00Z");
+    const newer = await seedHabitDoc(uid, "2026-01-02T00:00:00Z");
+    await expect(
+      completeHabitAction.run(callableRequest({ habitId: newer, action: "complete" }, uid))
+    ).rejects.toMatchObject({ code: "failed-precondition" });
+    expect((await db.collection("habits").doc(newer).get()).data()?.active).toBe(false);
+  });
+
+  it("keeps all habits active for a paying user", async () => {
+    const uid = await seedUser({ premiumPlan: "premium" });
+    await seedHabitDoc(uid, "2026-01-01T00:00:00Z");
+    const newer = await seedHabitDoc(uid, "2026-01-02T00:00:00Z");
+    await completeHabitAction.run(callableRequest({ habitId: newer, action: "complete" }, uid));
+    expect((await db.collection("habits").doc(newer).get()).data()?.active).toBe(true);
   });
 });

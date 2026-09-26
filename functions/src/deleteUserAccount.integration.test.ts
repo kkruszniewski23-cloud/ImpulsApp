@@ -45,7 +45,7 @@ function freshId(label: string): string {
 function callableRequest(uid: string): CallableRequest<unknown> {
   return {
     data: {},
-    auth: { uid, token: {} as any, rawToken: "" },
+    auth: { uid, token: { auth_time: Math.floor(Date.now() / 1000) } as any, rawToken: "" },
     rawRequest: {} as any,
     acceptsStreaming: false,
   } as CallableRequest<unknown>;

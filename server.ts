@@ -192,6 +192,7 @@ const PORT = Number(process.env.PORT) || 3000;
 interface AuthedRequest extends express.Request {
   uid?: string;
   callerEmail?: string;
+  callerEmailVerified?: boolean;
 }
 
 async function requireAuth(req: AuthedRequest, res: express.Response, next: express.NextFunction) {
@@ -208,6 +209,7 @@ async function requireAuth(req: AuthedRequest, res: express.Response, next: expr
     const decoded = await getAuth(adminApp).verifyIdToken(token);
     req.uid = decoded.uid;
     req.callerEmail = decoded.email;
+    req.callerEmailVerified = decoded.email_verified === true;
     next();
   } catch (err) {
     console.error("[AUTH] Token verification failed:", err instanceof Error ? err.message : err);
@@ -700,7 +702,7 @@ app.post("/api/analytics/ai-insight", requireAuth, async (req: AuthedRequest, re
     // Audit round 16: the 3-day trial is server-known too (trial_starts,
     // written only by claimTrialStartDate) -- same check as
     // functions/src/premium.ts's isTrialActiveForEmail.
-    if (!isPremium && req.callerEmail) {
+    if (!isPremium && req.callerEmail && req.callerEmailVerified) {
       const emailKey = crypto.createHash("sha256").update(req.callerEmail.trim().toLowerCase()).digest("hex");
       const trialSnap = await firestore.collection("trial_starts").doc(emailKey).get();
       const startMs = new Date(String(trialSnap.data()?.trialStartDate ?? "")).getTime();
@@ -899,6 +901,44 @@ interface OtpRecord {
   lastSentAt: number;
 }
 
+// Decision after audit round 16: a correct OTP code used to prove nothing to
+// Firebase itself -- the client set its own isEmailConfirmed flag, and
+// Firebase Auth's emailVerified stayed false, so anyone could create
+// accounts straight through the SDK without ever receiving a code. A match
+// now leaves a short-lived server-only record (the account usually doesn't
+// exist yet at that point -- registration creates it right after), which
+// /api/confirm-email-verified then turns into emailVerified=true on the
+// caller's Auth account. firestore.rules/functions require that claim for
+// posts, comments, reactions and the trial.
+const EMAIL_VERIFIED_COLLECTION = "email_verifications";
+const EMAIL_VERIFIED_TTL_MS = 30 * 60 * 1000;
+function emailVerifiedDocRef(db: FirebaseFirestore.Firestore, email: string) {
+  return db.collection(EMAIL_VERIFIED_COLLECTION).doc(email);
+}
+
+// Optional auth: the caller's verified identity if a valid Bearer ID token
+// is present, otherwise null (never an error -- verify-code also serves the
+// pre-registration flow, where no account exists yet).
+async function getOptionalCaller(req: express.Request): Promise<{ uid: string; email?: string } | null> {
+  const authHeader = req.headers.authorization;
+  const token = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : null;
+  if (!token) return null;
+  try {
+    const adminApp = getFirebaseAdmin();
+    if (!adminApp) return null;
+    const decoded = await getAuth(adminApp).verifyIdToken(token);
+    return { uid: decoded.uid, email: decoded.email };
+  } catch {
+    return null;
+  }
+}
+
+async function markAuthEmailVerified(uid: string): Promise<void> {
+  const adminApp = getFirebaseAdmin();
+  if (!adminApp) throw new Error("Firebase Admin unavailable");
+  await getAuth(adminApp).updateUser(uid, { emailVerified: true });
+}
+
 function otpDocRef(db: FirebaseFirestore.Firestore, email: string) {
   // Firestore document ids can't contain "/" -- a valid email address never
   // does, and every caller below already lowercases/trims first.
@@ -908,6 +948,11 @@ function otpDocRef(db: FirebaseFirestore.Firestore, email: string) {
 // Security/perf audit (2026-09-18): these two per-IP counters used to be
 // process-local Maps here too (see checkFirestoreRateLimit's comment above
 // for why they're not anymore -- same fix as the OTP record itself got).
+// Decision after audit round 16: per-IP and per-address limits don't stop a
+// bot spread across many IPs from mailing codes to arbitrary addresses
+// (Resend cost, domain reputation). A global daily ceiling bounds the worst
+// case; override with the OTP_DAILY_GLOBAL_LIMIT env var on Cloud Run.
+const OTP_DAILY_GLOBAL_LIMIT = Math.max(1, Number(process.env.OTP_DAILY_GLOBAL_LIMIT) || 500);
 const SEND_CODE_IP_WINDOW_MS = 15 * 60 * 1000;
 const SEND_CODE_IP_MAX = 8;
 const VERIFY_CODE_IP_WINDOW_MS = 15 * 60 * 1000;
@@ -1124,11 +1169,13 @@ app.post("/api/send-code", async (req, res) => {
   // live inside one transaction -- otherwise two concurrent send-code
   // requests for the same address could both pass the checks and both
   // generate/send a code, the second one silently invalidating the first.
-  let outcome: "sent" | "deduplicated" | "cooldown";
+  let outcome: "sent" | "deduplicated" | "cooldown" | "global-limit";
+  let globalSentToday = 0;
   try {
     outcome = await db.runTransaction(async (tx) => {
       const ref = otpDocRef(db, cleanEmail);
-      const snap = await tx.get(ref);
+      const globalRef = db.collection(SERVER_RATE_LIMIT_COLLECTION).doc(`otp-global-${new Date(now).toISOString().slice(0, 10)}`);
+      const [snap, globalSnap] = await Promise.all([tx.get(ref), tx.get(globalRef)]);
       const existing = snap.exists ? (snap.data() as OtpRecord) : null;
 
       if (existing && now - existing.lastSentAt < 10000 && existing.expiresAt > now) {
@@ -1137,6 +1184,12 @@ app.post("/api/send-code", async (req, res) => {
       if (existing && now - existing.lastSentAt < SEND_CODE_EMAIL_COOLDOWN_MS) {
         return "cooldown";
       }
+      const sentToday = Number(globalSnap.data()?.count) || 0;
+      if (sentToday >= OTP_DAILY_GLOBAL_LIMIT) {
+        return "global-limit";
+      }
+      globalSentToday = sentToday + 1;
+      tx.set(globalRef, { count: globalSentToday, updatedAt: now });
 
       // Only the salted hash is stored; `code` itself lives only in this
       // request's memory long enough to be emailed out, never persisted.
@@ -1149,6 +1202,13 @@ app.post("/api/send-code", async (req, res) => {
     return res.status(503).json({ error: "Usługa weryfikacji jest chwilowo niedostępna. Spróbuj ponownie za chwilę." });
   }
 
+  if (outcome === "global-limit") {
+    console.error(`[AUTH-OTP-GLOBAL-LIMIT] Daily global limit of ${OTP_DAILY_GLOBAL_LIMIT} verification emails reached -- refusing further sends today.`);
+    return res.status(429).json({ error: "Wysyłka kodów jest chwilowo wstrzymana. Spróbuj ponownie później." });
+  }
+  if (globalSentToday === Math.ceil(OTP_DAILY_GLOBAL_LIMIT * 0.8)) {
+    console.warn(`[AUTH-OTP-GLOBAL-LIMIT] 80% of the daily verification-email limit used (${globalSentToday}/${OTP_DAILY_GLOBAL_LIMIT}).`);
+  }
   if (outcome === "deduplicated") {
     console.log(`[AUTH-OTP-DEDUPLICATED] Reusing existing code for ${sanitizeForLog(cleanEmail)}, not resending.`);
     return res.json({
@@ -1360,6 +1420,7 @@ app.post("/api/verify-code", async (req, res) => {
 
       // Correct match!
       tx.delete(ref);
+      tx.set(emailVerifiedDocRef(db, cleanEmail), { verifiedAt: Date.now(), expiresAt: Date.now() + EMAIL_VERIFIED_TTL_MS });
       return "match";
     });
   } catch (err) {
@@ -1380,7 +1441,47 @@ app.post("/api/verify-code", async (req, res) => {
     return res.status(400).json({ error: "Podany kod weryfikacyjny jest nieprawidłowy." });
   }
 
+  // Already signed in as this exact address (verifying an existing account):
+  // mark it verified right away instead of waiting for a confirm call.
+  const caller = await getOptionalCaller(req);
+  if (caller && caller.email && caller.email.toLowerCase().trim() === cleanEmail) {
+    try {
+      await markAuthEmailVerified(caller.uid);
+      await emailVerifiedDocRef(db, cleanEmail).delete();
+      return res.json({ success: true, emailVerified: true, message: "Adres e-mail zweryfikowany poprawnie!" });
+    } catch (err) {
+      console.error("[AUTH-OTP] Failed to mark signed-in account as verified:", err);
+    }
+  }
+
   res.json({ success: true, message: "Adres e-mail zweryfikowany poprawnie!" });
+});
+
+// Called by the client right after registration creates the Auth account
+// for an address that has just passed /api/verify-code.
+app.post("/api/confirm-email-verified", requireAuth, async (req: AuthedRequest, res) => {
+  const email = (req.callerEmail || "").toLowerCase().trim();
+  if (!email) return res.status(400).json({ error: "Konto nie ma adresu e-mail." });
+  const db = getFirestoreInstance();
+  if (!db) return res.status(503).json({ error: "Usługa weryfikacji jest chwilowo niedostępna." });
+  try {
+    const ref = emailVerifiedDocRef(db, email);
+    const valid = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) return false;
+      const expiresAt = Number(snap.data()?.expiresAt) || 0;
+      tx.delete(ref);
+      return Date.now() <= expiresAt;
+    });
+    if (!valid) {
+      return res.status(400).json({ error: "Brak potwierdzonego kodu dla tego adresu. Wyślij i wpisz kod ponownie." });
+    }
+    await markAuthEmailVerified(req.uid!);
+    return res.json({ success: true, emailVerified: true });
+  } catch (err) {
+    console.error("[AUTH-OTP] confirm-email-verified failed:", err);
+    return res.status(503).json({ error: "Usługa weryfikacji jest chwilowo niedostępna." });
+  }
 });
 
 // Helper functions for Firebase Admin and Firestore custom database ID integration

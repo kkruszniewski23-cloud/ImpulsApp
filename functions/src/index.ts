@@ -20,3 +20,5 @@ export { createSmartGoal } from "./createSmartGoal";
 export { banUser } from "./banUser";
 export { cleanupOldOperationalData } from "./dataRetention";
 export { claimTrialStartDate } from "./claimTrialStartDate";
+export { freezeHabitsAfterTrial } from "./trialExpiry";
+export { cleanupStorageOrphans } from "./storageCleanup";

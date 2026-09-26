@@ -50,7 +50,7 @@ async function seedUser(overrides: Record<string, unknown> = {}): Promise<string
 function callableRequest<T>(data: T, uid: string): CallableRequest<T> {
   return {
     data,
-    auth: { uid, token: {} as any, rawToken: "" },
+    auth: { uid, token: { email_verified: true } as any, rawToken: "" },
     rawRequest: {} as any,
     acceptsStreaming: false,
   } as CallableRequest<T>;

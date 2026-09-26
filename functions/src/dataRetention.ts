@@ -146,13 +146,15 @@ async function deleteOldNotifications(): Promise<number> {
 // next access, but nothing deletes one that's never accessed again), so
 // anything past its own expiresAt is deleted outright, no separate
 // retention constant needed.
-async function deleteExpiredOtpVerifications(): Promise<number> {
+// Also used for email_verifications/{email} (server.ts: short-lived "this
+// address just passed OTP" records, same expiresAt shape).
+async function deleteExpiredOtpVerifications(collection = "otp_verifications"): Promise<number> {
   const now = Date.now();
 
   let totalDeleted = 0;
   for (let page = 0; page < MAX_PAGES_PER_RUN; page++) {
     const snap = await db
-      .collection("otp_verifications")
+      .collection(collection)
       .where("expiresAt", "<", now)
       .limit(PAGE_SIZE)
       .get();
@@ -279,6 +281,13 @@ export const cleanupOldOperationalData = onSchedule(
       logger.info(`cleanupOldOperationalData: deleted ${otpDeleted} expired otp_verifications doc(s).`);
     } catch (err) {
       logger.error("cleanupOldOperationalData: failed while cleaning up otp_verifications.", err);
+    }
+
+    try {
+      const verifiedDeleted = await deleteExpiredOtpVerifications("email_verifications");
+      logger.info(`cleanupOldOperationalData: deleted ${verifiedDeleted} expired email_verifications doc(s).`);
+    } catch (err) {
+      logger.error("cleanupOldOperationalData: failed while cleaning up email_verifications.", err);
     }
 
     try {

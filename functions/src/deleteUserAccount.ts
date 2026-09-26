@@ -252,10 +252,21 @@ async function deleteQuery(query: Query): Promise<void> {
  * other people's posts) -- the onCall v2 defaults (256MiB/60s) were sized
  * for a single-document read/write, not this.
  */
+const RECENT_LOGIN_WINDOW_SEC = 5 * 60;
+
 export const deleteUserAccount = onCall({ memory: "512MiB", timeoutSeconds: 120, maxInstances: MAX_CALL_INSTANCES }, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) {
     throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
+  }
+  // Decision after audit round 16: an irreversible delete needs proof the
+  // account owner is present right now, not just a live session (a borrowed
+  // phone, a stolen token). auth_time is when the user last actually
+  // signed in / re-authenticated -- the app re-authenticates right before
+  // calling this, so a fresh sign-in is always within the window.
+  const authTimeSec = Number(request.auth?.token?.auth_time);
+  if (!Number.isFinite(authTimeSec) || Date.now() / 1000 - authTimeSec > RECENT_LOGIN_WINDOW_SEC) {
+    throw new HttpsError("failed-precondition", "Ze względów bezpieczeństwa zaloguj się ponownie, a potem usuń konto.");
   }
 
   try {

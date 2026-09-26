@@ -1,7 +1,7 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
 import { db, MAX_CALL_INSTANCES } from "./admin";
-import { isTrialActiveForEmail } from "./premium";
+import { isTrialActiveForToken } from "./premium";
 
 const MAX_TITLE_LENGTH = 300;
 const MAX_TEXT_LENGTH = 1000;
@@ -76,7 +76,7 @@ export const createSmartGoal = onCall({ maxInstances: MAX_CALL_INSTANCES }, asyn
   const existingGoalsQuery = db.collection("goals").where("userId", "==", uid).limit(MAX_EXISTING_GOALS_TO_SCAN);
   const goalRef = db.collection("goals").doc();
 
-  const trialActive = await isTrialActiveForEmail(request.auth?.token?.email);
+  const trialActive = await isTrialActiveForToken(request.auth?.token);
 
   const goal = await db.runTransaction(async (tx) => {
     const [userSnap, existingGoalsSnap] = await Promise.all([tx.get(userRef), tx.get(existingGoalsQuery)]);

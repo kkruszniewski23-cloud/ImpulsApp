@@ -27,6 +27,15 @@ export async function isTrialActiveForEmail(email: unknown, nowMs: number = Date
   return nowMs >= startMs && nowMs - startMs < TRIAL_DURATION_MS;
 }
 
+// Decision after audit round 16: the trial is keyed by email, so it only
+// counts for an email Firebase Auth marks verified (OTP-confirmed via
+// server.ts, or Google/Apple) -- otherwise any made-up address was a fresh
+// 3-day trial.
+export async function isTrialActiveForToken(token: { email?: unknown; email_verified?: unknown } | undefined): Promise<boolean> {
+  if (!token || token.email_verified !== true) return false;
+  return isTrialActiveForEmail(token.email);
+}
+
 /** Paid premium (webhook-owned premiumPlan) or an active server-known trial. */
 export async function hasPremiumAccess(userData: Record<string, unknown> | undefined, email: unknown): Promise<boolean> {
   if (userData?.premiumPlan === "premium") return true;

@@ -2,7 +2,7 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
 import { db, MAX_CALL_INSTANCES } from "./admin";
 import { maxHabitsForTier } from "./domain/habits";
-import { isTrialActiveForEmail } from "./premium";
+import { isTrialActiveForToken } from "./premium";
 
 const MAX_TITLE_LENGTH = 200;
 const MAX_UNIT_LENGTH = 50;
@@ -60,7 +60,7 @@ export const createHabit = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (r
   const existingHabitsQuery = db.collection("habits").where("userId", "==", uid).limit(MAX_EXISTING_HABITS_TO_SCAN);
   const habitRef = db.collection("habits").doc();
 
-  const trialActive = await isTrialActiveForEmail(request.auth?.token?.email);
+  const trialActive = await isTrialActiveForToken(request.auth?.token);
 
   const habit = await db.runTransaction(async (tx) => {
     const [userSnap, existingHabitsSnap] = await Promise.all([tx.get(userRef), tx.get(existingHabitsQuery)]);

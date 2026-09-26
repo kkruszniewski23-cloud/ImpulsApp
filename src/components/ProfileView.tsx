@@ -1937,7 +1937,7 @@ function ProfileView({
                     Aby uniemożliwić nieautoryzowane usuwanie kont oraz odświeżyć token sesji (wymogi Firebase SDK), podaj swoje aktualne hasło.
                   </p>
                   <p className="text-[10px] text-slate-500 font-mono italic">
-                    * Google / Apple Login: Pozostaw hasło puste, po kliknięciu przycisku poniżej zostaniesz poproszony o re-autentykację Google.
+                    * Google / Apple Login: Pozostaw hasło puste, po kliknięciu przycisku poniżej zostaniesz poproszony o ponowne zalogowanie przez Google lub Apple.
                   </p>
                   <input
                     id="delete-account-password-input"

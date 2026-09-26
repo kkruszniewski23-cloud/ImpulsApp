@@ -45,8 +45,12 @@ beforeEach(async () => {
   await testEnv.clearFirestore();
 });
 
+// A normal registered user: verified email (OTP-confirmed or Google/Apple).
 function asUser(uid: string) {
-  return testEnv.authenticatedContext(uid).firestore();
+  return testEnv.authenticatedContext(uid, { email_verified: true }).firestore();
+}
+function asUnverified(uid: string) {
+  return testEnv.authenticatedContext(uid, { email_verified: false }).firestore();
 }
 // Audit round 16: rate-limited creates/updates now REQUIRE the same batch to
 // stamp rate_limits/{uid}.<field> with request.time (getAfter() in
@@ -3144,6 +3148,66 @@ describe("audit round 16 -- challenge_issuance is server-only", () => {
     await assertFails(asUser(USER_A).collection("challenge_issuance").doc(USER_A).get());
     await assertFails(
       asUser(USER_A).collection("challenge_issuance").doc(USER_A).set({ issued: { x: { xp: 150, requiredFocusMinutes: 0 } } })
+    );
+  });
+});
+
+describe("decision after audit round 16 -- posting and commenting require a verified email", () => {
+  it("rejects a post from an account whose email isn't verified", async () => {
+    const { writeBatch, doc: docRef, serverTimestamp: ts } = await import("firebase/firestore");
+    const db = asUnverified(USER_A);
+    const batch = writeBatch(db);
+    batch.set(docRef(db, "posts", "p-unverified"), {
+      authorId: USER_A, authorName: "User A", content: "hi", visibility: "public", createdAt: new Date().toISOString(),
+    });
+    batch.set(docRef(db, "rate_limits", USER_A), { lastPostAt: ts() }, { merge: true });
+    await assertFails(batch.commit());
+  });
+
+  it("rejects a comment from an unverified account", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("posts").doc("p1").set({
+        authorId: USER_B, authorName: "B", content: "x", visibility: "public", audience: [],
+        createdAt: new Date().toISOString(), comments: [], commentsCount: 0,
+      });
+    });
+    const { writeBatch, doc: docRef, serverTimestamp: ts } = await import("firebase/firestore");
+    const db = asUnverified(USER_A);
+    const batch = writeBatch(db);
+    batch.update(docRef(db, "posts", "p1"), {
+      commentsCount: 1,
+      comments: [{ id: "c1", authorId: USER_A, authorName: "User A", content: "hi" }],
+    });
+    batch.set(docRef(db, "rate_limits", USER_A), { lastCommentAt: ts() }, { merge: true });
+    await assertFails(batch.commit());
+  });
+
+  it("denies client access to email_verifications", async () => {
+    await assertFails(asUser(USER_A).collection("email_verifications").doc("a@b.pl").set({ verifiedAt: 1, expiresAt: 9e15 }));
+  });
+});
+
+describe("decision after audit round 16 -- badges and created_at are server-only", () => {
+  it("rejects a client update adding a fake unlocked badge", async () => {
+    await seedUser(USER_A);
+    await assertFails(
+      asUser(USER_A).collection("users").doc(USER_A).update({
+        badges: [{ id: "d_panteon_impulsu", unlockedAt: "2020-01-01T00:00:00Z" }],
+      })
+    );
+  });
+
+  it("rejects a client update moving created_at", async () => {
+    await seedUser(USER_A);
+    await assertFails(asUser(USER_A).collection("users").doc(USER_A).update({ created_at: "2020-01-01T00:00:00Z" }));
+  });
+
+  it("rejects creating a profile that already carries badges", async () => {
+    await assertFails(
+      asUser(USER_B).collection("users").doc(USER_B).set({
+        name: "B", level: 1, xp: 0, streak: 0, completedCount: 0, paymentPlan: "none", premiumPlan: "free",
+        badges: [{ id: "d_panteon_impulsu", unlockedAt: "2020-01-01T00:00:00Z" }],
+      })
     );
   });
 });

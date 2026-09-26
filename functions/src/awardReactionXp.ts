@@ -27,6 +27,12 @@ export const awardReactionXp = onCall({ maxInstances: MAX_CALL_INSTANCES }, asyn
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError("unauthenticated", "Musisz być zalogowany.");
 
+  // Decision after audit round 16: reactions move XP to another account, so
+  // throwaway accounts with unverified emails must not be able to farm it.
+  if (request.auth?.token?.email_verified !== true) {
+    throw new HttpsError("failed-precondition", "Potwierdź swój adres e-mail, aby reagować na wpisy.");
+  }
+
   const data = request.data as AwardReactionXpRequest;
   const postId = data?.postId;
   const reactionType = data?.reactionType;

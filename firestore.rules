@@ -23,6 +23,13 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    // Decision after audit round 16: publishing to other people (posts,
+    // comments) requires an email Firebase Auth itself marks verified --
+    // set by server.ts after a correct OTP code, or by Google/Apple sign-in.
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
     function isOwner(userId) {
       return isSignedIn() && request.auth.uid == userId;
     }
@@ -696,7 +703,7 @@ service cloud.firestore {
                     && request.resource.data.keys().hasAll(['name', 'level', 'xp', 'streak', 'completedCount'])
                     && request.resource.data.keys().hasOnly([
                       'name', 'nickname', 'nicknameLowercase', 'interests', 'goals', 'ageRange', 'difficulty',
-                      'level', 'xp', 'streak', 'completedCount', 'badges', 'avatarUrl',
+                      'level', 'xp', 'streak', 'completedCount', 'avatarUrl',
                       'paymentPlan', 'premiumPlan', 'updatedAt', 'trialStartDate'
                     ])
                     // Security/perf audit (2026-09-18): the 3-day free
@@ -817,8 +824,14 @@ service cloud.firestore {
                     // outright; if a real "share contacts" feature is ever
                     // built, it can be re-added here with real validation.
                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-                      'name', 'badges', 'interests', 'goals', 'difficulty', 'ageRange', 'updatedAt', 'nickname', 'currentChallenge', 'drawnChallengesThisDay', 'friends', 'savedQuotes',
-                      'notifications_enabled', 'last_app_open_date', 'created_at', 'avatarUrl', 'notification_time',
+                      // 'badges' and 'created_at' removed (decision after audit
+                      // round 16): both were client-writable, so fake unlocked
+                      // badges or a moved registration date (b_szybki_start)
+                      // could be written directly. badges is now written only
+                      // by awardBadgeUnlocks (Admin SDK); the registration
+                      // date comes from Firebase Auth's own creation time.
+                      'name', 'interests', 'goals', 'difficulty', 'ageRange', 'updatedAt', 'nickname', 'currentChallenge', 'drawnChallengesThisDay', 'friends', 'savedQuotes',
+                      'notifications_enabled', 'last_app_open_date', 'avatarUrl', 'notification_time',
                       'walkthroughCompleted', 'isRestDayActive', 'restDayDate',
                       'photoURL', 'photoUrl'
                     ]));
@@ -932,7 +945,7 @@ service cloud.firestore {
       // reactions' literal shape mirrors functions/src/awardReactionXp.ts's
       // XP_VALUES keys exactly; update both together if that set ever
       // changes.
-      allow create: if isSignedIn() && isValidId(postId)
+      allow create: if isEmailVerified() && isValidId(postId)
                     && request.resource.data.authorId == request.auth.uid
                     && isValidFeedPost(request.resource.data)
                     && request.resource.data.get('comments', []) == []
@@ -971,6 +984,7 @@ service cloud.firestore {
         // would no longer be present in the new list) and dropping one
         // (hasAll would fail) while adding others to mask it.
         (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['commentsCount', 'comments', 'commentAuthorIds'])
+         && isEmailVerified()
          && request.resource.data.commentsCount == resource.data.get('commentsCount', 0) + 1
          && request.resource.data.comments.size() == resource.data.get('comments', []).size() + 1
          // Cap added (independent round-9 audit, HIGH finding): a post
@@ -1503,6 +1517,11 @@ service cloud.firestore {
     // but there's no reason a client should ever see this collection: it
     // has no client-facing purpose at all.
     match /otp_verifications/{email} {
+      allow read, write: if false;
+    }
+
+    // Server-only "this address just passed OTP" records (server.ts).
+    match /email_verifications/{email} {
       allow read, write: if false;
     }
 

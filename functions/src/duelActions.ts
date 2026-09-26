@@ -1,7 +1,7 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
 import { db, isAdminUser, storageBucket, MAX_CALL_INSTANCES } from "./admin";
-import { isTrialActiveForEmail } from "./premium";
+import { isTrialActiveForToken } from "./premium";
 import { applyXpDelta, toTotalXp } from "./domain/xp";
 import {
   initLogs,
@@ -170,7 +170,7 @@ export const createDuel = onCall({ maxInstances: MAX_CALL_INSTANCES }, async (re
   const asPlayer1Query = db.collection("duels").where("player1Id", "==", uid).limit(MAX_DUELS_TO_SCAN);
   const asPlayer2Query = db.collection("duels").where("player2Id", "==", uid).limit(MAX_DUELS_TO_SCAN);
 
-  const trialActive = await isTrialActiveForEmail(request.auth?.token?.email);
+  const trialActive = await isTrialActiveForToken(request.auth?.token);
 
   const result = await db.runTransaction(async (tx) => {
     const [{ ref: p1Ref, data: p1 }, { data: p2 }, limitSnap, blockSnapA, blockSnapB, asPlayer1Snap, asPlayer2Snap] = await Promise.all([
@@ -358,7 +358,7 @@ export const resolveDuelAction = onCall({ maxInstances: MAX_CALL_INSTANCES }, as
           asP1Snap.docs.filter((d) => isNonTerminalDuelStatus(d.data().status)).length +
           asP2Snap.docs.filter((d) => d.id !== duelId && isNonTerminalDuelStatus(d.data().status) && d.data().status !== "pending").length;
         const { ref: userRef, data: u } = await getUserOrThrow(tx, uid);
-        const acceptLimit = maxActiveDuelsForTier(u.premiumPlan === "premium" || (await isTrialActiveForEmail(request.auth?.token?.email)));
+        const acceptLimit = maxActiveDuelsForTier(u.premiumPlan === "premium" || (await isTrialActiveForToken(request.auth?.token)));
         if (committedCount >= acceptLimit) {
           throw new HttpsError(
             "resource-exhausted",
