@@ -30,6 +30,38 @@ const HISTORY_OR_POST_BACKED_BADGE_IDS = new Set([
   "s_fotoreporter", "g_goracy_wpis", "p_ulubieniec_tlumow", "d_wielki_wplyw",
 ]);
 
+// Audit round 18: the client's badge objects used to be stored as-is
+// (`{...badge}`) in the PUBLIC users/{uid} document -- any extra field, and
+// title/description strings of any length, so one call could inflate the
+// document towards Firestore's 1 MiB limit (paid for by every leaderboard
+// read of that user) or plant arbitrary text as a badge title. Only the
+// display fields the app actually renders are kept, type-checked and
+// length-capped; xpBonus always comes from the server catalog.
+const BADGE_TIERS = new Set(["Bronze", "Silver", "Gold", "Platinum", "Diamond"]);
+const MAX_BADGE_TITLE_LENGTH = 60;
+const MAX_BADGE_DESCRIPTION_LENGTH = 200;
+const MAX_BADGE_ICON_LENGTH = 40;
+
+function isCatalogBadgeId(id: unknown): id is string {
+  return typeof id === "string" && Object.prototype.hasOwnProperty.call(BADGE_XP_BONUS, id);
+}
+
+function boundedString(value: unknown, max: number): string {
+  return typeof value === "string" ? value.slice(0, max) : "";
+}
+
+export function sanitizeBadge(badge: ClientBadge, id: string, unlockedAt?: string): ClientBadge {
+  return {
+    id,
+    title: boundedString(badge.title, MAX_BADGE_TITLE_LENGTH),
+    description: boundedString(badge.description, MAX_BADGE_DESCRIPTION_LENGTH),
+    tier: typeof badge.tier === "string" && BADGE_TIERS.has(badge.tier) ? badge.tier : "Bronze",
+    icon: boundedString(badge.icon, MAX_BADGE_ICON_LENGTH),
+    xpBonus: BADGE_XP_BONUS[id],
+    ...(unlockedAt ? { unlockedAt } : {}),
+  };
+}
+
 interface OwnPostStatsShape {
   reactions?: Record<string, unknown>;
   commentsCount?: number;
@@ -316,8 +348,8 @@ export const awardBadgeUnlocks = onCall({ memory: "512MiB", timeoutSeconds: 120,
     const newlyAwardedIds: string[] = [];
 
     for (const badge of proposedBadges) {
-      const id = typeof badge?.id === "string" ? badge.id : null;
-      if (!id || seenIds.has(id) || !(id in BADGE_XP_BONUS)) continue;
+      const id = isCatalogBadgeId(badge?.id) ? badge.id : null;
+      if (!id || seenIds.has(id)) continue;
       seenIds.add(id);
       if (alreadyAwarded.has(id)) continue; // real ledger check -- not the client's own badges array
 
@@ -331,7 +363,7 @@ export const awardBadgeUnlocks = onCall({ memory: "512MiB", timeoutSeconds: 120,
         // tier/icon still come from the client -- no server copy of that
         // purely cosmetic catalog exists (see badgeCatalog.ts's own
         // comment), and none of it affects XP.
-        existingById.set(id, { ...badge, id, unlockedAt: nowIso });
+        existingById.set(id, sanitizeBadge(badge, id, nowIso));
       } else if (!existingById.has(id)) {
         // Not (yet) server-verified as unlocked: stored as an explicitly
         // locked placeholder regardless of what unlockedAt the client sent,
@@ -339,15 +371,18 @@ export const awardBadgeUnlocks = onCall({ memory: "512MiB", timeoutSeconds: 120,
         // this function can't verify at all, like b_pierwsze_slowo) can't
         // leave a fake "achieved" entry sitting in the publicly displayed
         // badges array with no XP behind it.
-        const { unlockedAt: _clientClaimedUnlockedAt, ...lockedBadge } = badge;
-        existingById.set(id, { ...lockedBadge, id });
+        existingById.set(id, sanitizeBadge(badge, id));
       }
       // An id already present in existingById that isn't a new unlock is
       // left untouched: the client's copy of an already-recorded entry
       // (cosmetic fields, or an attempt to alter unlockedAt) is ignored.
     }
 
-    const finalBadges = Array.from(existingById.values());
+    // Entries stored before round 18 may still carry oversized/extra
+    // fields or non-catalog ids -- normalized on this write too.
+    const finalBadges = Array.from(existingById.values())
+      .filter((b) => isCatalogBadgeId(b.id))
+      .map((b) => sanitizeBadge(b, b.id, typeof b.unlockedAt === "string" ? b.unlockedAt : undefined));
     const xpUpdate: Partial<XpFieldUpdate> = extraXpEarned > 0 ? applyXpDelta(userData, extraXpEarned, new Date()) : {};
     const update = {
       badges: finalBadges,

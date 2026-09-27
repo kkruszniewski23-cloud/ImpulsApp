@@ -1,5 +1,5 @@
 import { db } from "./admin";
-import { applyXpDelta } from "./domain/xp";
+import { applyLevelXpDelta } from "./domain/xp";
 
 const ACTIVE_DUEL_STATUSES = new Set(["pending", "active", "pending_ultimatum", "disputed"]);
 
@@ -80,7 +80,10 @@ export async function resolveDuelsForUnavailableUser(uid: string, reason: "delet
         const survivorRef = db.collection("users").doc(survivorId);
         const survivorSnap = await tx.get(survivorRef);
         if (survivorSnap.exists) {
-          tx.update(survivorRef, applyXpDelta(survivorSnap.data()!, refund, new Date()));
+          // Audit round 18: a stake refund returns XP the player already had,
+          // so -- like every other duel XP movement (duelActions.ts) -- it
+          // must not count as newly earned weekly/monthly ranking XP.
+          tx.update(survivorRef, applyLevelXpDelta(survivorSnap.data()!, refund, new Date()));
         }
       }
       tx.update(duelRef, {

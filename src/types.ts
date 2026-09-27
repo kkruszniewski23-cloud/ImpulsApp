@@ -181,8 +181,12 @@ export interface InAppNotification {
   // "friend_request"/"friend_accept" -- this union didn't list them, so
   // nothing caught the gap (notifications are read straight off
   // doc.data(), which TypeScript treats as `any`).
-  type: "like" | "comment" | "report" | "friend_request" | "friend_accept";
+  // "league_announcement": written by functions/src/leagues.ts (title/content
+  // instead of senderName/commentText, no postId).
+  type: "like" | "comment" | "report" | "friend_request" | "friend_accept" | "league_announcement";
   postId: string;
+  title?: string;
+  content?: string;
   commentText?: string;
   postContentSnippet: string;
   read: boolean;

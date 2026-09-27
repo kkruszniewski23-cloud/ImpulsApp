@@ -139,7 +139,7 @@ export const processWeeklyLeagues = onSchedule(
         for (;;) {
           let pageQuery = db
             .collection("users")
-            .select("leagueGroupId", "name", "leagueTier", "weeklyXp", "lastXpUpdateWeek")
+            .select("leagueGroupId", "name", "leagueTier", "weeklyXp", "lastXpUpdateWeek", "isBanned")
             .orderBy(FieldPath.documentId())
             .limit(USERS_PAGE_SIZE);
           if (lastDoc) {
@@ -150,6 +150,10 @@ export const processWeeklyLeagues = onSchedule(
 
           page.forEach((docSnap) => {
             const data = docSnap.data();
+            // Audit round 18: banned accounts are hidden from every ranking
+            // UI but used to still be ranked here -- taking promotion slots
+            // from real players and receiving a weekly notification.
+            if (data.isBanned === true) return;
             const group = data.leagueGroupId || defaultGroup;
             if (!groups[group]) groups[group] = [];
             groups[group].push({

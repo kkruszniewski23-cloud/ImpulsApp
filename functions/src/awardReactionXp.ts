@@ -36,7 +36,14 @@ export const awardReactionXp = onCall({ maxInstances: MAX_CALL_INSTANCES }, asyn
   const data = request.data as AwardReactionXpRequest;
   const postId = data?.postId;
   const reactionType = data?.reactionType;
-  if (!postId || !(reactionType in XP_VALUES)) {
+  // Audit round 18: `in` also matched inherited keys ("toString",
+  // "constructor"), which crashed further down with an internal error.
+  if (
+    typeof postId !== "string" ||
+    !postId ||
+    typeof reactionType !== "string" ||
+    !Object.prototype.hasOwnProperty.call(XP_VALUES, reactionType)
+  ) {
     throw new HttpsError("invalid-argument", "Nieprawidłowe dane reakcji.");
   }
 

@@ -1286,6 +1286,8 @@ export default function App() {
           postId: d.postId,
           commentText: d.commentText,
           postContentSnippet: d.postContentSnippet,
+          title: typeof d.title === "string" ? d.title : undefined,
+          content: typeof d.content === "string" ? d.content : undefined,
           read: !!d.read,
           createdAt: d.createdAt
         });
@@ -5818,6 +5820,14 @@ export default function App() {
                               key={notif.id}
                               onClick={() => {
                                 handleMarkNotificationRead(notif.id);
+                                if (notif.type === "league_announcement") {
+                                  // Audit round 18: league results used to open the
+                                  // community feed as if they were a comment.
+                                  setActiveTab("leaderboard");
+                                  setRankingSubTab("leagues");
+                                  setShowNotificationsModal(false);
+                                  return;
+                                }
                                 setActiveTab("community");
                                 if (notif.type === "friend_request" || notif.type === "friend_accept") {
                                   setCommunitySubTab("friends");
@@ -5840,31 +5850,44 @@ export default function App() {
                                     <span className="text-emerald-400 text-xs">👤</span>
                                   ) : notif.type === "friend_accept" ? (
                                     <span className="text-pink-400 text-xs">🎉</span>
+                                  ) : notif.type === "league_announcement" ? (
+                                    <span className="text-amber-400 text-xs">🏆</span>
                                   ) : (
                                     <span className="text-indigo-400 text-xs">💬</span>
                                   )}
                                 </div>
                                 <div className="flex-1 min-w-0">
-                                  <p className="text-xs font-semibold leading-snug">
-                                    <span className="text-indigo-400 font-bold">{notif.senderName}</span>{" "}
-                                    {notif.type === "like" 
-                                      ? "polubił Twój wpis" 
-                                      : notif.type === "friend_request" 
-                                        ? "wysłał Ci zaproszenie do znajomych" 
-                                        : notif.type === "friend_accept"
-                                          ? "zaakceptował Twoje zaproszenie"
-                                          : "skomentował Twój wpis"
-                                    }
-                                  </p>
-                                  {notif.commentText && (
-                                    <p className="text-[11px] text-slate-400 mt-1 italic line-clamp-2 bg-slate-900/50 p-2 rounded-lg border border-slate-800/40">
-                                      "{notif.commentText}"
-                                    </p>
-                                  )}
-                                  {notif.type !== "friend_request" && notif.type !== "friend_accept" && (
-                                    <p className="text-[9px] text-slate-500 mt-1.5 block font-mono">
-                                      Wpis: "{notif.postContentSnippet}"
-                                    </p>
+                                  {notif.type === "league_announcement" ? (
+                                    <>
+                                      <p className="text-xs font-bold leading-snug text-amber-300">{notif.title || "Liga"}</p>
+                                      {notif.content && (
+                                        <p className="text-[11px] text-slate-400 mt-1 leading-snug">{notif.content}</p>
+                                      )}
+                                    </>
+                                  ) : (
+                                    <>
+                                      <p className="text-xs font-semibold leading-snug">
+                                        <span className="text-indigo-400 font-bold">{notif.senderName}</span>{" "}
+                                        {notif.type === "like" 
+                                          ? "polubił Twój wpis" 
+                                          : notif.type === "friend_request" 
+                                            ? "wysłał Ci zaproszenie do znajomych" 
+                                            : notif.type === "friend_accept"
+                                              ? "zaakceptował Twoje zaproszenie"
+                                              : "skomentował Twój wpis"
+                                        }
+                                      </p>
+                                      {notif.commentText && (
+                                        <p className="text-[11px] text-slate-400 mt-1 italic line-clamp-2 bg-slate-900/50 p-2 rounded-lg border border-slate-800/40">
+                                          "{notif.commentText}"
+                                        </p>
+                                      )}
+                                      {notif.type !== "friend_request" && notif.type !== "friend_accept" && (
+                                        <p className="text-[9px] text-slate-500 mt-1.5 block font-mono">
+                                          Wpis: "{notif.postContentSnippet}"
+                                        </p>
+                                      )}
+                                    </>
                                   )}
                                 </div>
                               </div>

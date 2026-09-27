@@ -61,7 +61,6 @@ describe("sendStreakReminders -- batched pii reads stay matched to the right use
     const hour = currentWarsawHour(now);
     const notificationTime = `${String(hour).padStart(2, "0")}:00`;
     const todayDate = getWarsawDayKey(now);
-    const yesterday = getWarsawDayKey(new Date(now.getTime() - 24 * 60 * 60 * 1000));
 
     const userCount = 8;
     const userIds: string[] = [];
@@ -72,21 +71,24 @@ describe("sendStreakReminders -- batched pii reads stay matched to the right use
         notifications_enabled: true,
         notification_time: notificationTime,
         current_streak: 10 + i,
-        last_app_open_date: yesterday, // not today -- eligible for a reminder
+        // Completed yesterday, not yet today -- eligible (audit round 18:
+        // eligibility is based on completion, not on opening the app).
+        lastCompletedAt: new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString(),
+        last_app_open_date: todayDate,
       });
       await db.collection("users").doc(uid).collection("private").doc("pii").set({
         notification_token: `token-for-${uid}`,
       });
     }
 
-    // A user at the same hour who should NOT get a reminder (already opened
-    // today) -- proves the pre-filter still runs before the batched read.
+    // A user at the same hour who should NOT get a reminder (already
+    // completed today) -- proves the pre-filter still runs before the batched read.
     const skippedUid = freshId("skipped");
     await db.collection("users").doc(skippedUid).set({
       notifications_enabled: true,
       notification_time: notificationTime,
       current_streak: 5,
-      last_app_open_date: todayDate,
+      lastCompletedAt: now.toISOString(),
     });
     await db.collection("users").doc(skippedUid).collection("private").doc("pii").set({
       notification_token: `token-for-${skippedUid}`,

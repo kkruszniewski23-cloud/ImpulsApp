@@ -1,8 +1,8 @@
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { logger } from "firebase-functions";
-import { FieldPath, QueryDocumentSnapshot } from "firebase-admin/firestore";
+import { FieldPath, FieldValue, QueryDocumentSnapshot } from "firebase-admin/firestore";
 import { db, messaging } from "./admin";
-import { getWarsawDayKey } from "./domain/xp";
+import { getWarsawDayKey, computeStreak } from "./domain/xp";
 
 // audit (independent review, 5th audit round): this was a single
 // unpaginated `.get()` across the whole `users` collection -- the exact
@@ -13,6 +13,10 @@ import { getWarsawDayKey } from "./domain/xp";
 // reason" -- it didn't. Mirrors leagues.ts's pattern: cursor by document id,
 // project only the fields this function actually reads.
 const USERS_PAGE_SIZE = 1000;
+const STALE_TOKEN_ERROR_CODES = new Set([
+  "messaging/registration-token-not-registered",
+  "messaging/invalid-registration-token",
+]);
 
 /**
  * Server-side replacement for src/utils/notificationsService.ts's
@@ -28,6 +32,30 @@ const USERS_PAGE_SIZE = 1000;
  * HH:MM notification_time preference (minutes are ignored, same as the old
  * client-side check).
  */
+/**
+ * Audit round 18: this used to skip anyone who merely OPENED the app today
+ * (last_app_open_date) -- the users most likely to still need the nudge --
+ * and reminded users whose streak had already broken (the stored streak
+ * only resets on the next completion). A reminder is now sent only when
+ * today's task is not done yet, today isn't a rest day, and completing it
+ * today would actually continue the streak (same rule completeChallenge.ts
+ * applies via computeStreak).
+ */
+export function shouldSendStreakReminder(
+  u: FirebaseFirestore.DocumentData,
+  currentStreak: number,
+  now: Date
+): boolean {
+  if (currentStreak <= 0 || typeof u.lastCompletedAt !== "string") return false;
+  const todayKey = getWarsawDayKey(now);
+  const lastDate = new Date(u.lastCompletedAt);
+  if (isNaN(lastDate.getTime()) || getWarsawDayKey(lastDate) === todayKey) return false;
+  const restDays = Array.isArray(u.restDayDates) ? u.restDayDates : [];
+  if (restDays.includes(todayKey) || (u.isRestDayActive === true && u.restDayDate === todayKey)) return false;
+  const { streak } = computeStreak(currentStreak, u.lastCompletedAt, u.isRestDayActive === true, u.restDayDate, now, restDays);
+  return streak === currentStreak + 1;
+}
+
 export const sendStreakReminders = onSchedule(
   { schedule: "0 * * * *", timeZone: "Europe/Warsaw", memory: "512MiB", timeoutSeconds: 300 },
   async () => {
@@ -54,7 +82,7 @@ export const sendStreakReminders = onSchedule(
       let pageQuery = db
         .collection("users")
         .where("notifications_enabled", "==", true)
-        .select("notification_time", "current_streak", "streak", "last_app_open_date")
+        .select("notification_time", "current_streak", "streak", "lastCompletedAt", "isRestDayActive", "restDayDate", "restDayDates")
         .orderBy(FieldPath.documentId())
         .limit(USERS_PAGE_SIZE);
       if (lastDoc) {
@@ -82,11 +110,8 @@ export const sendStreakReminders = onSchedule(
 
         processed++;
 
-        const currentStreak = u.current_streak ?? u.streak ?? 0;
-        if (currentStreak <= 0) continue;
-
-        // Already opened the app today -- nothing to remind them about.
-        if (u.last_app_open_date === todayDate) continue;
+        const currentStreak = u.streak ?? u.current_streak ?? 0;
+        if (!shouldSendStreakReminder(u, currentStreak, now)) continue;
 
         candidates.push({ userId: userDoc.id, currentStreak });
       }
@@ -134,11 +159,23 @@ export const sendStreakReminders = onSchedule(
           const title = "🔥 Nie strać swojego streaku!";
           const body = `Masz aktywny streak ${currentStreak} dni! Otwórz aplikację i zrealizuj dzisiejsze zadanie, aby nie przerwać serii.`;
 
-          const response = await messaging.send({
-            token,
-            notification: { title, body },
-            data: { type: "streak_reminder", deep_link: "/tasks/today" },
-          });
+          let response: string;
+          try {
+            response = await messaging.send({
+              token,
+              notification: { title, body },
+              data: { type: "streak_reminder", deep_link: "/tasks/today" },
+            });
+          } catch (err) {
+            // Audit round 18: a token FCM reports as dead (app uninstalled,
+            // token rotated) used to be retried -- and fail -- every day
+            // forever. It's removed so the next app start registers a fresh one.
+            const code = (err as { code?: string })?.code;
+            if (code && STALE_TOKEN_ERROR_CODES.has(code)) {
+              await piiSnap.ref.update({ notification_token: FieldValue.delete() }).catch(() => undefined);
+            }
+            throw err;
+          }
 
           const logId = `log-streak-${userId}-${todayDate}`;
           await db.collection("notification_logs").doc(logId).set({
