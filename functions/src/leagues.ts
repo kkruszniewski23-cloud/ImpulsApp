@@ -160,7 +160,9 @@ export const processWeeklyLeagues = onSchedule(
               id: docSnap.id,
               name: data.name || "Gracz",
               tier: data.leagueTier || "BRONZE",
-              weeklyXp: data.weeklyXp || 0,
+              // Audit round 19: a NaN/non-number weeklyXp made the sort
+              // comparator below return NaN, scrambling the whole group.
+              weeklyXp: typeof data.weeklyXp === "number" && Number.isFinite(data.weeklyXp) ? data.weeklyXp : 0,
               lastXpUpdateWeek: data.lastXpUpdateWeek || "",
             });
           });

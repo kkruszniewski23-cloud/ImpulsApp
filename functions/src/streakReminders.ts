@@ -2,7 +2,7 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import { logger } from "firebase-functions";
 import { FieldPath, FieldValue, QueryDocumentSnapshot } from "firebase-admin/firestore";
 import { db, messaging } from "./admin";
-import { getWarsawDayKey, computeStreak } from "./domain/xp";
+import { getWarsawDayKey, computeStreak, isTodayCoveredByRestDay } from "./domain/xp";
 
 // audit (independent review, 5th audit round): this was a single
 // unpaginated `.get()` across the whole `users` collection -- the exact
@@ -51,7 +51,10 @@ export function shouldSendStreakReminder(
   const lastDate = new Date(u.lastCompletedAt);
   if (isNaN(lastDate.getTime()) || getWarsawDayKey(lastDate) === todayKey) return false;
   const restDays = Array.isArray(u.restDayDates) ? u.restDayDates : [];
-  if (restDays.includes(todayKey) || (u.isRestDayActive === true && u.restDayDate === todayKey)) return false;
+  // Audit round 19: a rest day activated today may be covering YESTERDAY
+  // (the "save my streak" flow) -- today's task is then still required, so
+  // only skip when today itself is covered.
+  if (isTodayCoveredByRestDay({ ...u, streak: currentStreak }, now)) return false;
   const { streak } = computeStreak(currentStreak, u.lastCompletedAt, u.isRestDayActive === true, u.restDayDate, now, restDays);
   return streak === currentStreak + 1;
 }

@@ -73,6 +73,13 @@ export interface MainXpResult {
 
 /** Remainder-based convention used for the main character xp/level. */
 export function applyMainXp(currentXp: number, currentLevel: number, amount: number): MainXpResult {
+  // Audit round 19: every XP write funnels through here -- refuse anything
+  // that isn't a finite number instead of persisting NaN/strings.
+  if (typeof amount !== "number" || !Number.isFinite(amount)) {
+    throw new Error(`applyMainXp: invalid XP amount ${String(amount).slice(0, 40)}`);
+  }
+  if (typeof currentXp !== "number" || !Number.isFinite(currentXp)) currentXp = 0;
+  if (typeof currentLevel !== "number" || !Number.isFinite(currentLevel) || currentLevel < 1) currentLevel = 1;
   let xp = (currentXp || 0) + amount;
   let level = currentLevel || 1;
   let leveledUp = false;
@@ -300,6 +307,7 @@ export interface RolloverResult {
 
 /** Monthly/weekly XP counters reset when the period key changes. */
 export function applyPeriodRollover(prevValue: number, prevKey: string | undefined, currentKey: string, amount: number): RolloverResult {
+  if (typeof prevValue !== "number" || !Number.isFinite(prevValue)) prevValue = 0;
   const isSamePeriod = prevKey === currentKey;
   const value = Math.max(0, (isSamePeriod ? prevValue || 0 : 0) + amount);
   return { value, key: currentKey };
@@ -385,4 +393,52 @@ export function computeStreak(
     return { streak: 1, usedRestDay: false };
   }
   return { streak: currentStreak + 1, usedRestDay: true };
+}
+
+export interface StreakStateInput {
+  streak?: unknown;
+  lastCompletedAt?: unknown;
+  isRestDayActive?: unknown;
+  restDayDate?: unknown;
+  restDayDates?: unknown;
+  availableRestDays?: unknown;
+}
+
+/**
+ * Audit round 19: the stored streak only ever changed on the next
+ * completion, so a streak broken days ago was still shown everywhere
+ * (widget, rankings, profiles). A streak is definitely broken when not even
+ * completing today -- with a rest day activated today to cover yesterday,
+ * if the user still has one -- would continue it (same rule as computeStreak).
+ */
+export function isStreakDefinitelyBroken(u: StreakStateInput, now: Date = new Date()): boolean {
+  const streak = typeof u.streak === "number" ? u.streak : 0;
+  if (streak <= 0 || typeof u.lastCompletedAt !== "string") return false;
+  if (isNaN(new Date(u.lastCompletedAt).getTime())) return false;
+  if (warsawDayDiff(u.lastCompletedAt, now) <= 1) return false;
+  const todayKey = getWarsawDayKey(now);
+  const activeToday = u.isRestDayActive === true && u.restDayDate === todayKey;
+  const available = typeof u.availableRestDays === "number" ? u.availableRestDays : 1;
+  const canActivateToday = !activeToday && available > 0;
+  const { streak: next } = computeStreak(
+    streak,
+    u.lastCompletedAt,
+    activeToday || canActivateToday,
+    canActivateToday ? todayKey : u.restDayDate,
+    now,
+    u.restDayDates
+  );
+  return next !== streak + 1;
+}
+
+/**
+ * True when today is already covered by a rest day, i.e. a completion
+ * tomorrow would continue the streak even without one today.
+ */
+export function isTodayCoveredByRestDay(u: StreakStateInput, now: Date = new Date()): boolean {
+  const streak = typeof u.streak === "number" ? u.streak : 0;
+  if (streak <= 0 || typeof u.lastCompletedAt !== "string") return false;
+  const tomorrow = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+  const { streak: next } = computeStreak(streak, u.lastCompletedAt, false, u.restDayDate, tomorrow, u.restDayDates);
+  return next === streak + 1;
 }

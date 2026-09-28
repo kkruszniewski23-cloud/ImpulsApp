@@ -46,7 +46,11 @@ export const awardRewardXp = onCall({ maxInstances: MAX_CALL_INSTANCES }, async 
 
   const data = request.data as AwardRewardXpRequest;
   const reason = data?.reason;
-  if (!reason || !(reason in REWARD_XP)) {
+  // Audit round 19: `in` also matched inherited keys ("toString",
+  // "valueOf"), whose "amount" was a function -- written into the user's
+  // xp as a string and into weeklyXp/monthlyXp as NaN, which then scrambled
+  // the sort of that user's whole league group.
+  if (typeof reason !== "string" || !Object.prototype.hasOwnProperty.call(REWARD_XP, reason)) {
     throw new HttpsError("invalid-argument", "Nieprawidłowy powód nagrody XP.");
   }
   const amount = REWARD_XP[reason];
