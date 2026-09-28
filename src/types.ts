@@ -25,6 +25,9 @@ export interface UserPreferences {
   difficulty: "beginner" | "intermediate" | "advanced" | "expert";
   isEmailConfirmed?: boolean;
   aiInsight?: string;
+  // Audit round 20: explicit consent to send personal data to Google Gemini
+  // (App Store 5.1.2(i)). Mirrors users/{uid}/private/pii.aiConsent.
+  aiConsent?: boolean;
   savedQuotes?: { text: string; author: string; savedAt: string }[];
   notifications_enabled?: boolean;
   notification_time?: string;

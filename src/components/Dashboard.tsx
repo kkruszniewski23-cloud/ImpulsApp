@@ -291,6 +291,9 @@ interface DashboardProps {
   // Audit round 16: the server now recognises the 3-day trial as well
   // (functions/src/premium.ts), so App.tsx passes the trial-inclusive isPro.
   hasServerPremiumBonus?: boolean;
+  // Audit round 20 (Google Play AI-generated content policy): flag an
+  // AI-generated challenge for moderation.
+  onReportAiContent?: (challenge: Challenge) => Promise<boolean>;
 }
 
 // Preview of the XP a challenge completion will award, mirroring
@@ -442,9 +445,12 @@ function Dashboard({
   onUpdateStats,
   onNavigateToTab,
   onFocusMinutesUpdated,
-  hasServerPremiumBonus = false
+  hasServerPremiumBonus = false,
+  onReportAiContent
 }: DashboardProps) {
   const [selectedCat, setSelectedCat] = useState<string>("Dowolna");
+  const [reportedAiChallengeIds, setReportedAiChallengeIds] = useState<string[]>([]);
+  const [isReportingAi, setIsReportingAi] = useState(false);
   const [isReviewOpen, setIsReviewOpen] = useState(false);
   // Custom-habits feature: null closed, "add" for a fresh habit, or the
   // Habit being edited (pre-fills HabitFormModal).
@@ -1518,6 +1524,30 @@ function Dashboard({
                     className="w-full py-3 rounded-full border border-slate-800 text-slate-400 hover:text-white hover:border-slate-700 text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer bg-transparent"
                   >
                     <RefreshCw className="w-3.5 h-3.5" /> Wylosuj inne wyzwanie {drawnChallengesThisDay.length > 0 && `(Zostały próby: ${3 - drawnChallengesThisDay.length})`}
+                  </button>
+                </div>
+              )}
+
+              {onReportAiContent && (
+                <div className="flex items-center justify-between gap-2 px-1 pt-1">
+                  <span className="text-[10px] text-slate-500">Wyzwanie wygenerowane przez AI (Google Gemini)</span>
+                  <button
+                    id="report-ai-challenge-btn"
+                    type="button"
+                    disabled={isReportingAi || reportedAiChallengeIds.includes(currentChallenge.id)}
+                    onClick={async () => {
+                      if (isReportingAi) return;
+                      setIsReportingAi(true);
+                      try {
+                        const ok = await onReportAiContent(currentChallenge);
+                        if (ok) setReportedAiChallengeIds(prev => [...prev, currentChallenge.id]);
+                      } finally {
+                        setIsReportingAi(false);
+                      }
+                    }}
+                    className="text-[10px] font-semibold text-slate-500 hover:text-red-400 underline underline-offset-2 cursor-pointer disabled:opacity-50 disabled:no-underline disabled:cursor-default"
+                  >
+                    {reportedAiChallengeIds.includes(currentChallenge.id) ? "Zgłoszono" : "Zgłoś treść"}
                   </button>
                 </div>
               )}

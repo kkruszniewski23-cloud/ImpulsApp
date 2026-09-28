@@ -18,6 +18,7 @@ const MOBILE_ONLY_EXCLUDES = [
   "impulsapp.html",
   "regulamin.html",
   "polityka-prywatnosci.html",
+  "usun-konto.html",
   "cookies.html",
   "app-icon.html",
 ];

@@ -529,7 +529,8 @@ export default function Onboarding({ onComplete, onBackToWelcome, socialEmail }:
                 {t("onboarding.step3.ageRangeLabel")}
               </div>
               <div role="group" aria-labelledby="lbl-age" className="grid grid-cols-3 gap-2">
-                {["Poniżej 18", "18-24", "25-34", "35-44", "45-54", "55+"].map((age) => (
+                {/* Audit round 20: minimum age is 16 (owner decision; Polish GDPR consent age). */}
+                {["16-17", "18-24", "25-34", "35-44", "45-54", "55+"].map((age) => (
                   <button
                     key={age}
                     id={`age-btn-${age.replace(/\s+/g, '-')}`}

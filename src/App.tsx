@@ -8,6 +8,7 @@ import { WalkthroughOverlay } from "./components/WalkthroughOverlay";
 import EmailConfirmation from "./components/EmailConfirmation";
 import UserProfileModal from "./components/UserProfileModal";
 import NotificationConsentModal from "./components/NotificationConsentModal";
+import AiConsentModal from "./components/AiConsentModal";
 import ImpulsLogo from "./components/ImpulsLogo";
 import ForgotPasswordModal from "./components/ForgotPasswordModal";
 // audit I6: these are the main per-tab screens -- previously all statically
@@ -298,7 +299,7 @@ function withAuthTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
 // users/{userId}/private/pii (owner-read-only), never on the public users
 // doc that any signed-in user can get/list. Every login/hydration path pulls
 // them from here instead.
-async function fetchPrivatePii(userId: string): Promise<{ notification_token?: string; aiInsight?: string; phone?: string }> {
+async function fetchPrivatePii(userId: string): Promise<{ notification_token?: string; aiInsight?: string; phone?: string; aiConsent?: boolean }> {
   try {
     const piiDoc = await getDoc(doc(db, "users", userId, "private", "pii"));
     return piiDoc.exists() ? piiDoc.data() : {};
@@ -396,6 +397,11 @@ export default function App() {
     return () => clearInterval(interval);
   }, []);
   const [generatingChallenge, setGeneratingChallenge] = useState<boolean>(false);
+  // Audit round 20 (App Store 5.1.2(i)): AI features need explicit consent;
+  // a generation attempted without it is parked here until the user decides.
+  const [showAiConsentModal, setShowAiConsentModal] = useState<boolean>(false);
+  const aiConsentRef = useRef<boolean>(false);
+  const pendingAiGenerationRef = useRef<(() => void) | null>(null);
   const [isRefreshingCommunity, setIsRefreshingCommunity] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<"home" | "community" | "leaderboard" | "goals" | "profile" | "admin" | "duels">("home");
   const [profileInitialSubTab, setProfileInitialSubTab] = useState<"profile" | "analytics">("profile");
@@ -2027,6 +2033,17 @@ export default function App() {
       return;
     }
 
+    // customUser carries the freshly hydrated consent on the login path,
+    // before the effect syncing aiConsentRef from `user` has run.
+    if (customUser.aiConsent === true) aiConsentRef.current = true;
+    if (auth.currentUser && !aiConsentRef.current) {
+      pendingAiGenerationRef.current = () => {
+        generateNewChallengeRef.current?.(customUser, currentStreak, completedNum, currentDrawnList, forceIsGolden, forceXpMultiplier);
+      };
+      setShowAiConsentModal(true);
+      return;
+    }
+
     setGeneratingChallenge(true);
     try {
       const historyTitles = history.map(h => h.title);
@@ -2085,6 +2102,16 @@ export default function App() {
       }
 
       const data = await res.json();
+      if (res.status === 403 && data?.code === "AI_CONSENT_REQUIRED") {
+        // The server is the source of truth (e.g. consent withdrawn on
+        // another device) -- ask again instead of showing a generic error.
+        aiConsentRef.current = false;
+        pendingAiGenerationRef.current = () => {
+          generateNewChallengeRef.current?.(customUser, currentStreak, completedNum, currentDrawnList, forceIsGolden, forceXpMultiplier);
+        };
+        setShowAiConsentModal(true);
+        return;
+      }
       if (res.ok && data && data.title) {
         // Security/perf audit (2026-09-18, round 13): the server now writes
         // currentChallenge/drawnChallengesThisDay itself, atomically with
@@ -2114,6 +2141,58 @@ export default function App() {
       setGeneratingChallenge(false);
     }
   }, [drawnChallengesThisDay, triggerAlert, history, reflections, isGoldenDay, xpMultiplier]);
+  const generateNewChallengeRef = useRef<typeof generateNewChallenge | null>(null);
+  generateNewChallengeRef.current = generateNewChallenge;
+
+  useEffect(() => {
+    aiConsentRef.current = user?.aiConsent === true;
+  }, [user?.aiConsent]);
+
+  // Persists (or withdraws) consent in the owner-only private/pii doc --
+  // server.ts's requireAiConsent reads the same field.
+  const handleSetAiConsent = useCallback(async (granted: boolean): Promise<boolean> => {
+    const uid = auth.currentUser?.uid;
+    if (!uid) return false;
+    try {
+      await setDoc(doc(db, "users", uid, "private", "pii"), {
+        aiConsent: granted,
+        aiConsentAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      }, { merge: true });
+    } catch (err) {
+      console.error("Failed to save AI consent:", err);
+      triggerAlert("Nie udało się zapisać wyboru. Sprawdź połączenie i spróbuj ponownie.");
+      return false;
+    }
+    aiConsentRef.current = granted;
+    setUser(prev => {
+      if (!prev) return prev;
+      const updated = { ...prev, aiConsent: granted };
+      try { localStorage.setItem("dc_user", JSON.stringify(updated)); } catch { /* storage unavailable */ }
+      return updated;
+    });
+    return true;
+  }, [triggerAlert]);
+
+  const handleAcceptAiConsent = useCallback(async () => {
+    const saved = await handleSetAiConsent(true);
+    if (!saved) return;
+    setShowAiConsentModal(false);
+    const pending = pendingAiGenerationRef.current;
+    pendingAiGenerationRef.current = null;
+    pending?.();
+  }, [handleSetAiConsent]);
+
+  const handleDeclineAiConsent = useCallback(() => {
+    pendingAiGenerationRef.current = null;
+    setShowAiConsentModal(false);
+    triggerAlert("Funkcje AI pozostają wyłączone. Możesz je włączyć w Profil → Ustawienia.");
+  }, [triggerAlert]);
+
+  const handleRequestAiConsent = useCallback((onGranted?: () => void) => {
+    pendingAiGenerationRef.current = onGranted ?? null;
+    setShowAiConsentModal(true);
+  }, []);
 
   // audit (post-merge review, finding #17): this used to sit before
   // generateNewChallenge's definition, so it couldn't safely be wrapped in
@@ -4163,6 +4242,38 @@ export default function App() {
     }
   }, [user, triggerAlert]);
 
+  // Audit round 20 (Google Play AI-generated content policy): users must be
+  // able to flag offensive AI output in-app. Reuses the reports queue (same
+  // schema/rules as post reports); postId is a synthetic "ai-challenge-..."
+  // id, postAuthor marks the source as AI, so AdminPanel shows it as-is.
+  const handleReportAiContent = useCallback(async (challenge: Challenge): Promise<boolean> => {
+    if (!auth.currentUser) return false;
+    try {
+      const reportRef = doc(collection(db, "reports"));
+      const batch = writeBatch(db);
+      batch.set(reportRef, {
+        postId: `ai-challenge-${String(challenge.id || "unknown").slice(0, 100)}`,
+        reporterId: auth.currentUser.uid,
+        reportedBy: auth.currentUser.uid,
+        reporterName: (user?.name || "Użytkownik").slice(0, 100),
+        reason: "Nieodpowiednia treść AI",
+        explanation: "",
+        status: "pending",
+        postContent: `${challenge.title || ""}\n\n${challenge.description || ""}`.slice(0, 5000),
+        postAuthor: "AI (Google Gemini)",
+        createdAt: serverTimestamp()
+      });
+      batch.set(doc(db, "rate_limits", auth.currentUser.uid), { lastReportAt: serverTimestamp() }, { merge: true });
+      await batch.commit();
+      triggerAlert("Dziękujemy! Zgłoszenie treści AI trafiło do weryfikacji. Możesz też wylosować inne wyzwanie.");
+      return true;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, "reports");
+      triggerAlert(describeWriteFailure(err, "❌ Nie udało się przesłać zgłoszenia. Spróbuj ponownie."));
+      return false;
+    }
+  }, [user, triggerAlert]);
+
   const handleMarkNotificationRead = async (notificationId: string) => {
     try {
       const notifRef = doc(db, "notifications", notificationId);
@@ -4867,6 +4978,26 @@ export default function App() {
     }
   }, [triggerAlert, handleSetIsPro]);
 
+  // Audit round 20 (App Store 3.1.1): restore outside the paywall.
+  const handleRestorePurchases = useCallback(async () => {
+    if (!isNativeApp()) {
+      triggerAlert("Przywracanie zakupów jest dostępne w aplikacji mobilnej (iOS/Android).");
+      return;
+    }
+    try {
+      const restored = await revenueCatService.restorePurchases(auth.currentUser?.uid);
+      if (restored) {
+        await handleSetIsPro(true);
+        triggerAlert("Przywrócono Twój pakiet Premium! 🎉");
+      } else {
+        triggerAlert("Nie znaleziono aktywnych zakupów powiązanych z Twoim kontem sklepu.");
+      }
+    } catch (error) {
+      console.error("[RevenueCat] Restore failed:", error);
+      triggerAlert("Nie udało się przywrócić zakupów. Spróbuj ponownie za chwilę.");
+    }
+  }, [triggerAlert, handleSetIsPro]);
+
   const handleLogout = useCallback(async () => {
     try {
       // Best-effort, bounded: never let a slow/offline write block logout.
@@ -5500,6 +5631,7 @@ export default function App() {
                       // trial-inclusive isPro is again exactly what
                       // completeChallenge.ts/createHabit.ts enforce.
                       hasServerPremiumBonus={isPro}
+                      onReportAiContent={handleReportAiContent}
                     />
                   )}
                   {activeTab === "community" && (
@@ -5636,6 +5768,10 @@ export default function App() {
                       onExportData={handleExportData}
                       notificationsEnabled={user?.notifications_enabled}
                       onToggleNotifications={handleToggleNotifications}
+                      aiConsent={user?.aiConsent === true}
+                      onSetAiConsent={handleSetAiConsent}
+                      onRequestAiConsent={handleRequestAiConsent}
+                      onRestorePurchases={handleRestorePurchases}
                       notificationTime={user?.notification_time}
                       onUpdateNotificationTime={handleUpdateNotificationTime}
                       onStartTutorial={handleStartTutorial}
@@ -5911,6 +6047,10 @@ export default function App() {
                 )}
 
                 {/* Challenge Completion Reflection Custom Dialog */}
+                {showAiConsentModal && (
+                  <AiConsentModal onAccept={handleAcceptAiConsent} onDecline={handleDeclineAiConsent} />
+                )}
+
                 {showShareReflectionModal && lastFinishedChallenge && (
                   <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-center justify-center p-4">
                     <div className="w-full max-w-sm rounded-[24px] bg-slate-900 border border-slate-800 p-5 shadow-2xl relative text-center">

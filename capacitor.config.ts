@@ -18,6 +18,26 @@ const config: CapacitorConfig = {
       // direct violation of Apple's Guideline 4.8 (Sign in with Apple must
       // work, not just appear, when other social logins are offered).
       providers: ["google.com", "apple.com"]
+    },
+    // Audit round 20: native push moved to @capacitor-firebase/messaging --
+    // @capacitor/push-notifications returns a raw APNs token on iOS, which
+    // the FCM-based Cloud Functions (streakReminders, duelNotifications)
+    // can't send to. This plugin returns an FCM token on both platforms.
+    FirebaseMessaging: {
+      presentationOptions: ["alert", "badge", "sound"]
+    }
+  },
+  // Required by @capacitor-firebase/messaging with Swift Package Manager
+  // (package identity collision, capacitor-firebase#959).
+  experimental: {
+    ios: {
+      spm: {
+        packageOptions: {
+          "@capacitor-firebase/messaging": {
+            symlink: true
+          }
+        }
+      }
     }
   }
 };

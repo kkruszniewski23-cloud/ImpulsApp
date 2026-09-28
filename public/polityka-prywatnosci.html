@@ -129,6 +129,11 @@
             <li><strong>Dane rejestracyjne:</strong> Adres e-mail, nazwa użytkownika (pseudonim), hasło (zaszyfrowane).</li>
             <li><strong>Profil i Postępy:</strong> Poziom doświadczenia (XP), serie dni (streak), zdobyte odznaki, status realizacji codziennych wyzwań oraz określone cele SMART.</li>
             <li><strong>Wpisy i refleksje:</strong> Treść refleksji i notatek wprowadzanych dobrowolnie po zakończeniu wyzwań.</li>
+            <li><strong>Dane profilu:</strong> Imię, przedział wiekowy, wybrane zainteresowania, cele oraz poziom trudności podane przy rejestracji, a także opcjonalne zdjęcie profilowe.</li>
+            <li><strong>Zdjęcia i nagrania wideo:</strong> Materiały dodawane dobrowolnie jako dowód ukończenia wyzwania lub pojedynku (dostęp do aparatu, mikrofonu i galerii tylko na Twoje żądanie).</li>
+            <li><strong>Treści społecznościowe:</strong> Wpisy, komentarze, reakcje, lista znajomych, zgłoszenia i blokady innych użytkowników.</li>
+            <li><strong>Subskrypcje:</strong> Status planu Premium i historia transakcji przekazywana przez Apple App Store / Google Play za pośrednictwem RevenueCat (nie przetwarzamy danych kart płatniczych).</li>
+            <li><strong>Powiadomienia:</strong> Identyfikator urządzenia do powiadomień push (token Firebase Cloud Messaging) – tylko po wyrażeniu zgody.</li>
             <li><strong>Dane techniczne:</strong> Adres IP, rodzaj przeglądarki lub urządzenia, system operacyjny oraz logi diagnostyczne aplikacji.</li>
           </ul>
         </section>
@@ -145,8 +150,11 @@
           <ul class="space-y-3 pl-6 list-decimal text-rich-espresso/70">
             <li><strong>Art. 6 ust. 1 lit. b RODO</strong> – w celu realizacji umowy o świadczenie usług drogą elektroniczną (prowadzenie konta i obsługa grywalizacji).</li>
             <li><strong>Art. 6 ust. 1 lit. f RODO</strong> – nasz prawnie uzasadniony interes (analizy statystyczne, optymalizacja działania aplikacji oraz ochrona przed nadużyciami).</li>
-            <li><strong>Art. 6 ust. 1 lit. a RODO</strong> – Twoja dobrowolna zgoda na otrzymywanie powiadomień Push lub wiadomości marketingowych.</li>
+            <li><strong>Art. 6 ust. 1 lit. a RODO</strong> – Twoja dobrowolna zgoda na otrzymywanie powiadomień Push lub wiadomości marketingowych oraz na korzystanie z funkcji sztucznej inteligencji (patrz niżej).</li>
           </ul>
+          <p class="text-rich-espresso/70 leading-relaxed">
+            <strong>Funkcje sztucznej inteligencji (Google Gemini).</strong> Codzienne wyzwania oraz analizy postępów są generowane przez model Google Gemini (Google LLC, działający jako nasz podmiot przetwarzający). Wyłącznie po wyrażeniu przez Ciebie wyraźnej zgody w aplikacji przesyłamy do Google: imię, przedział wiekowy, poziom trudności, wybrane zainteresowania i cele, tytuły ukończonych wyzwań, statystyki aktywności oraz treść Twoich refleksji. Nie przesyłamy adresu e-mail, zdjęć, nagrań ani danych płatności. Zgodę możesz w każdej chwili wycofać w aplikacji (Profil → Ustawienia → Funkcje AI); bez zgody funkcje AI są niedostępne. Treści generowane przez AI możesz zgłosić przyciskiem „Zgłoś treść” – każde zgłoszenie weryfikujemy.
+          </p>
         </section>
 
         <!-- Section 4 -->
@@ -167,7 +175,16 @@
             <h2 class="text-xl font-bold text-forest-green">5. Bezpieczeństwo i odbiorcy danych</h2>
           </div>
           <p class="text-rich-espresso/70 leading-relaxed">
-            Stosujemy zaawansowane techniczne i organizacyjne środki bezpieczeństwa (m.in. szyfrowanie SSL/TLS, bezpieczne bazy Firestore z restrykcyjnymi regułami bezpieczeństwa, autoryzację tokenami Firebase Auth). Odbiorcami danych mogą być wyłącznie zaufani partnerzy świadczący usługi hostingowe, analityczne (bez danych osobowych bezpośrednich) oraz systemy mailingowe. Nigdy nie sprzedajemy Twoich danych podmiotom trzecim.
+            Stosujemy zaawansowane techniczne i organizacyjne środki bezpieczeństwa (m.in. szyfrowanie SSL/TLS, bezpieczne bazy Firestore z restrykcyjnymi regułami bezpieczeństwa, autoryzację tokenami Firebase Auth). Odbiorcami danych mogą być wyłącznie zaufani partnerzy działający na nasze zlecenie. Nigdy nie sprzedajemy Twoich danych podmiotom trzecim i nie wykorzystujemy ich do śledzenia reklamowego.
+          </p>
+          <ul class="space-y-3 pl-6 list-disc text-rich-espresso/70">
+            <li><strong>Google LLC / Google Cloud (Firebase)</strong> – hosting, baza danych, uwierzytelnianie, przechowywanie plików, powiadomienia push (FCM) oraz model AI Gemini.</li>
+            <li><strong>RevenueCat, Inc.</strong> – obsługa i weryfikacja subskrypcji zakupionych w Apple App Store i Google Play.</li>
+            <li><strong>Apple Inc. / Google LLC</strong> – logowanie przez Apple lub Google oraz realizacja płatności w sklepach z aplikacjami.</li>
+            <li><strong>Dostawca poczty e-mail</strong> – wysyłka kodów weryfikacyjnych i wiadomości o resetowaniu hasła.</li>
+          </ul>
+          <p class="text-rich-espresso/70 leading-relaxed">
+            Część z tych podmiotów może przetwarzać dane poza Europejskim Obszarem Gospodarczym (m.in. w USA) – w takim przypadku transfer odbywa się na podstawie standardowych klauzul umownych Komisji Europejskiej lub decyzji stwierdzającej odpowiedni stopień ochrony (EU-US Data Privacy Framework).
           </p>
         </section>
 
@@ -198,6 +215,28 @@
               <p class="text-xs text-rich-espresso/70">Przysługuje Ci prawo do wniesienia skargi do Prezesa Urzędu Ochrony Danych Osobowych (UODO).</p>
             </div>
           </div>
+        </section>
+
+        <!-- Section 7 -->
+        <section class="space-y-4">
+          <div class="flex items-center gap-3">
+            <span class="text-xl">🎂</span>
+            <h2 class="text-xl font-bold text-forest-green">7. Wiek użytkowników</h2>
+          </div>
+          <p class="text-rich-espresso/70 leading-relaxed">
+            Aplikacja jest przeznaczona dla osób, które ukończyły <strong>16 lat</strong>. Nie zbieramy świadomie danych osób młodszych – jeśli dowiemy się, że konto założyła osoba poniżej 16. roku życia, usuniemy je wraz z danymi.
+          </p>
+        </section>
+
+        <!-- Section 8 -->
+        <section class="space-y-4">
+          <div class="flex items-center gap-3">
+            <span class="text-xl">🗑️</span>
+            <h2 class="text-xl font-bold text-forest-green">8. Usunięcie konta i eksport danych</h2>
+          </div>
+          <p class="text-rich-espresso/70 leading-relaxed">
+            Konto wraz z danymi usuniesz w aplikacji: Profil → Ustawienia → Usuń konto. Tam też pobierzesz kopię swoich danych (eksport). Jeśli nie masz dostępu do aplikacji, instrukcję i formularz kontaktowy znajdziesz na stronie <a href="usun-konto.html" class="text-caramel-gold hover:underline font-semibold">Usunięcie konta</a>. Subskrypcję należy anulować osobno w ustawieniach App Store lub Google Play.
+          </p>
         </section>
 
         <!-- Footer Note -->

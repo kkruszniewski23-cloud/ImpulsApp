@@ -23,7 +23,7 @@ import { UserPreferences, UserStats, Badge } from "../types";
  */
 export interface SessionHydrationInput {
   userData: Record<string, any>;
-  piiData: { notification_token?: string; aiInsight?: string };
+  piiData: { notification_token?: string; aiInsight?: string; aiConsent?: boolean };
   name: string;
   nickname: string;
   email: string;
@@ -63,6 +63,7 @@ export function buildSessionFromUserData(input: SessionHydrationInput): SessionH
     current_streak: userData.current_streak || 0,
     notification_token: piiData.notification_token || "",
     aiInsight: piiData.aiInsight || undefined,
+    aiConsent: piiData.aiConsent === true,
     created_at: userData.created_at || createdAtFallback,
     monthlyXp,
     lastXpUpdateMonth,

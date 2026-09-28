@@ -7,8 +7,8 @@ import { isNativeApp } from "./api";
 // call failed (which it always did against a placeholder key), fall back to
 // a string that merely looked like a token
 // (`fcm_token_sim_${uid}_${random}`) and store it as if it were real. There
-// was also no native registration path at all -- @capacitor/push-notifications
-// wasn't even a dependency -- so the shipped iOS/Android app had no working
+// was also no native registration path at all -- no push plugin was even a
+// dependency -- so the shipped iOS/Android app had no working
 // push notifications despite `notifications_enabled: true` being set for
 // anyone who "granted" permission.
 export type PushPermissionResult =
@@ -90,19 +90,20 @@ function withPermissionTimeout<T>(promise: Promise<T>, label: string): Promise<T
 }
 
 async function requestNativePushPermission(uid: string): Promise<PushPermissionResult> {
-  const { PushNotifications } = await import("@capacitor/push-notifications");
+  // Audit round 20: @capacitor/push-notifications handed back a raw APNs
+  // device token on iOS, which the FCM-based Cloud Functions
+  // (streakReminders.ts, duelNotifications.ts) can't deliver to -- and the
+  // plugin had never been synced into either native project. The Firebase
+  // Messaging plugin returns an FCM registration token on Android and iOS.
+  const { FirebaseMessaging } = await import("@capacitor-firebase/messaging");
 
-  let permStatus: Awaited<ReturnType<typeof PushNotifications.checkPermissions>>;
+  let permStatus: Awaited<ReturnType<typeof FirebaseMessaging.checkPermissions>>;
   try {
-    permStatus = await withPermissionTimeout(PushNotifications.checkPermissions(), "checkPermissions()");
+    permStatus = await withPermissionTimeout(FirebaseMessaging.checkPermissions(), "checkPermissions()");
     if (permStatus.receive === "prompt" || permStatus.receive === "prompt-with-rationale") {
-      permStatus = await withPermissionTimeout(PushNotifications.requestPermissions(), "requestPermissions()");
+      permStatus = await withPermissionTimeout(FirebaseMessaging.requestPermissions(), "requestPermissions()");
     }
   } catch (error) {
-    // PushPermissionResult is designed to always RESOLVE, even on failure
-    // (the {status:"error"} variant exists for exactly this) -- a timeout
-    // here must not become an unhandled rejection propagating out of
-    // requestPushPermission() to whatever awaits it.
     console.error("[PushNotification] Permission check/request failed:", error);
     return { status: "error", error };
   }
@@ -117,60 +118,17 @@ async function requestNativePushPermission(uid: string): Promise<PushPermissionR
     return { status: "denied" };
   }
 
-  // audit finding #42: no timeout here before this fix -- if the native
-  // plugin never fired either "registration" or "registrationError" (a
-  // hung native call, a platform quirk that swallows the event), this
-  // Promise never resolved and both listeners stayed registered forever.
-  // The caller's await never returned either, so anything awaiting
-  // requestPushPermission() (e.g. the onboarding flow) would hang
-  // indefinitely too.
-  const REGISTRATION_TIMEOUT_MS = 15000;
-
-  return new Promise((resolve) => {
-    let settled = false;
-    let registrationHandle: { remove: () => void } | null = null;
-    let errorHandle: { remove: () => void } | null = null;
-    const cleanup = () => {
-      registrationHandle?.remove();
-      errorHandle?.remove();
-      clearTimeout(timeoutHandle);
-    };
-
-    const timeoutHandle = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      const error = new Error(`Native push registration timed out after ${REGISTRATION_TIMEOUT_MS}ms.`);
-      console.error("[PushNotification]", error.message);
-      resolve({ status: "error", error });
-    }, REGISTRATION_TIMEOUT_MS);
-
-    PushNotifications.addListener("registration", async (token) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      try {
-        await persistToken(uid, token.value);
-        resolve({ status: "granted", token: token.value });
-      } catch (error) {
-        resolve({ status: "error", error });
-      }
-    }).then((handle) => {
-      registrationHandle = handle;
-    });
-
-    PushNotifications.addListener("registrationError", (error) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      console.error("[PushNotification] Native registration error:", error);
-      resolve({ status: "error", error });
-    }).then((handle) => {
-      errorHandle = handle;
-    });
-
-    PushNotifications.register();
-  });
+  try {
+    const { token } = await withPermissionTimeout(FirebaseMessaging.getToken(), "getToken()");
+    if (!token) {
+      return { status: "error", error: new Error("Brak tokenu FCM mimo przyznanych uprawnień.") };
+    }
+    await persistToken(uid, token);
+    return { status: "granted", token };
+  } catch (error) {
+    console.error("[PushNotification] Native token retrieval failed:", error);
+    return { status: "error", error };
+  }
 }
 
 async function requestWebPushPermission(uid: string): Promise<PushPermissionResult> {
@@ -236,7 +194,7 @@ export async function requestPushPermission(): Promise<PushPermissionResult> {
 
 /**
  * Checks current permission status (web only -- native permission status is
- * only available asynchronously via PushNotifications.checkPermissions()).
+ * only available asynchronously via FirebaseMessaging.checkPermissions()).
  */
 export function getPushPermissionStatus(): NotificationPermission {
   if (typeof window === "undefined" || !("Notification" in window)) {

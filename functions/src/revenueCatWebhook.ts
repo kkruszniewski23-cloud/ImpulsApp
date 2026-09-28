@@ -33,6 +33,24 @@ const REVOKING_EVENT_TYPES = new Set(["EXPIRATION"]);
 // the cancellation flag/end date and leave premiumPlan untouched here.
 const CANCELLING_EVENT_TYPES = new Set(["CANCELLATION"]);
 
+/**
+ * Audit round 20: RevenueCat reports a refund as a CANCELLATION with
+ * cancel_reason CUSTOMER_SUPPORT (and a negative price) -- not necessarily
+ * followed by an EXPIRATION event. Handled only as "cancelled", a refunded
+ * subscriber kept premium forever. Such a cancellation, or any cancellation
+ * whose access has already ended, revokes premium immediately.
+ */
+export function isImmediateRevocation(event: Record<string, unknown>, nowMs: number = Date.now()): boolean {
+  if (event?.type !== "CANCELLATION") return false;
+  const isRefund =
+    event.cancel_reason === "CUSTOMER_SUPPORT" &&
+    ((typeof event.price === "number" && event.price < 0) ||
+      (typeof event.price_in_purchased_currency === "number" && event.price_in_purchased_currency < 0));
+  const expirationMs = event.expiration_at_ms;
+  const alreadyExpired = typeof expirationMs === "number" && expirationMs <= nowMs;
+  return isRefund || alreadyExpired;
+}
+
 function timingSafeEqual(a: string, b: string): boolean {
   const bufA = Buffer.from(a);
   const bufB = Buffer.from(b);
@@ -191,7 +209,8 @@ export const revenueCatWebhook = onRequest(
         // both the GRANTING and REVOKING branches below -- has to run here,
         // ahead of the userRef update those branches make, rather than
         // inline inside them.
-        const isTierChange = GRANTING_EVENT_TYPES.has(eventType) || REVOKING_EVENT_TYPES.has(eventType);
+        const revokesNow = REVOKING_EVENT_TYPES.has(eventType) || isImmediateRevocation(event);
+        const isTierChange = GRANTING_EVENT_TYPES.has(eventType) || revokesNow;
         const habitChanges = isTierChange
           ? computeActiveStateChanges(
               (await tx.get(habitsQuery)).docs.map((d) => ({
@@ -223,15 +242,7 @@ export const revenueCatWebhook = onRequest(
           for (const change of habitChanges) {
             tx.update(db.collection("habits").doc(change.id), { active: change.active });
           }
-        } else if (CANCELLING_EVENT_TYPES.has(eventType)) {
-          const expirationMs = event.expiration_at_ms;
-          tx.update(userRef, {
-            subscriptionCancelled: true,
-            subscriptionEndDate: expirationMs ? new Date(expirationMs).toISOString() : null,
-            updatedAt: nowIso,
-            ...trackingUpdate,
-          });
-        } else if (REVOKING_EVENT_TYPES.has(eventType)) {
+        } else if (revokesNow) {
           tx.update(userRef, {
             premiumPlan: "free",
             paymentPlan: "none",
@@ -250,6 +261,14 @@ export const revenueCatWebhook = onRequest(
           for (const change of habitChanges) {
             tx.update(db.collection("habits").doc(change.id), { active: change.active });
           }
+        } else if (CANCELLING_EVENT_TYPES.has(eventType)) {
+          const expirationMs = event.expiration_at_ms;
+          tx.update(userRef, {
+            subscriptionCancelled: true,
+            subscriptionEndDate: expirationMs ? new Date(expirationMs).toISOString() : null,
+            updatedAt: nowIso,
+            ...trackingUpdate,
+          });
         }
 
         if (eventRef) {

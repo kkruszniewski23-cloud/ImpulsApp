@@ -50,9 +50,14 @@
 	     library access to the host app itself (unlike a native camera
 	     intent on Android), so without these keys the file input's
 	     "Take Photo"/"Choose from library" actions either fail silently or
-	     crash the app -- audit finding, App Store release readiness review. -->
+	     crash the app (audit finding, App Store release readiness review). -->
 	<key>NSCameraUsageDescription</key>
 	<string>Impuls potrzebuje dostępu do aparatu, aby zrobić zdjęcie lub nagrać wideo jako dowód ukończenia wyzwania lub pojedynku.</string>
+	<!-- Audit round 20: recording a video proof through the same file input
+	     also captures audio; without this key iOS terminates the app the
+	     moment the microphone is accessed. -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Impuls potrzebuje dostępu do mikrofonu, aby nagrać dźwięk do wideo, które dodajesz jako dowód ukończenia wyzwania lub pojedynku.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Impuls potrzebuje dostępu do galerii, aby wybrać zdjęcie lub wideo jako dowód ukończenia wyzwania lub pojedynku, oraz aby ustawić zdjęcie profilowe.</string>
 </dict>

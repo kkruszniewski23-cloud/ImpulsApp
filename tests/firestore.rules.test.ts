@@ -249,6 +249,35 @@ describe("audit C1 (PII split) -- email/phone/notification_token/fcmToken/aiInsi
   });
 });
 
+describe("audit round 20 -- AI consent lives in owner-only private/pii", () => {
+  async function seedPii() {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("users").doc(USER_A).collection("private").doc("pii").set({
+        email: "a@example.com",
+        isEmailConfirmed: true,
+      });
+    });
+  }
+  const piiOf = (as: string) => asUser(as).collection("users").doc(USER_A).collection("private").doc("pii");
+
+  it("lets the owner grant and withdraw consent", async () => {
+    await seedPii();
+    await assertSucceeds(piiOf(USER_A).set({ aiConsent: true, aiConsentAt: new Date().toISOString() }, { merge: true }));
+    await assertSucceeds(piiOf(USER_A).set({ aiConsent: false, aiConsentAt: new Date().toISOString() }, { merge: true }));
+  });
+
+  it("rejects a non-boolean consent value or an oversized timestamp", async () => {
+    await seedPii();
+    await assertFails(piiOf(USER_A).set({ aiConsent: "yes" }, { merge: true }));
+    await assertFails(piiOf(USER_A).set({ aiConsent: true, aiConsentAt: "x".repeat(41) }, { merge: true }));
+  });
+
+  it("does not let another user set someone's consent", async () => {
+    await seedPii();
+    await assertFails(piiOf(USER_B).set({ aiConsent: true }, { merge: true }));
+  });
+});
+
 describe("audit E5 -- private/pii create must record policy acceptance", () => {
   it("allows creating private/pii with email/isEmailConfirmed/policyAcceptedAt/policyVersion", async () => {
     await assertSucceeds(

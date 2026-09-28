@@ -227,3 +227,60 @@ describe("audit round 16 -- TRANSFER (restore purchases onto another account)", 
     expect(result.status).toBe(503);
   });
 });
+
+describe("revenueCatWebhook -- refunds revoke premium (audit round 20)", () => {
+  it("a refund CANCELLATION (CUSTOMER_SUPPORT, negative price) revokes premium immediately", async () => {
+    const uid = await seedUser({ premiumPlan: "premium", paymentPlan: "monthly" });
+    const result = await fireWebhook({
+      event: {
+        id: freshId("evt-refund"),
+        type: "CANCELLATION",
+        cancel_reason: "CUSTOMER_SUPPORT",
+        price: -19.99,
+        app_user_id: uid,
+        entitlement_ids: ["Impuls App Pro"],
+        event_timestamp_ms: Date.now(),
+        expiration_at_ms: Date.now() + 20 * 24 * 60 * 60 * 1000,
+      },
+    });
+    expect(result.status).toBe(200);
+    const u = (await db.collection("users").doc(uid).get()).data()!;
+    expect(u.premiumPlan).toBe("free");
+    expect(u.paymentPlan).toBe("none");
+  });
+
+  it("a CANCELLATION whose access already ended revokes premium", async () => {
+    const uid = await seedUser({ premiumPlan: "premium" });
+    await fireWebhook({
+      event: {
+        id: freshId("evt-cancel-expired"),
+        type: "CANCELLATION",
+        cancel_reason: "UNSUBSCRIBE",
+        app_user_id: uid,
+        entitlement_ids: ["Impuls App Pro"],
+        event_timestamp_ms: Date.now(),
+        expiration_at_ms: Date.now() - 1000,
+      },
+    });
+    expect((await db.collection("users").doc(uid).get()).data()?.premiumPlan).toBe("free");
+  });
+
+  it("a normal unsubscribe keeps premium until the period ends", async () => {
+    const uid = await seedUser({ premiumPlan: "premium" });
+    await fireWebhook({
+      event: {
+        id: freshId("evt-cancel"),
+        type: "CANCELLATION",
+        cancel_reason: "UNSUBSCRIBE",
+        price: 19.99,
+        app_user_id: uid,
+        entitlement_ids: ["Impuls App Pro"],
+        event_timestamp_ms: Date.now(),
+        expiration_at_ms: Date.now() + 5 * 24 * 60 * 60 * 1000,
+      },
+    });
+    const u = (await db.collection("users").doc(uid).get()).data()!;
+    expect(u.premiumPlan).toBe("premium");
+    expect(u.subscriptionCancelled).toBe(true);
+  });
+});

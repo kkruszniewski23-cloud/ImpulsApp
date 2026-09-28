@@ -37,6 +37,12 @@ interface ProfileViewProps {
   onExportData?: () => Promise<void>;
   notificationsEnabled?: boolean;
   onToggleNotifications?: (enabled: boolean) => void;
+  // Audit round 20: consent to AI processing (Google Gemini) + a restore
+  // purchases entry point outside the paywall (App Store 3.1.1).
+  aiConsent?: boolean;
+  onSetAiConsent?: (granted: boolean) => Promise<boolean>;
+  onRequestAiConsent?: () => void;
+  onRestorePurchases?: () => Promise<void>;
   notificationTime?: string;
   onUpdateNotificationTime?: (time: string) => void;
   onStartTutorial?: () => void;
@@ -81,6 +87,10 @@ function ProfileView({
   onExportData,
   notificationsEnabled = false,
   onToggleNotifications,
+  aiConsent = false,
+  onSetAiConsent,
+  onRequestAiConsent,
+  onRestorePurchases,
   notificationTime = "16:00",
   onUpdateNotificationTime,
   onStartTutorial,
@@ -88,6 +98,8 @@ function ProfileView({
   blockedUserIds = [],
   onUnblockUser
 }: ProfileViewProps) {
+  const [aiConsentSaving, setAiConsentSaving] = useState(false);
+  const [restoringPurchases, setRestoringPurchases] = useState(false);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const [selectedTier, setSelectedTier] = useState<string>("Bronze");
   const [selectedBadge, setSelectedBadge] = useState<Badge | null>(null);
@@ -592,6 +604,10 @@ function ProfileView({
     if (!uid) {
       throw new Error("Użytkownik nie jest zalogowany.");
     }
+    if (!aiConsent) {
+      onRequestAiConsent?.();
+      throw new Error("Analiza AI wymaga zgody na przetwarzanie danych przez Google Gemini.");
+    }
 
     const payload = {
       name: user?.name || user?.nickname || "Użytkownik",
@@ -630,6 +646,10 @@ function ProfileView({
         clearTimeout(abortTimer);
       }
 
+      if (response.status === 403) {
+        onRequestAiConsent?.();
+        throw new Error("Analiza AI wymaga zgody na przetwarzanie danych przez Google Gemini.");
+      }
       if (!response.ok) {
         throw new Error("Wystąpił błąd podczas odświeżania analizy.");
       }
@@ -1026,6 +1046,27 @@ function ProfileView({
             >
               Odblokuj Impuls PRO 💎
             </button>
+            {/* Audit round 20 (App Store 3.1.1): restoring earlier purchases
+                must be possible outside the paywall too. */}
+            {onRestorePurchases && (
+              <button
+                id="restore-purchases-btn"
+                type="button"
+                disabled={restoringPurchases}
+                onClick={async () => {
+                  if (restoringPurchases) return;
+                  setRestoringPurchases(true);
+                  try {
+                    await onRestorePurchases();
+                  } finally {
+                    setRestoringPurchases(false);
+                  }
+                }}
+                className="w-full mt-2 py-2 rounded-xl border border-slate-700 text-slate-300 hover:text-white font-semibold text-[11px] cursor-pointer transition-colors text-center disabled:opacity-60"
+              >
+                {restoringPurchases ? "Przywracanie..." : "Przywróć zakupy"}
+              </button>
+            )}
           </div>
         ) : (
           <div className="space-y-4">
@@ -1391,6 +1432,39 @@ function ProfileView({
           <p className="text-[9px] text-slate-400 leading-normal">
             * Zmiana trybu natychmiastowo aktualizuje poziom generowanych wyzwań i przydziela odpowiednio powiększony bonus XP.
           </p>
+        </div>
+
+        {/* Audit round 20: AI consent (App Store 5.1.2(i)) -- revocable at any time */}
+        <div className="border-b border-slate-850/60 pb-3">
+          <div className="flex items-center justify-between py-2 gap-3">
+            <div className="flex flex-col">
+              <span className="text-xs font-semibold text-slate-200">Funkcje AI (Google Gemini)</span>
+              <span className="text-[9px] text-slate-400">
+                Zgoda na przesyłanie danych do generowania wyzwań i analiz
+              </span>
+            </div>
+            <button
+              id="ai-consent-toggle-btn"
+              type="button"
+              disabled={aiConsentSaving}
+              onClick={async () => {
+                if (!onSetAiConsent || aiConsentSaving) return;
+                setAiConsentSaving(true);
+                try {
+                  await onSetAiConsent(!aiConsent);
+                } finally {
+                  setAiConsentSaving(false);
+                }
+              }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold font-sans transition-all cursor-pointer border shrink-0 disabled:opacity-60 ${
+                aiConsent
+                  ? "bg-indigo-600/10 border-indigo-500/30 text-indigo-400"
+                  : "bg-slate-950 border-slate-800 text-slate-400 hover:text-white"
+              }`}
+            >
+              {aiConsent ? "✨ Włączone" : "Wyłączone"}
+            </button>
+          </div>
         </div>
 
         {/* Powiadomienia Push - WYMAGANIE 1 */}

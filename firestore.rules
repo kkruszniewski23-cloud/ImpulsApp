@@ -258,8 +258,13 @@ service cloud.firestore {
       // failing outright with permission-denied for every migrated account.
       return data.keys().hasOnly([
         'email', 'emailLowercase', 'isEmailConfirmed', 'phone', 'notification_token', 'fcmToken', 'aiInsight',
-        'policyAcceptedAt', 'policyVersion', 'updatedAt'
+        'policyAcceptedAt', 'policyVersion', 'updatedAt', 'aiConsent', 'aiConsentAt'
       ])
+        // Audit round 20 (App Store 5.1.2(i)): explicit, revocable consent to
+        // send personal data to Google Gemini. Owner-only doc, so who has
+        // consented is never visible to other users.
+        && (!data.keys().hasAny(['aiConsent']) || data.aiConsent is bool)
+        && (!data.keys().hasAny(['aiConsentAt']) || (data.aiConsentAt is string && data.aiConsentAt.size() <= 40))
         && (!data.keys().hasAny(['email']) || (data.email is string && data.email.size() <= 200))
         && (!data.keys().hasAny(['emailLowercase']) || (data.emailLowercase is string && data.emailLowercase.size() <= 200))
         && (!data.keys().hasAny(['isEmailConfirmed']) || data.isEmailConfirmed is bool)
@@ -901,7 +906,8 @@ service cloud.firestore {
         // "accepted".
         allow update: if isOwner(userId) && isValidUserPrivate(request.resource.data)
                       && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-                        'email', 'phone', 'isEmailConfirmed', 'updatedAt', 'notification_token', 'fcmToken', 'aiInsight'
+                        'email', 'phone', 'isEmailConfirmed', 'updatedAt', 'notification_token', 'fcmToken', 'aiInsight',
+                        'aiConsent', 'aiConsentAt'
                       ]);
         allow delete: if isOwner(userId);
       }

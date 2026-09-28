@@ -424,7 +424,32 @@ const DAILY_DRAW_LIMIT_EXCEEDED = Symbol("daily-draw-limit-exceeded");
 // anything other than retry the exact same failing call forever.
 const USER_PROFILE_NOT_FOUND = Symbol("user-profile-not-found");
 
-app.post("/api/challenge/generate", requireAuth, async (req: AuthedRequest, res) => {
+// Audit round 20 (App Store 5.1.2(i), Google Play AI policy): these routes
+// send the user's name, goals, interests and reflections to Google Gemini.
+// That requires the user's explicit consent, stored (and revocable) in the
+// owner-only users/{uid}/private/pii doc -- checked here so a client that
+// skips the consent screen can't use AI features anyway. Fails closed.
+async function requireAiConsent(req: AuthedRequest, res: express.Response, next: express.NextFunction) {
+  const firestore = getFirestoreInstance();
+  if (!firestore) {
+    return res.status(503).json({ error: "Usługa jest chwilowo niedostępna." });
+  }
+  try {
+    const piiSnap = await firestore.collection("users").doc(req.uid!).collection("private").doc("pii").get();
+    if (piiSnap.data()?.aiConsent !== true) {
+      return res.status(403).json({
+        error: "Funkcje AI wymagają Twojej zgody na przetwarzanie danych przez Google Gemini.",
+        code: "AI_CONSENT_REQUIRED",
+      });
+    }
+  } catch (err) {
+    console.error("[GEMINI] Failed to read AI consent:", err);
+    return res.status(503).json({ error: "Usługa jest chwilowo niedostępna." });
+  }
+  next();
+}
+
+app.post("/api/challenge/generate", requireAuth, requireAiConsent, async (req: AuthedRequest, res) => {
   if (!checkIpRateLimit(challengeGenerationAttemptsByUid, req.uid!, GEMINI_UID_WINDOW_MS, GEMINI_UID_MAX)) {
     console.warn(`[GEMINI] challenge/generate rate limit exceeded for uid ${req.uid}.`);
     return res.status(429).json({ error: "Zbyt wiele wygenerowanych wyzwań. Spróbuj ponownie za kilka minut." });
@@ -672,7 +697,7 @@ Zwróć odpowiedź w ścisłym formacie JSON zgodnym ze strukturą.`;
 });
 
 // 1b. Generate AI Insight for Analytics
-app.post("/api/analytics/ai-insight", requireAuth, async (req: AuthedRequest, res) => {
+app.post("/api/analytics/ai-insight", requireAuth, requireAiConsent, async (req: AuthedRequest, res) => {
   // Security/perf audit round 15: Firestore-backed (see the comment above
   // challengeGenerationAttemptsByUid for why this endpoint, unlike
   // /api/challenge/generate, needed the move) -- this is the only cap on
