@@ -46,6 +46,37 @@ jobs:
       # (Package.swift, SPM symlinks) exactly as a developer would locally.
       - run: npm run cap:sync
 
+      # GoogleService-Info.plist is gitignored but the Xcode project bundles
+      # it (Firebase Messaging/App Check read it at launch). Use the real
+      # file from the IOS_GOOGLE_SERVICE_INFO_PLIST secret (base64) when
+      # present; otherwise write a placeholder -- enough for a compile check,
+      # useless at runtime.
+      - name: Provide GoogleService-Info.plist
+        env:
+          PLIST_B64: ${{ secrets.IOS_GOOGLE_SERVICE_INFO_PLIST }}
+        run: |
+          target=ios/App/App/GoogleService-Info.plist
+          if [ -n "$PLIST_B64" ]; then
+            echo "$PLIST_B64" | base64 --decode > "$target"
+            echo "Using GoogleService-Info.plist from secret."
+          else
+            cat > "$target" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>API_KEY</key><string>placeholder-for-ci-compile-check</string>
+            <key>GCM_SENDER_ID</key><string>000000000000</string>
+            <key>BUNDLE_ID</key><string>com.impuls</string>
+            <key>PROJECT_ID</key><string>placeholder</string>
+            <key>GOOGLE_APP_ID</key><string>1:000000000000:ios:0000000000000000</string>
+          </dict>
+          </plist>
+          PLIST
+            echo "::warning::IOS_GOOGLE_SERVICE_INFO_PLIST secret not set -- built with a placeholder plist (compile check only)."
+          fi
+          plutil -lint "$target"
+
       - name: Show Xcode version and project schemes
         run: |
           xcodebuild -version

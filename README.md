@@ -103,9 +103,12 @@ This repo currently points at a Firebase project (`crypto-cirrus-ncf5x`,
 Studio for prototyping. It's live and in production use, but if you're
 setting this up fresh for your own Firebase project, you'll need to update
 `firebase-applet-config.json`, `.firebaserc` and `android/app/google-services.json`
-to match (the iOS project doesn't have a `GoogleService-Info.plist` checked
-in yet -- add one from your Firebase project's Console before building for
-iOS), and configure API key restrictions / App Check enforcement for the
+to match (the iOS `GoogleService-Info.plist` is gitignored but already
+referenced by the Xcode project: download it from the Firebase Console,
+iOS app `com.impuls`, and put it at `ios/App/App/GoogleService-Info.plist`
+before building locally; the `iOS simulator build` workflow takes it,
+base64-encoded, from the `IOS_GOOGLE_SERVICE_INFO_PLIST` repository secret
+and falls back to a compile-only placeholder), and configure API key restrictions / App Check enforcement for the
 new project in the Firebase console.
 
 ## Security & secrets
