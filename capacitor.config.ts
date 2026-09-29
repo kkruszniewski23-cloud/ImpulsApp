@@ -27,12 +27,19 @@ const config: CapacitorConfig = {
       presentationOptions: ["alert", "badge", "sound"]
     }
   },
-  // Required by @capacitor-firebase/messaging with Swift Package Manager
-  // (package identity collision, capacitor-firebase#959).
+  // Swift Package Manager derives a local package's identity from its folder
+  // name: node_modules/@capacitor-firebase/app-check becomes "app-check",
+  // which collides with Google's github.com/google/app-check (a dependency
+  // of firebase-ios-sdk) and makes xcodebuild fail to resolve packages.
+  // Symlinking gives each plugin a unique folder name
+  // (capacitor-firebase#959).
   experimental: {
     ios: {
       spm: {
         packageOptions: {
+          "@capacitor-firebase/app-check": {
+            symlink: true
+          },
           "@capacitor-firebase/messaging": {
             symlink: true
           }
