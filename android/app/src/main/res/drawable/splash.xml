@@ -1,52 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Launch screen (Android 11 and older): app cream background + the Impuls
+     logo; Android 12+ uses windowSplashScreenAnimatedIcon (splash_icon). -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- App background colour (cream, as in src/index.css) -->
     <item>
         <color android:color="@color/impuls_cream"/>
     </item>
-    
-    <!-- Centered application logo -->
     <item
-        android:width="140dp"
-        android:height="140dp"
-        android:gravity="center">
-        <vector
-            android:width="140dp"
-            android:height="140dp"
-            android:viewportHeight="108"
-            android:viewportWidth="108">
-            
-            <!-- Cream-colored rounded square background for the card/icon -->
-            <path
-                android:fillColor="#FAF6F0"
-                android:pathData="M40,30 h28 a10,10 0 0 1 10,10 v28 a10,10 0 0 1 -10,10 h-28 a10,10 0 0 1 -10,-10 v-28 a10,10 0 0 1 10,-10 Z" />
-            
-            <!-- Gold/bronze frame inside the safe zone -->
-            <path
-                android:strokeColor="#C5A880"
-                android:strokeWidth="2.5"
-                android:fillColor="#00000000"
-                android:strokeLineJoin="round"
-                android:strokeLineCap="round"
-                android:pathData="M40,30 h28 a10,10 0 0 1 10,10 v28 a10,10 0 0 1 -10,10 h-28 a10,10 0 0 1 -10,-10 v-28 a10,10 0 0 1 10,-10 Z" />
-                
-            <!-- Dark brownish charcoal lightning bolt symbol (Zap) -->
-            <path
-                android:fillColor="#1E1B18"
-                android:pathData="M58.5,27 L36,54 L51.75,54 L49.5,81 L72,54 L56.25,54 Z" />
-
-            <!-- Rust-red circular notification badge in top-right -->
-            <path
-                android:fillColor="#C0392B"
-                android:pathData="M74,34m-7,0a7,7 0 1,1 14,0a7,7 0 1,1 -14,0" />
-
-            <!-- White number '1' inside the badge -->
-            <path
-                android:strokeColor="#FFFFFF"
-                android:strokeWidth="1.5"
-                android:strokeLineCap="round"
-                android:strokeLineJoin="round"
-                android:pathData="M72.5,32.5 L74.0,31.0 L74.0,37.0" />
-        </vector>
-    </item>
+        android:width="128dp"
+        android:height="128dp"
+        android:gravity="center"
+        android:drawable="@drawable/impuls_logo"/>
 </layer-list>

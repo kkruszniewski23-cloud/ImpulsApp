@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from the Impuls logo (public/bolt-logo.png / ImpulsLogo.tsx);
+     the same shapes as website/assets/img/logo.svg and the iOS launch images. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp" android:height="288dp"
+    android:viewportWidth="288" android:viewportHeight="288">
+  <group android:translateX="80" android:translateY="80" android:scaleX="0.4" android:scaleY="0.4">
+      <path android:fillColor="#063B2314" android:pathData="M78,26.3 H242 A58.7,58.7 0 0 1 300.7,85 V249 A58.7,58.7 0 0 1 242,307.7 H78 A58.7,58.7 0 0 1 19.3,249 V85 A58.7,58.7 0 0 1 78,26.3 Z" />
+      <path android:fillColor="#063B2314" android:pathData="M78,24.1 H242 A60.9,60.9 0 0 1 302.9,85 V249 A60.9,60.9 0 0 1 242,309.9 H78 A60.9,60.9 0 0 1 17.1,249 V85 A60.9,60.9 0 0 1 78,24.1 Z" />
+      <path android:fillColor="#063B2314" android:pathData="M78,21.9 H242 A63.1,63.1 0 0 1 305.1,85 V249 A63.1,63.1 0 0 1 242,312.1 H78 A63.1,63.1 0 0 1 14.9,249 V85 A63.1,63.1 0 0 1 78,21.9 Z" />
+      <path android:fillColor="#063B2314" android:pathData="M78,19.7 H242 A65.3,65.3 0 0 1 307.3,85 V249 A65.3,65.3 0 0 1 242,314.3 H78 A65.3,65.3 0 0 1 12.7,249 V85 A65.3,65.3 0 0 1 78,19.7 Z" />
+      <path android:fillColor="#063B2314" android:pathData="M78,17.5 H242 A67.5,67.5 0 0 1 309.5,85 V249 A67.5,67.5 0 0 1 242,316.5 H78 A67.5,67.5 0 0 1 10.5,249 V85 A67.5,67.5 0 0 1 78,17.5 Z" />
+      <path android:fillColor="#063B2314" android:pathData="M78,15.3 H242 A69.7,69.7 0 0 1 311.7,85 V249 A69.7,69.7 0 0 1 242,318.7 H78 A69.7,69.7 0 0 1 8.3,249 V85 A69.7,69.7 0 0 1 78,15.3 Z" />
+      <path android:fillColor="#FAF3E8" android:strokeColor="#C5A377" android:strokeWidth="3" android:pathData="M78,21.5 H242 A56.5,56.5 0 0 1 298.5,78 V242 A56.5,56.5 0 0 1 242,298.5 H78 A56.5,56.5 0 0 1 21.5,242 V78 A56.5,56.5 0 0 1 78,21.5 Z" />
+      <path android:fillColor="#3B2314" android:strokeColor="#3B2314" android:strokeWidth="0.63" android:strokeLineJoin="round" android:pathData="M166.31,112.01 L143.58,162.53 L158.74,162.53 L153.69,207.99 L176.42,152.42 L160,152.42 Z" />
+      <path android:fillColor="#09000000" android:pathData="M245.9,42 A32.6,32.6 0 1 0 311.1,42 A32.6,32.6 0 1 0 245.9,42 Z" />
+      <path android:fillColor="#09000000" android:pathData="M244.3,42 A34.2,34.2 0 1 0 312.7,42 A34.2,34.2 0 1 0 244.3,42 Z" />
+      <path android:fillColor="#09000000" android:pathData="M242.7,42 A35.8,35.8 0 1 0 314.3,42 A35.8,35.8 0 1 0 242.7,42 Z" />
+      <path android:fillColor="#09000000" android:pathData="M241.1,42 A37.4,37.4 0 1 0 315.9,42 A37.4,37.4 0 1 0 241.1,42 Z" />
+      <path android:fillColor="#BE513A" android:strokeColor="#FFFFFF" android:strokeWidth="4" android:pathData="M249.5,40.5 A29,29 0 1 0 307.5,40.5 A29,29 0 1 0 249.5,40.5 Z" />
+      <path android:fillColor="#FFFFFF" android:pathData="M273.72 48.5V46.01H278.02V34.51L273.7 37.72V34.73L277.5 32H280.84V46.01H284.3V48.5Z" />
+  </group>
+</vector>
