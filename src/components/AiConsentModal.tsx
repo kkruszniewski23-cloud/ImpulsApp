@@ -47,7 +47,7 @@ export default function AiConsentModal({ onAccept, onDecline }: AiConsentModalPr
         </p>
         <ul className="text-xs text-slate-400 mt-2 space-y-1 list-disc pl-5">
           <li>Twoje imię, przedział wiekowy i poziom trudności,</li>
-          <li>wybrane zainteresowania i cele,</li>
+          <li>wybrane zainteresowania i cele oraz nazwy Twoich nawyków,</li>
           <li>tytuły ukończonych wyzwań, statystyki aktywności i treść Twoich refleksji.</li>
         </ul>
         <p className="text-xs text-slate-400 mt-3 leading-relaxed">

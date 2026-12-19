@@ -1612,7 +1612,7 @@ function ProfileView({
               },
               {
                 q: "Jak mogę zdobywać punkty doświadczenia (XP)?",
-                a: "Punkty XP zdobywasz za codzienne kończenie wyzwań, dodawanie refleksji, realizację celów SMART oraz zaangażowanie w dyskusje społeczne ze znajomymi."
+                a: "Punkty XP zdobywasz za ukończone wyzwania dnia (z bonusem za serię), wykonane nawyki, sesje Pomodoro, podsumowanie dnia i odblokowane odznaki, a także za reakcje innych osób pod Twoimi wpisami."
               },
               {
                 q: "Czy moje dane są bezpieczne?",

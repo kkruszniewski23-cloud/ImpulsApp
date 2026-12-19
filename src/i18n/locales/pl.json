@@ -54,7 +54,7 @@
         "beginner": { "name": "Łatwy", "desc": "Budowanie podstaw — łagodne codzienne nawyki", "reward": "Zysk: ok. 50 XP" },
         "intermediate": { "name": "Średni", "desc": "Stały rozwój — potrzebne prawdziwe zaangażowanie", "reward": "Zysk: ok. 75 XP" },
         "advanced": { "name": "Zaawansowany", "desc": "Przekraczanie granic — znaczny codzienny wysiłek", "reward": "Zysk: ok. 100 XP" },
-        "expert": { "name": "Ekspert", "desc": "Maksymalne wyzwanie — dla naprawdę zdeterminowanych", "reward": "Zysk: ok. 135 XP" }
+        "expert": { "name": "Ekspert", "desc": "Maksymalne wyzwanie — dla naprawdę zdeterminowanych", "reward": "Zysk: ok. 150 XP" }
       },
       "consentPrefix": "Mam ukończone 16 lat i akceptuję",
       "consentTerms": "Regulamin",

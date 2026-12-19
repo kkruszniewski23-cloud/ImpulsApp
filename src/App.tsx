@@ -79,12 +79,13 @@ import {
   DocumentData
 } from "firebase/firestore";
 
-// Matches the "Aktualizacja: 8 lipca 2026 r." date shown on both
-// public/regulamin.html and public/polityka-prywatnosci.html -- bump this
+// Matches the "Obowiązuje od 19 grudnia 2026 r." date shown on both
+// website/regulamin.html and website/polityka-prywatnosci.html (the
+// impulsapp.pl site; previous version: 2026-07-08) -- bump this
 // alongside those documents whenever their terms materially change, so a
 // past acceptance record stays tied to the version actually accepted
 // (audit E5).
-const PRIVACY_POLICY_VERSION = "2026-07-08";
+const PRIVACY_POLICY_VERSION = "2026-12-19";
 
 // Fixed reward reasons for the awardRewardXp Cloud Function (see
 // handleAwardXp) -- the server looks up its own XP amount per reason; this
