@@ -1,0 +1,22 @@
+200 https://impulsapp.pl/ text/html 50656
+200 https://impulsapp.pl/index.html text/html 50656
+404 https://impulsapp.pl/index.php text/html; charset=UTF-8 16
+404 https://impulsapp.pl/impulsapp.html text/html; charset=iso-8859-1 236
+200 https://impulsapp.pl/polityka-prywatnosci.html text/html 21584
+200 https://impulsapp.pl/regulamin.html text/html 11103
+200 https://impulsapp.pl/cookies.html text/html 9221
+404 https://impulsapp.pl/usun-konto.html text/html; charset=iso-8859-1 236
+404 https://impulsapp.pl/app-icon.html text/html; charset=iso-8859-1 236
+404 https://impulsapp.pl/legal-pages.css text/html; charset=iso-8859-1 236
+404 https://impulsapp.pl/manifest.json text/html; charset=iso-8859-1 236
+404 https://impulsapp.pl/icon.png text/html; charset=iso-8859-1 236
+404 https://impulsapp.pl/icon.svg text/html; charset=iso-8859-1 236
+404 https://impulsapp.pl/bolt-logo.png text/html; charset=iso-8859-1 236
+404 https://impulsapp.pl/favicon.ico text/html; charset=iso-8859-1 236
+404 https://impulsapp.pl/robots.txt text/html; charset=iso-8859-1 236
+404 https://impulsapp.pl/sitemap.xml text/html; charset=iso-8859-1 236
+403 https://impulsapp.pl/.htaccess text/html; charset=iso-8859-1 239
+404 https://impulsapp.pl/.well-known/assetlinks.json text/html; charset=iso-8859-1 236
+404 https://impulsapp.pl/.well-known/apple-app-site-association text/html; charset=iso-8859-1 236
+404 https://impulsapp.pl/api/health text/html; charset=iso-8859-1 236
+404 https://impulsapp.pl/api/send-code text/html; charset=iso-8859-1 236

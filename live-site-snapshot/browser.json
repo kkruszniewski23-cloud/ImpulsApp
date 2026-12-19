@@ -1,0 +1,290 @@
+{
+  "index-desktop": {
+    "url": "https://impulsapp.pl/",
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "console": [
+      {
+        "type": "error",
+        "text": "Failed to load resource: net::ERR_TUNNEL_CONNECTION_FAILED",
+        "location": {
+          "url": "https://cdn.tailwindcss.com/",
+          "line": 0,
+          "column": 0,
+          "lineNumber": 0,
+          "columnNumber": 0
+        }
+      },
+      {
+        "type": "error",
+        "text": "Failed to load resource: the server responded with a status of 404 ()",
+        "location": {
+          "url": "https://impulsapp.pl/favicon.ico",
+          "line": 0,
+          "column": 0,
+          "lineNumber": 0,
+          "columnNumber": 0
+        }
+      }
+    ],
+    "pageErrors": [
+      "ReferenceError: tailwind is not defined\n    at https://impulsapp.pl/:20:5"
+    ],
+    "failedRequests": [
+      {
+        "url": "https://cdn.tailwindcss.com/",
+        "failure": "net::ERR_TUNNEL_CONNECTION_FAILED",
+        "note": "blocked by sandbox (other host)"
+      }
+    ],
+    "badStatus": [],
+    "mainStatus": 200,
+    "title": "Impuls – Gamifikowany Asystent Nawyków | impulsaspp.pl",
+    "bodyTextStart": "```html\n1\n Impuls\nFunkcje Twój Postęp Jak to działa Zacznij za darmo\nFunkcje Twój Postęp Jak to działa Zacznij za darmo\nTwój rytuał zaczyna się tutaj\nTwój codzienny rytuał uważnego rozwoju\n\nZamień chaos codzienności w harmonijną ceremonię samorozwoju. Spersonalizowane wyzwania AI, punkty XP i odznak"
+  },
+  "index-mobile": {
+    "url": "https://impulsapp.pl/",
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "console": [
+      {
+        "type": "error",
+        "text": "Failed to load resource: net::ERR_TUNNEL_CONNECTION_FAILED",
+        "location": {
+          "url": "https://cdn.tailwindcss.com/",
+          "line": 0,
+          "column": 0,
+          "lineNumber": 0,
+          "columnNumber": 0
+        }
+      }
+    ],
+    "pageErrors": [
+      "ReferenceError: tailwind is not defined\n    at https://impulsapp.pl/:20:5"
+    ],
+    "failedRequests": [
+      {
+        "url": "https://cdn.tailwindcss.com/",
+        "failure": "net::ERR_TUNNEL_CONNECTION_FAILED",
+        "note": "blocked by sandbox (other host)"
+      }
+    ],
+    "badStatus": [],
+    "mainStatus": 200,
+    "title": "Impuls – Gamifikowany Asystent Nawyków | impulsaspp.pl",
+    "bodyTextStart": "```html\n1\n Impuls\nFunkcje Twój Postęp Jak to działa Zacznij za darmo\nFunkcje Twój Postęp Jak to działa Zacznij za darmo\nTwój rytuał zaczyna się tutaj\nTwój codzienny rytuał uważnego rozwoju\n\nZamień chaos codzienności w harmonijną ceremonię samorozwoju. Spersonalizowane wyzwania AI, punkty XP i odznak",
+    "menuOpened": true,
+    "menuScreenshot": "index-mobile-menu-open.png"
+  },
+  "polityka-prywatnosci-desktop": {
+    "url": "https://impulsapp.pl/polityka-prywatnosci.html",
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "console": [
+      {
+        "type": "error",
+        "text": "Failed to load resource: net::ERR_TUNNEL_CONNECTION_FAILED",
+        "location": {
+          "url": "https://cdn.tailwindcss.com/",
+          "line": 0,
+          "column": 0,
+          "lineNumber": 0,
+          "columnNumber": 0
+        }
+      }
+    ],
+    "pageErrors": [
+      "ReferenceError: tailwind is not defined\n    at https://impulsapp.pl/polityka-prywatnosci.html:19:5"
+    ],
+    "failedRequests": [
+      {
+        "url": "https://cdn.tailwindcss.com/",
+        "failure": "net::ERR_TUNNEL_CONNECTION_FAILED",
+        "note": "blocked by sandbox (other host)"
+      }
+    ],
+    "badStatus": [],
+    "mainStatus": 200,
+    "title": "Polityka Prywatności | Impuls",
+    "bodyTextStart": "1\n Impuls\nStrona Główna Regulamin\nAktualizacja: 8 lipca 2026 r.\nPolityka Prywatności\n\nPrzejrzyste i jasne zasady przetwarzania danych osobowych w aplikacji oraz serwisie internetowym Impuls.\n\nℹ️\n1. Informacje ogólne\nNiniejsza polityka dotyczy Serwisu www, funkcjonującego pod adresem url: impulsapp.p"
+  },
+  "polityka-prywatnosci-mobile": {
+    "url": "https://impulsapp.pl/polityka-prywatnosci.html",
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "console": [
+      {
+        "type": "error",
+        "text": "Failed to load resource: net::ERR_TUNNEL_CONNECTION_FAILED",
+        "location": {
+          "url": "https://cdn.tailwindcss.com/",
+          "line": 0,
+          "column": 0,
+          "lineNumber": 0,
+          "columnNumber": 0
+        }
+      }
+    ],
+    "pageErrors": [
+      "ReferenceError: tailwind is not defined\n    at https://impulsapp.pl/polityka-prywatnosci.html:19:5"
+    ],
+    "failedRequests": [
+      {
+        "url": "https://cdn.tailwindcss.com/",
+        "failure": "net::ERR_TUNNEL_CONNECTION_FAILED",
+        "note": "blocked by sandbox (other host)"
+      }
+    ],
+    "badStatus": [],
+    "mainStatus": 200,
+    "title": "Polityka Prywatności | Impuls",
+    "bodyTextStart": "1\n Impuls\nStrona Główna Regulamin\nAktualizacja: 8 lipca 2026 r.\nPolityka Prywatności\n\nPrzejrzyste i jasne zasady przetwarzania danych osobowych w aplikacji oraz serwisie internetowym Impuls.\n\nℹ️\n1. Informacje ogólne\nNiniejsza polityka dotyczy Serwisu www, funkcjonującego pod adresem url: impulsapp.p",
+    "menuButton": "none found/visible"
+  },
+  "regulamin-desktop": {
+    "url": "https://impulsapp.pl/regulamin.html",
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "console": [
+      {
+        "type": "error",
+        "text": "Failed to load resource: net::ERR_TUNNEL_CONNECTION_FAILED",
+        "location": {
+          "url": "https://cdn.tailwindcss.com/",
+          "line": 0,
+          "column": 0,
+          "lineNumber": 0,
+          "columnNumber": 0
+        }
+      }
+    ],
+    "pageErrors": [
+      "ReferenceError: tailwind is not defined\n    at https://impulsapp.pl/regulamin.html:19:5"
+    ],
+    "failedRequests": [
+      {
+        "url": "https://cdn.tailwindcss.com/",
+        "failure": "net::ERR_TUNNEL_CONNECTION_FAILED",
+        "note": "blocked by sandbox (other host)"
+      }
+    ],
+    "badStatus": [],
+    "mainStatus": 200,
+    "title": "Regulamin świadczenia usług | Impuls",
+    "bodyTextStart": "1\n Impuls\nStrona Główna Prywatność\nAktualizacja: 8 lipca 2026 r.\nRegulamin Serwisu i Aplikacji\n\nPrzejrzyste warunki korzystania, uprawnienia i obowiązki użytkownika oraz dostawcy platformy Impuls.\n\n📌\n1. Postanowienia ogólne\n\nNiniejszy Regulamin określa zasady i warunki korzystania z platformy asyst"
+  },
+  "regulamin-mobile": {
+    "url": "https://impulsapp.pl/regulamin.html",
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "console": [
+      {
+        "type": "error",
+        "text": "Failed to load resource: net::ERR_TUNNEL_CONNECTION_FAILED",
+        "location": {
+          "url": "https://cdn.tailwindcss.com/",
+          "line": 0,
+          "column": 0,
+          "lineNumber": 0,
+          "columnNumber": 0
+        }
+      }
+    ],
+    "pageErrors": [
+      "ReferenceError: tailwind is not defined\n    at https://impulsapp.pl/regulamin.html:19:5"
+    ],
+    "failedRequests": [
+      {
+        "url": "https://cdn.tailwindcss.com/",
+        "failure": "net::ERR_TUNNEL_CONNECTION_FAILED",
+        "note": "blocked by sandbox (other host)"
+      }
+    ],
+    "badStatus": [],
+    "mainStatus": 200,
+    "title": "Regulamin świadczenia usług | Impuls",
+    "bodyTextStart": "1\n Impuls\nStrona Główna Prywatność\nAktualizacja: 8 lipca 2026 r.\nRegulamin Serwisu i Aplikacji\n\nPrzejrzyste warunki korzystania, uprawnienia i obowiązki użytkownika oraz dostawcy platformy Impuls.\n\n📌\n1. Postanowienia ogólne\n\nNiniejszy Regulamin określa zasady i warunki korzystania z platformy asyst",
+    "menuButton": "none found/visible"
+  },
+  "cookies-desktop": {
+    "url": "https://impulsapp.pl/cookies.html",
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "console": [
+      {
+        "type": "error",
+        "text": "Failed to load resource: net::ERR_TUNNEL_CONNECTION_FAILED",
+        "location": {
+          "url": "https://cdn.tailwindcss.com/",
+          "line": 0,
+          "column": 0,
+          "lineNumber": 0,
+          "columnNumber": 0
+        }
+      }
+    ],
+    "pageErrors": [
+      "ReferenceError: tailwind is not defined\n    at https://impulsapp.pl/cookies.html:19:5"
+    ],
+    "failedRequests": [
+      {
+        "url": "https://cdn.tailwindcss.com/",
+        "failure": "net::ERR_TUNNEL_CONNECTION_FAILED",
+        "note": "blocked by sandbox (other host)"
+      }
+    ],
+    "badStatus": [],
+    "mainStatus": 200,
+    "title": "Polityka Cookies | Impuls",
+    "bodyTextStart": "1\n Impuls\nStrona Główna Prywatność\nAktualizacja: 8 lipca 2026 r.\nPolityka Cookies (Ciasteczka)\n\nWyjaśniamy czym są pliki cookies, jak z nich korzystamy, aby usprawnić działanie aplikacji Impuls, oraz jak możesz nimi zarządzać.\n\n🍪\n1. Czym są pliki cookies?\n\nPliki cookies (tzw. \"ciasteczka\") to niewi"
+  },
+  "cookies-mobile": {
+    "url": "https://impulsapp.pl/cookies.html",
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "console": [
+      {
+        "type": "error",
+        "text": "Failed to load resource: net::ERR_TUNNEL_CONNECTION_FAILED",
+        "location": {
+          "url": "https://cdn.tailwindcss.com/",
+          "line": 0,
+          "column": 0,
+          "lineNumber": 0,
+          "columnNumber": 0
+        }
+      }
+    ],
+    "pageErrors": [
+      "ReferenceError: tailwind is not defined\n    at https://impulsapp.pl/cookies.html:19:5"
+    ],
+    "failedRequests": [
+      {
+        "url": "https://cdn.tailwindcss.com/",
+        "failure": "net::ERR_TUNNEL_CONNECTION_FAILED",
+        "note": "blocked by sandbox (other host)"
+      }
+    ],
+    "badStatus": [],
+    "mainStatus": 200,
+    "title": "Polityka Cookies | Impuls",
+    "bodyTextStart": "1\n Impuls\nStrona Główna Prywatność\nAktualizacja: 8 lipca 2026 r.\nPolityka Cookies (Ciasteczka)\n\nWyjaśniamy czym są pliki cookies, jak z nich korzystamy, aby usprawnić działanie aplikacji Impuls, oraz jak możesz nimi zarządzać.\n\n🍪\n1. Czym są pliki cookies?\n\nPliki cookies (tzw. \"ciasteczka\") to niewi",
+    "menuButton": "none found/visible"
+  }
+}
