@@ -678,9 +678,15 @@ export default function App() {
   useEffect(() => {
     if (isNativeApp()) {
       import("@capacitor/status-bar")
-        .then(({ StatusBar }) => {
+        .then(({ StatusBar, Style }) => {
           StatusBar.setOverlaysWebView({ overlay: true }).catch(err => {
             console.log("Could not overlay status bar", err);
+          });
+          // The UI is always the light cream palette (src/index.css): without
+          // an explicit style the status bar follows the system theme, and in
+          // dark mode its white text was invisible on the cream background.
+          StatusBar.setStyle({ style: Style.Light }).catch(err => {
+            console.log("Could not set status bar style", err);
           });
           StatusBar.setBackgroundColor({ color: "#00000000" }).catch(err => {
             console.log("Could not set status bar bg to transparent", err);

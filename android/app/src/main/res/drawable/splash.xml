@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Solid dark background color -->
+    <!-- App background colour (cream, as in src/index.css) -->
     <item>
-        <color android:color="#0B0914"/>
+        <color android:color="@color/impuls_cream"/>
     </item>
     
     <!-- Centered application logo -->

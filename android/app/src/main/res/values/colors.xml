@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Impuls palette (src/index.css). Overrides the default indigo/pink
+         colorPrimary/colorPrimaryDark/colorAccent from the Capacitor library. -->
+    <color name="impuls_cream">#FAF6F0</color>
+    <color name="colorPrimary">#1E3932</color>
+    <color name="colorPrimaryDark">#1E3932</color>
+    <color name="colorAccent">#C19A6B</color>
+</resources>
