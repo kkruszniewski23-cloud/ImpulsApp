@@ -1,0 +1,615 @@
+<!DOCTYPE html>
+<html lang="pl" class="no-js">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Impuls – codzienne wyzwania, nawyki i rywalizacja</title>
+  <meta name="description" content="Impuls to aplikacja do budowania nawyków: codzienne wyzwanie dobrane przez AI, punkty XP, serie, 25 odznak, pojedynki ze znajomymi i tygodniowe ligi. Wkrótce w Google Play i App Store.">
+  <link rel="canonical" href="https://impulsapp.pl/">
+  <meta name="theme-color" content="#faf6f0">
+  <meta name="color-scheme" content="light">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Impuls">
+  <meta property="og:locale" content="pl_PL">
+  <meta property="og:url" content="https://impulsapp.pl/">
+  <meta property="og:title" content="Impuls – codzienne wyzwania, nawyki i rywalizacja">
+  <meta property="og:description" content="Codzienne wyzwanie dobrane przez AI, XP, serie, odznaki, pojedynki i tygodniowe ligi. Wkrótce w Google Play i App Store.">
+  <meta property="og:image" content="https://impulsapp.pl/assets/img/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Logo aplikacji Impuls i hasło: Codzienne wyzwania, nawyki i rywalizacja">
+  <meta name="twitter:card" content="summary_large_image">
+
+  <link rel="icon" href="/favicon.ico" sizes="48x48">
+  <link rel="icon" href="/assets/img/icon-192.png" type="image/png" sizes="192x192">
+  <link rel="apple-touch-icon" href="/assets/img/apple-touch-icon.png">
+  <link rel="manifest" href="/site.webmanifest">
+
+  <link rel="preload" href="/assets/fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/assets/css/site.css?v=3">
+  <script src="/assets/js/site.js?v=3"></script>
+</head>
+<body>
+  <a class="skip-link" href="#tresc">Przejdź do treści</a>
+
+  <svg xmlns="http://www.w3.org/2000/svg" hidden>
+    <symbol id="logo" viewBox="0 0 320 320">
+      <path d="M78,21.5 H242 A56.5,56.5 0 0 1 298.5,78 V242 A56.5,56.5 0 0 1 242,298.5 H78 A56.5,56.5 0 0 1 21.5,242 V78 A56.5,56.5 0 0 1 78,21.5 Z" fill="#FAF3E8" stroke="#C5A377" stroke-width="3"/>
+      <path d="M166.31,112.01 L143.58,162.53 L158.74,162.53 L153.69,207.99 L176.42,152.42 L160,152.42 Z" fill="#3B2314" stroke="#3B2314" stroke-width="0.63" stroke-linejoin="round"/>
+      <path d="M249.5,40.5 A29,29 0 1 0 307.5,40.5 A29,29 0 1 0 249.5,40.5 Z" fill="#BE513A" stroke="#FFFFFF" stroke-width="4"/>
+      <path d="M273.72 48.5V46.01H278.02V34.51L273.7 37.72V34.73L277.5 32H280.84V46.01H284.3V48.5Z" fill="#FFFFFF"/>
+    </symbol>
+    <symbol id="i-flame" viewBox="0 0 24 24"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+    <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></symbol>
+    <symbol id="i-zap" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+    <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/><path d="M5 3v4"/><path d="M19 17v4"/><path d="M3 5h4"/><path d="M17 19h4"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></symbol>
+    <symbol id="i-award" viewBox="0 0 24 24"><circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/></symbol>
+    <symbol id="i-repeat" viewBox="0 0 24 24"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></symbol>
+    <symbol id="i-message" viewBox="0 0 24 24"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><line x1="12" x2="12" y1="20" y2="10"/><line x1="18" x2="18" y1="20" y2="4"/><line x1="6" x2="6" y1="20" y2="16"/></symbol>
+    <symbol id="i-quote" viewBox="0 0 24 24"><path d="M3 21c3 0 7-1 7-8V5c0-1.25-.756-2.017-2-2H4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 .008-1 1.031V20c0 1 0 1 1 1z"/><path d="M15 21c3 0 7-1 7-8V5c0-1.25-.757-2.017-2-2h-4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 4v3c0 1 0 1 1 1z"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></symbol>
+    <symbol id="i-coffee" viewBox="0 0 24 24"><path d="M10 2v2"/><path d="M14 2v2"/><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/><path d="M6 2v2"/></symbol>
+    <symbol id="i-swords" viewBox="0 0 24 24"><polyline points="14.5 17.5 3 6 3 3 6 3 17.5 14.5"/><line x1="13" x2="19" y1="19" y2="13"/><line x1="16" x2="20" y1="16" y2="20"/><line x1="19" x2="21" y1="21" y2="19"/><polyline points="14.5 6.5 18 3 21 3 21 6 17.5 9.5"/><line x1="5" x2="9" y1="14" y2="18"/><line x1="7" x2="4" y1="17" y2="20"/><line x1="3" x2="5" y1="19" y2="21"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></symbol>
+    <symbol id="i-crown" viewBox="0 0 24 24"><path d="m2 4 3 12h14l3-12-6 7-4-7-4 7-6-7zm3 16h14"/></symbol>
+    <symbol id="i-mail" viewBox="0 0 24 24"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></symbol>
+  </svg>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="/" aria-label="Impuls – strona główna">
+        <svg class="brand-logo" aria-hidden="true"><use href="#logo"/></svg>
+        <span>Impuls</span>
+      </a>
+      <button class="menu-btn" type="button" aria-expanded="false" aria-controls="site-nav">
+        <svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg>Menu
+      </button>
+      <nav id="site-nav" class="site-nav" aria-label="Główna nawigacja">
+        <ul>
+          <li><a href="#jak-to-dziala">Jak to działa</a></li>
+          <li><a href="#funkcje">Funkcje</a></li>
+          <li><a href="#rywalizacja">Rywalizacja</a></li>
+          <li><a href="#plany">Plany</a></li>
+          <li><a href="#faq">FAQ</a></li>
+        </ul>
+      </nav>
+      <a class="btn btn-primary btn-sm header-cta" href="#pobierz">Wkrótce w sklepach</a>
+    </div>
+  </header>
+
+  <main id="tresc">
+    <!-- HERO -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <span class="eyebrow"><span class="dot" aria-hidden="true"></span>Wkrótce w Google Play i App Store</span>
+          <h1 id="hero-title">Codzienny impuls, <span class="accent">który zamienia cele w&nbsp;nawyki</span></h1>
+          <p class="hero-lead">Impuls każdego dnia dobiera dla Ciebie jedno konkretne wyzwanie – z&nbsp;pomocą AI, pod Twoje zainteresowania, cele i&nbsp;poziom trudności. Za konsekwencję dostajesz XP, serię dni i&nbsp;odznaki, a&nbsp;znajomi pomagają utrzymać tempo w&nbsp;pojedynkach i&nbsp;tygodniowych ligach.</p>
+
+          <ul class="stores" aria-label="Sklepy z aplikacjami">
+            <li class="store-badge">
+              <svg class="icon" aria-hidden="true"><use href="#i-phone"/></svg>
+              <div><small>Wkrótce</small><span>Google Play</span></div>
+            </li>
+            <li class="store-badge">
+              <svg class="icon" aria-hidden="true"><use href="#i-phone"/></svg>
+              <div><small>Wkrótce</small><span>App Store</span></div>
+            </li>
+          </ul>
+
+          <div class="hero-links">
+            <a class="btn btn-ghost" href="#jak-to-dziala">Zobacz, jak to działa</a>
+          </div>
+
+          <ul class="hero-facts">
+            <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Darmowy plan bez limitu czasu</li>
+            <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>3 dni Impuls PRO na start, bez karty</li>
+            <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Bez reklam</li>
+          </ul>
+        </div>
+
+        <figure class="hero-visual">
+          <div class="phone" aria-hidden="true">
+            <div class="phone-screen">
+              <span class="phone-notch"></span>
+              <div class="app-top">
+                <div>
+                  <p class="app-level">Poziom 7 • Odkrywca</p>
+                  <p class="app-hello">Dzień dobry, Ola</p>
+                </div>
+                <span class="app-streak"><svg class="icon"><use href="#i-flame"/></svg>12</span>
+              </div>
+              <div class="app-xp">
+                <div class="app-xp-head">
+                  <span class="app-xp-icon"><svg class="icon icon-fill"><use href="#i-zap"/></svg></span>
+                  <div>
+                    <p class="app-xp-val">140 XP</p>
+                    <p class="app-xp-label">Punkty doświadczenia</p>
+                  </div>
+                </div>
+                <div class="app-xp-row"><span>Poziom 7</span><span>Następny poziom przy 200 XP</span></div>
+                <div class="app-bar"><span class="app-bar-fill w-70"></span></div>
+              </div>
+              <div class="app-card">
+                <p class="app-card-label">Wyzwanie dnia</p>
+                <div class="app-chips"><span class="chip chip-cat">Produktywność</span><span class="chip">Średni</span></div>
+                <p class="app-card-title">Zaplanuj jutro w 10 minut</p>
+                <p class="app-card-text">Zapisz trzy najważniejsze zadania na jutro i zarezerwuj w kalendarzu czas na pierwsze z nich.</p>
+                <div class="app-rewards"><span class="rw rw-xp">+75 XP</span><span class="rw rw-fire">+12 XP za serię</span></div>
+                <span class="app-btn">Ukończ wyzwanie</span>
+              </div>
+              <div class="app-nav">
+                <span class="is-active"><svg class="icon"><use href="#i-flame"/></svg>Wyzwanie</span>
+                <span><svg class="icon"><use href="#i-users"/></svg>Społeczność</span>
+                <span><svg class="icon"><use href="#i-trophy"/></svg>Ranking</span>
+                <span><svg class="icon"><use href="#i-zap"/></svg>Pojedynki</span>
+                <span><svg class="icon"><use href="#i-target"/></svg>Cele</span>
+                <span><svg class="icon"><use href="#i-user"/></svg>Profil</span>
+              </div>
+            </div>
+            <div class="float float-gold">
+              <svg class="icon icon-fill"><use href="#i-star"/></svg>
+              <div><small>Złoty Dzień</small>Wyzwanie warte ×3 XP</div>
+            </div>
+            <div class="float float-badge">
+              <svg class="icon"><use href="#i-award"/></svg>
+              <div><small>Nowa odznaka</small>Stabilny Krok · +150 XP</div>
+            </div>
+          </div>
+          <figcaption>Podgląd ekranu aplikacji · dane przykładowe</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- JAK TO DZIAŁA -->
+    <section id="jak-to-dziala" class="section section-alt" aria-labelledby="jak-title">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">Jak to działa</span>
+          <h2 id="jak-title">Kilka minut dziennie, <span class="accent">realny postęp</span></h2>
+          <p>Impuls nie zasypuje Cię listą zadań. Każdego dnia dostajesz jedno wyzwanie dopasowane do Ciebie – i&nbsp;nagrodę za to, że nie odpuszczasz.</p>
+        </div>
+        <ol class="steps">
+          <li class="step">
+            <h3>Ustaw kierunek</h3>
+            <p>Wybierz obszary, które Cię interesują (z&nbsp;12, m.in. Produktywność, Fitness, Finanse, Uważność, Relacje), swoje cele i&nbsp;poziom trudności: Łatwy, Średni, Zaawansowany albo Ekspert.</p>
+          </li>
+          <li class="step">
+            <h3>Odbierz wyzwanie dnia</h3>
+            <p>AI proponuje jedno konkretne zadanie na dziś, dopasowane do Twojego profilu. Nie pasuje? Wylosujesz inne – łącznie do 3 wyzwań dziennie.</p>
+            <p class="note">Wyzwania generuje Google Gemini – dopiero po Twojej zgodzie.</p>
+          </li>
+          <li class="step">
+            <h3>Wykonaj i zgarnij XP</h3>
+            <p>Za wyzwanie dostajesz 50–150 XP zależnie od trudności, plus bonus za serię. Możesz dodać zdjęcie lub krótki film i&nbsp;pochwalić się w&nbsp;Społeczności.</p>
+          </li>
+          <li class="step">
+            <h3>Domknij dzień</h3>
+            <p>Krótkie podsumowanie dnia to kolejne +20 XP. Pilnuj serii – nowy poziom wpada co 200 XP.</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- FUNKCJE -->
+    <section id="funkcje" class="section" aria-labelledby="funkcje-title">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">Funkcje</span>
+          <h2 id="funkcje-title">Wszystko, czego potrzebujesz, <span class="accent">żeby nie odpuścić</span></h2>
+          <p>Wyzwania, nawyki, cele i skupienie w jednej aplikacji – z&nbsp;grywalizacją, która nagradza regularność, a&nbsp;nie jednorazowy zryw.</p>
+        </div>
+        <div class="cards">
+          <article class="card">
+            <div class="card-icon"><svg class="icon" aria-hidden="true"><use href="#i-flame"/></svg></div>
+            <h3>Seria dni</h3>
+            <p>Każdy dzień z&nbsp;ukończonym wyzwaniem wydłuża serię, a&nbsp;każdy dzień serii to dodatkowe XP przy następnym wyzwaniu. Gdy seria jest zagrożona, aplikacja może Ci przypomnieć (po Twojej zgodzie na powiadomienia).</p>
+          </article>
+          <article class="card">
+            <div class="card-icon is-mint"><svg class="icon" aria-hidden="true"><use href="#i-coffee"/></svg></div>
+            <h3>Dni odpoczynku</h3>
+            <p>Gorszy dzień nie przekreśla serii. Dzień odpoczynku ją ochroni – pierwszy masz na start, kolejny dostajesz za każde 30 dni serii.</p>
+          </article>
+          <article class="card">
+            <div class="card-icon"><svg class="icon" aria-hidden="true"><use href="#i-star"/></svg></div>
+            <h3>Złoty Dzień</h3>
+            <p>Mniej więcej co dziesiąty dzień wyzwanie jest warte potrójne XP. Nie wiadomo z&nbsp;góry, kiedy trafi – dlatego warto zaglądać codziennie.</p>
+          </article>
+          <article class="card">
+            <div class="card-icon"><svg class="icon" aria-hidden="true"><use href="#i-award"/></svg></div>
+            <h3>25 odznak w 5 rangach</h3>
+            <p>Od Brązu po Diament: za serie (14, 30, 60, 180 i&nbsp;500 dni), liczbę ukończonych wyzwań, zdobyte XP i&nbsp;aktywność w&nbsp;społeczności. Każda odznaka to bonus od 50 do 3000 XP.</p>
+          </article>
+          <article class="card">
+            <div class="card-icon is-green"><svg class="icon" aria-hidden="true"><use href="#i-repeat"/></svg></div>
+            <h3>Nawyki</h3>
+            <p>Śledź swoje nawyki obok wyzwań: +15 XP za każde wykonanie, a&nbsp;co 14 dni serii nawyku możesz podnieść poprzeczkę i&nbsp;zgarnąć +50 XP.</p>
+          </article>
+          <article class="card">
+            <div class="card-icon is-mint"><svg class="icon" aria-hidden="true"><use href="#i-target"/></svg></div>
+            <h3>Cele SMART</h3>
+            <p>Rozpisz większy cel na konkretne kroki i&nbsp;odhaczaj postęp. Widzisz, ile zostało do mety.</p>
+          </article>
+          <article class="card">
+            <div class="card-icon"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg></div>
+            <h3>Skupienie i Pomodoro</h3>
+            <p>Tryb skupienia z&nbsp;licznikiem i&nbsp;sesje Pomodoro (+10 XP za sesję). Niektóre wyzwania wymagają określonej liczby minut skupienia.</p>
+          </article>
+          <article class="card">
+            <div class="card-icon is-mint"><svg class="icon" aria-hidden="true"><use href="#i-message"/></svg></div>
+            <h3>Społeczność</h3>
+            <p>Tablica z&nbsp;ukończonymi wyzwaniami i&nbsp;refleksjami, komentarze, reakcje i&nbsp;znajomi. Każdy wpis można zgłosić, a&nbsp;każdego użytkownika zablokować.</p>
+          </article>
+          <article class="card">
+            <div class="card-icon"><svg class="icon" aria-hidden="true"><use href="#i-chart"/></svg></div>
+            <h3>Analityka i wskazówki AI <span class="pro-tag">PRO</span></h3>
+            <p>Wykresy aktywności, mapa Twoich dni i&nbsp;spersonalizowane wskazówki AI oparte na Twoich postępach.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- XP I ODZNAKI -->
+    <section id="xp" class="section section-alt" aria-labelledby="xp-title">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">XP i odznaki</span>
+          <h2 id="xp-title">Jasne zasady: <span class="accent">za co dostajesz XP</span></h2>
+          <p>Wszystkie punkty nalicza serwer aplikacji według tych samych reguł dla każdego. Nowy poziom zdobywasz co 200 XP.</p>
+        </div>
+        <div class="xp-grid">
+          <div class="panel">
+            <h3>Źródła XP</h3>
+            <table class="xp-table">
+              <caption class="sr-only">Ile punktów XP dają poszczególne aktywności</caption>
+              <tbody>
+                <tr>
+                  <th scope="row">Wyzwanie dnia<span class="sub">Łatwy / Średni / Zaawansowany / Ekspert</span></th>
+                  <td>50 / 75 / 100 / 150</td>
+                </tr>
+                <tr>
+                  <th scope="row">Bonus za serię<span class="sub">doliczany do wyzwania, np. 12. dzień serii = +12 XP</span></th>
+                  <td>+1 za dzień</td>
+                </tr>
+                <tr>
+                  <th scope="row">Złoty Dzień<span class="sub">mniej więcej co dziesiąty dzień</span></th>
+                  <td>×3</td>
+                </tr>
+                <tr>
+                  <th scope="row">Podsumowanie dnia</th>
+                  <td>+20</td>
+                </tr>
+                <tr>
+                  <th scope="row">Sesja Pomodoro<span class="sub">do 20 nagradzanych sesji dziennie</span></th>
+                  <td>+10</td>
+                </tr>
+                <tr>
+                  <th scope="row">Nawyk<span class="sub">wykonanie / podniesienie poziomu nawyku</span></th>
+                  <td>+15 / +50</td>
+                </tr>
+                <tr>
+                  <th scope="row">Reakcje innych pod Twoimi wpisami</th>
+                  <td>+1 do +5</td>
+                </tr>
+                <tr>
+                  <th scope="row">Odznaki</th>
+                  <td>+50 do +3000</td>
+                </tr>
+              </tbody>
+            </table>
+            <p class="panel-note">Dziennie zaliczysz maksymalnie dwa wyzwania. Z&nbsp;Impuls PRO wyzwania dają +10% XP.</p>
+          </div>
+
+          <div class="panel">
+            <h3>Pięć rang odznak</h3>
+            <ul class="tiers">
+              <li class="tier">
+                <span class="tier-medal tier-bronze"><svg class="icon" aria-hidden="true"><use href="#i-award"/></svg></span>
+                <div class="tier-body"><p class="tier-name">Brąz · Szybki Start</p><p class="tier-desc">Wyzwanie ukończone w dniu założenia konta</p></div>
+                <span class="tier-xp">+50 XP</span>
+              </li>
+              <li class="tier">
+                <span class="tier-medal tier-silver"><svg class="icon" aria-hidden="true"><use href="#i-award"/></svg></span>
+                <div class="tier-body"><p class="tier-name">Srebro · Stabilny Krok</p><p class="tier-desc">Seria 14 dni bez przerwy</p></div>
+                <span class="tier-xp">+150 XP</span>
+              </li>
+              <li class="tier">
+                <span class="tier-medal tier-gold"><svg class="icon" aria-hidden="true"><use href="#i-award"/></svg></span>
+                <div class="tier-body"><p class="tier-name">Złoto · Łowca Wyzwań</p><p class="tier-desc">50 ukończonych wyzwań</p></div>
+                <span class="tier-xp">+300 XP</span>
+              </li>
+              <li class="tier">
+                <span class="tier-medal tier-platinum"><svg class="icon" aria-hidden="true"><use href="#i-award"/></svg></span>
+                <div class="tier-body"><p class="tier-name">Platyna · Zawsze na Czas</p><p class="tier-desc">Seria 30 dni bez przerwy</p></div>
+                <span class="tier-xp">+600 XP</span>
+              </li>
+              <li class="tier">
+                <span class="tier-medal tier-diamond"><svg class="icon" aria-hidden="true"><use href="#i-award"/></svg></span>
+                <div class="tier-body"><p class="tier-name">Diament · Władca Czasu</p><p class="tier-desc">Seria 500 dni</p></div>
+                <span class="tier-xp">+2000 XP</span>
+              </li>
+            </ul>
+            <p class="panel-note">To 5 z&nbsp;25 odznak – resztę odkryjesz w&nbsp;aplikacji.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- RYWALIZACJA -->
+    <section id="rywalizacja" class="section" aria-labelledby="ryw-title">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">Rywalizacja</span>
+          <h2 id="ryw-title">Razem łatwiej <span class="accent">nie odpuścić</span></h2>
+          <p>Zdrowa rywalizacja ze znajomymi i&nbsp;innymi użytkownikami to dodatkowy powód, żeby zrobić dziś swoje.</p>
+        </div>
+        <div class="compete">
+          <article class="card">
+            <div class="card-icon"><svg class="icon" aria-hidden="true"><use href="#i-swords"/></svg></div>
+            <h3>Pojedynki ze znajomymi</h3>
+            <p>Wyzwij znajomego na 1, 7 albo 30 dni. Każde z&nbsp;Was stawia XP do wspólnej puli, codziennie dodaje dowód wykonania, a&nbsp;rywal go zatwierdza. Stawkę można podnieść w&nbsp;trakcie – jeśli druga strona się zgodzi. Gdy obojgu się uda, zaczyna się dogrywka do pierwszego potknięcia, a&nbsp;zwycięzca zgarnia całą pulę.</p>
+          </article>
+          <article class="card">
+            <div class="card-icon"><svg class="icon" aria-hidden="true"><use href="#i-trophy"/></svg></div>
+            <h3>Ligi tygodniowe</h3>
+            <p>Co tydzień rywalizujesz w&nbsp;grupie około 30 osób o&nbsp;XP zdobyte w&nbsp;tym tygodniu. Najlepsza piątka awansuje do wyższej ligi, ostatnia piątka spada. Tabele zamykają się w&nbsp;niedzielę o&nbsp;23:59.</p>
+            <ul class="leagues" aria-label="Ligi od najniższej">
+              <li>Brązowa</li><li>Srebrna</li><li>Złota</li><li>Platynowa</li><li>Diamentowa</li>
+            </ul>
+          </article>
+          <article class="card">
+            <div class="card-icon is-mint"><svg class="icon" aria-hidden="true"><use href="#i-chart"/></svg></div>
+            <h3>Rankingi</h3>
+            <p>Ranking ogólny i&nbsp;miesięczny oraz ranking wśród znajomych – zobacz, kto w&nbsp;Twoim gronie trzyma tempo.</p>
+          </article>
+          <article class="card">
+            <div class="card-icon is-green"><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg></div>
+            <h3>Znajomi i doping</h3>
+            <p>Dodawaj znajomych, zaglądaj na ich profile i&nbsp;wpisy, reaguj i&nbsp;komentuj. Reakcje pod Twoimi wpisami też dają XP.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- PLANY -->
+    <section id="plany" class="section section-alt" aria-labelledby="plany-title">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">Plany</span>
+          <h2 id="plany-title">Za darmo na co dzień. <span class="accent">PRO, gdy chcesz więcej.</span></h2>
+          <p>Podstawowe funkcje Impulsu są bezpłatne bez limitu czasu. Impuls PRO podnosi limity i&nbsp;odblokowuje analitykę.</p>
+        </div>
+        <div class="plans">
+          <table class="compare">
+            <caption class="sr-only">Porównanie planu darmowego i Impuls PRO</caption>
+            <thead>
+              <tr>
+                <th scope="col">Funkcja</th>
+                <th scope="col"><span class="plan-head">Darmowy<small>bez opłat</small></span></th>
+                <th scope="col"><span class="plan-head">Impuls PRO<small>płatny</small></span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Wyzwanie dnia z AI, seria, XP, odznaki, ligi, społeczność</th>
+                <td class="yes"><svg class="icon" role="img" aria-label="Tak"><use href="#i-check"/></svg></td>
+                <td class="yes"><svg class="icon" role="img" aria-label="Tak"><use href="#i-check"/></svg></td>
+              </tr>
+              <tr>
+                <th scope="row">Aktywne cele SMART</th>
+                <td>1</td>
+                <td>bez limitu</td>
+              </tr>
+              <tr>
+                <th scope="row">Nawyki</th>
+                <td>1</td>
+                <td>do 10</td>
+              </tr>
+              <tr>
+                <th scope="row">Pojedynki prowadzone jednocześnie</th>
+                <td>1</td>
+                <td>do 5</td>
+              </tr>
+              <tr>
+                <th scope="row">Zapas dni odpoczynku</th>
+                <td>do 1</td>
+                <td>do 4</td>
+              </tr>
+              <tr>
+                <th scope="row">Bonus XP za wyzwania</th>
+                <td class="no"><svg class="icon" role="img" aria-label="Nie"><use href="#i-minus"/></svg></td>
+                <td>+10%</td>
+              </tr>
+              <tr>
+                <th scope="row">Analityka postępów i wskazówki AI</th>
+                <td class="no"><svg class="icon" role="img" aria-label="Nie"><use href="#i-minus"/></svg></td>
+                <td class="yes"><svg class="icon" role="img" aria-label="Tak"><use href="#i-check"/></svg></td>
+              </tr>
+              <tr>
+                <th scope="row">Wyróżnienie PRO w rankingach</th>
+                <td class="no"><svg class="icon" role="img" aria-label="Nie"><use href="#i-minus"/></svg></td>
+                <td class="yes"><svg class="icon" role="img" aria-label="Tak"><use href="#i-check"/></svg></td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="plan-notes">
+            <article class="card">
+              <h3>3 dni PRO na start</h3>
+              <p>Każde nowe konto (raz na adres e-mail) dostaje 3 dni Impuls PRO za darmo – po potwierdzeniu adresu e-mail albo zalogowaniu przez Google lub Apple. Nie podajesz karty, więc nic nie jest pobierane: po 3 dniach konto po prostu wraca do planu darmowego.</p>
+            </article>
+            <article class="card">
+              <h3>Jak kupić PRO</h3>
+              <p>Impuls PRO kupisz w&nbsp;aplikacji mobilnej przez App Store lub Google Play. Dostępne warianty i&nbsp;aktualną cenę zobaczysz w&nbsp;aplikacji przed zakupem. Subskrypcja odnawia się automatycznie – anulujesz ją w&nbsp;ustawieniach sklepu.</p>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PRYWATNOŚĆ -->
+    <section id="prywatnosc" class="section" aria-labelledby="pryw-title">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">Prywatność i bezpieczeństwo</span>
+          <h2 id="pryw-title">Twoje dane, <span class="accent">Twoje zasady</span></h2>
+          <p>Mówimy wprost, co dzieje się z&nbsp;Twoimi danymi. Szczegóły znajdziesz w&nbsp;<a href="/polityka-prywatnosci.html">Polityce prywatności</a>.</p>
+        </div>
+        <div class="cards">
+          <article class="card">
+            <div class="card-icon is-mint"><svg class="icon" aria-hidden="true"><use href="#i-sparkles"/></svg></div>
+            <h3>AI tylko za zgodą</h3>
+            <p>Zanim cokolwiek trafi do Google Gemini, pytamy o&nbsp;zgodę i&nbsp;mówimy dokładnie co: imię, przedział wiekowy, poziom trudności, zainteresowania i&nbsp;cele, nazwy nawyków, tytuły wyzwań, statystyki oraz treść refleksji. Nigdy e-mail, zdjęcia ani dane płatności. Zgodę wycofasz w&nbsp;ustawieniach.</p>
+          </article>
+          <article class="card">
+            <div class="card-icon is-green"><svg class="icon" aria-hidden="true"><use href="#i-ban"/></svg></div>
+            <h3>Bez reklam i śledzenia</h3>
+            <p>Nie sprzedajemy danych i&nbsp;nie wyświetlamy reklam. Ta strona nie używa ciasteczek, analityki ani zewnętrznych skryptów.</p>
+          </article>
+          <article class="card">
+            <div class="card-icon"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg></div>
+            <h3>Bezpieczna społeczność</h3>
+            <p>Zero tolerancji dla nadużyć: zgłoszenia rozpatrujemy w&nbsp;ciągu 24 godzin, a&nbsp;każdego użytkownika możesz zablokować. Impuls jest dla osób od 16 lat.</p>
+          </article>
+          <article class="card">
+            <div class="card-icon is-mint"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg></div>
+            <h3>Eksport i usunięcie konta</h3>
+            <p>Kopię swoich danych pobierzesz w&nbsp;profilu, tam też usuniesz konto. Bez dostępu do aplikacji – zobacz <a href="/usun-konto.html">Usunięcie konta</a>.</p>
+          </article>
+          <article class="card">
+            <div class="card-icon"><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg></div>
+            <h3>Powiadomienia na Twoich warunkach</h3>
+            <p>Przypomnienia o&nbsp;serii i&nbsp;pojedynkach wysyłamy tylko wtedy, gdy na nie pozwolisz.</p>
+          </article>
+          <article class="card">
+            <div class="card-icon"><svg class="icon" aria-hidden="true"><use href="#i-quote"/></svg></div>
+            <h3>Codzienna motywacja</h3>
+            <p>Codziennie nowy cytat na dobry początek dnia – ulubione zapiszesz na później.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section id="faq" class="section section-alt" aria-labelledby="faq-title">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">FAQ</span>
+          <h2 id="faq-title">Częste pytania</h2>
+        </div>
+        <div class="faq">
+          <details>
+            <summary>Kiedy Impuls będzie dostępny?</summary>
+            <div class="answer"><p>Aplikacja jest w&nbsp;przygotowaniu do publikacji w&nbsp;Google Play i&nbsp;App Store. Gdy tylko pojawi się w&nbsp;sklepach, na tej stronie znajdziesz linki do pobrania.</p></div>
+          </details>
+          <details>
+            <summary>Czy Impuls jest darmowy?</summary>
+            <div class="answer"><p>Tak. Wyzwanie dnia, seria, XP, odznaki, ligi, pojedynki i&nbsp;społeczność działają bez opłat i&nbsp;bez limitu czasu. Impuls PRO to opcjonalna, płatna wersja z&nbsp;wyższymi limitami, analityką i&nbsp;wskazówkami AI.</p></div>
+          </details>
+          <details>
+            <summary>Co się stanie po 3 dniach PRO?</summary>
+            <div class="answer"><p>Konto automatycznie wraca do planu darmowego. Nie podajesz karty, więc nic nie zostanie pobrane. Jeśli w&nbsp;tym czasie dodasz więcej nawyków, niż pozwala plan darmowy, nadmiarowe zostaną zamrożone – nie znikną i&nbsp;wrócą, gdy włączysz PRO.</p></div>
+          </details>
+          <details>
+            <summary>Jak anulować subskrypcję PRO?</summary>
+            <div class="answer"><p>W&nbsp;ustawieniach subskrypcji w&nbsp;App Store lub Google Play – najpóźniej 24 godziny przed końcem bieżącego okresu rozliczeniowego. Samo usunięcie aplikacji lub konta nie anuluje subskrypcji. Na nowym urządzeniu zakup przywrócisz przyciskiem „Przywróć zakupy” w&nbsp;aplikacji.</p></div>
+          </details>
+          <details>
+            <summary>Czy muszę zgodzić się na AI?</summary>
+            <div class="answer"><p>Wyzwanie dnia i&nbsp;wskazówki są generowane przez AI (Google Gemini), więc te funkcje wymagają Twojej zgody. Bez niej nadal korzystasz z&nbsp;nawyków, celów SMART, trybu skupienia, pojedynków, lig i&nbsp;społeczności. Zgodę możesz w&nbsp;każdej chwili zmienić w&nbsp;ustawieniach profilu.</p></div>
+          </details>
+          <details>
+            <summary>Jak się zalogować?</summary>
+            <div class="answer"><p>Adresem e-mail i&nbsp;hasłem (adres potwierdzasz kodem wysłanym e-mailem), przez Google albo przez Apple. Postępy są zapisane na Twoim koncie, więc po zalogowaniu na innym urządzeniu wszystko na Ciebie czeka.</p></div>
+          </details>
+          <details>
+            <summary>Od ilu lat można korzystać z Impulsu?</summary>
+            <div class="answer"><p>Od 16 lat.</p></div>
+          </details>
+          <details>
+            <summary>Jak usunąć konto?</summary>
+            <div class="answer"><p>W&nbsp;aplikacji: Profil → Strefa Niebezpieczeństwa → Usuń konto. Jeśli nie masz dostępu do aplikacji, napisz do nas – szczegóły na stronie <a href="/usun-konto.html">Usunięcie konta</a>.</p></div>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- POBIERZ -->
+    <section id="pobierz" class="section" aria-labelledby="pobierz-title">
+      <div class="container">
+        <div class="cta-band">
+          <span class="eyebrow"><span class="dot" aria-hidden="true"></span>Już wkrótce</span>
+          <h2 id="pobierz-title">Impuls trafi niedługo do Twojego telefonu</h2>
+          <p>Aplikacja przygotowuje się do publikacji w&nbsp;Google Play i&nbsp;App Store. Linki do pobrania pojawią się na tej stronie.</p>
+          <ul class="stores" aria-label="Sklepy z aplikacjami">
+            <li class="store-badge">
+              <svg class="icon" aria-hidden="true"><use href="#i-phone"/></svg>
+              <div><small>Wkrótce</small><span>Google Play</span></div>
+            </li>
+            <li class="store-badge">
+              <svg class="icon" aria-hidden="true"><use href="#i-phone"/></svg>
+              <div><small>Wkrótce</small><span>App Store</span></div>
+            </li>
+          </ul>
+          <p class="cta-contact">Pytania lub propozycja współpracy? Napisz: <a href="mailto:kontakt@impulsapp.pl">kontakt@impulsapp.pl</a></p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <a class="brand" href="/" aria-label="Impuls – strona główna">
+            <svg class="brand-logo" aria-hidden="true"><use href="#logo"/></svg>
+            <span>Impuls</span>
+          </a>
+          <p>Codzienne wyzwania, nawyki i&nbsp;rywalizacja, które pomagają robić postępy dzień po dniu.</p>
+        </div>
+        <div>
+          <h2>Aplikacja</h2>
+          <ul>
+            <li><a href="/#jak-to-dziala">Jak to działa</a></li>
+            <li><a href="/#funkcje">Funkcje</a></li>
+            <li><a href="/#plany">Plany</a></li>
+            <li><a href="/#faq">FAQ</a></li>
+          </ul>
+        </div>
+        <div>
+          <h2>Dokumenty</h2>
+          <ul>
+            <li><a href="/regulamin.html">Regulamin</a></li>
+            <li><a href="/polityka-prywatnosci.html">Polityka prywatności</a></li>
+            <li><a href="/cookies.html">Polityka cookies</a></li>
+            <li><a href="/usun-konto.html">Usunięcie konta</a></li>
+          </ul>
+        </div>
+        <div>
+          <h2>Kontakt</h2>
+          <ul>
+            <li><a href="mailto:kontakt@impulsapp.pl">kontakt@impulsapp.pl</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer-legal">
+        <p>Impuls prowadzi ZP POWERHOUSE INVESTMENTS sp.&nbsp;z&nbsp;o.o., ul. Marszałkowska 126/134, 00-008 Warszawa, KRS 0001055487, NIP 5252971183.</p>
+        <p>© <span data-year>2026</span> ZP POWERHOUSE INVESTMENTS sp.&nbsp;z&nbsp;o.o. Google Play jest znakiem towarowym Google LLC, App Store – znakiem usługowym Apple Inc.</p>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

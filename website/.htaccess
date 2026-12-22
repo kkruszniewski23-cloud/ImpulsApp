@@ -1,0 +1,59 @@
+# ==========================================================================
+# Impuls – impulsapp.pl (hosting LH.pl, Apache)
+#
+# WAŻNE przy wgrywaniu: na serwerze JEST już plik .htaccess. Nie nadpisuj go
+# w ciemno – pobierz go najpierw, zostaw jego obecną treść (np. ustawienia
+# dodane przez hosting) i dopisz poniższe reguły NA KOŃCU pliku.
+# Po wgraniu sprawdź: http://impulsapp.pl → https://impulsapp.pl (301),
+# https://impulsapp.pl/nie-ma-takiej-strony → strona 404.
+# Jeśli strona przestanie działać (błąd 500), usuń dopisane linie.
+# ==========================================================================
+
+# 1. Zawsze HTTPS i adres bez "www"
+#    (www.impulsapp.pl zacznie działać dopiero po dodaniu rekordu DNS "www"
+#    w panelu LH.pl i objęciu go certyfikatem SSL)
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP:X-Forwarded-Proto} !=https
+  RewriteRule ^ https://impulsapp.pl%{REQUEST_URI} [L,R=301]
+
+  RewriteCond %{HTTP_HOST} ^www\.impulsapp\.pl$ [NC]
+  RewriteRule ^ https://impulsapp.pl%{REQUEST_URI} [L,R=301]
+</IfModule>
+
+# 2. Własna strona „nie znaleziono”
+ErrorDocument 404 /404.html
+
+# 3. Kodowanie i typy plików
+AddDefaultCharset UTF-8
+<IfModule mod_mime.c>
+  AddType font/woff2 .woff2
+  AddType application/manifest+json .webmanifest
+  AddType image/svg+xml .svg
+</IfModule>
+
+# 4. Nagłówki bezpieczeństwa (strona nie ładuje nic z zewnątrz)
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set X-Frame-Options "DENY"
+  Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+  Header always set Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests"
+  Header always set Strict-Transport-Security "max-age=31536000" env=HTTPS
+</IfModule>
+
+# 5. Pamięć podręczna: zasoby statyczne na tydzień, HTML zawsze świeży
+<IfModule mod_headers.c>
+  <FilesMatch "\.(css|js|woff2|png|ico|svg|webmanifest)$">
+    Header set Cache-Control "public, max-age=604800"
+  </FilesMatch>
+  <FilesMatch "\.(html|xml|txt)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+</IfModule>
+
+# 6. Kompresja
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/css text/plain text/xml application/xml application/javascript text/javascript application/manifest+json image/svg+xml
+</IfModule>

@@ -1,3 +1,11 @@
+> **STAN NA 2026-12-22: wszystkie problemy z tego raportu są naprawione na żywej stronie.**
+> 19.12.2026 o 22:45 GMT (kilka godzin po tym zrzucie) na impulsapp.pl wgrano nową stronę.
+> Jest identyczna bajt w bajt z folderem `website/` w repozytorium.
+> Działa przekierowanie http→https i www→bez www, `usun-konto.html` jest dostępne,
+> fonty są na serwerze, nagłówki bezpieczeństwa są ustawione i nie ma odnośników `href="#"`.
+> Kontrola: `bash scripts/check-live-site.sh` → „WSZYSTKO OK”.
+> Poniżej jest oryginalny raport z 19.12.2026, zostawiony do porównania.
+
 # Live snapshot of https://impulsapp.pl — 2026-12-19 (~18:11 UTC)
 
 Taken from a sandbox that can reach only `impulsapp.pl` / `www.impulsapp.pl`. Requests to other hosts
