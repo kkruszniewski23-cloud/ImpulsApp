@@ -1,0 +1,13 @@
+HTTP/1.1 200 Connection Established
+
+HTTP/2 200 
+date: Sat, 19 Dec 2026 18:11:09 GMT
+content-type: text/html
+content-length: 9221
+vary: User-Agent,Accept-Encoding
+last-modified: Wed, 08 Jul 2026 17:38:23 GMT
+etag: "2405-6561cf96444fa"
+accept-ranges: bytes
+server: Apache
+alt-svc: h3=":443"; ma=86400
+

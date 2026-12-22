@@ -1,0 +1,76 @@
+page	link text	raw value	resolved URL	result	element@attribute
+https://impulsapp.pl/cookies.html		https://fonts.googleapis.com	https://fonts.googleapis.com	external (not checked)	link@href
+https://impulsapp.pl/cookies.html		https://fonts.gstatic.com	https://fonts.gstatic.com	external (not checked)	link@href
+https://impulsapp.pl/cookies.html		https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap	https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap	external (not checked)	link@href
+https://impulsapp.pl/cookies.html		https://cdn.tailwindcss.com	https://cdn.tailwindcss.com	external (not checked)	script@src
+https://impulsapp.pl/cookies.html	1 Impuls	index.html	https://impulsapp.pl/index.html	200	a@href
+https://impulsapp.pl/cookies.html	Strona Główna	index.html	https://impulsapp.pl/index.html	200	a@href
+https://impulsapp.pl/cookies.html	Prywatność	polityka-prywatnosci.html	https://impulsapp.pl/polityka-prywatnosci.html	200	a@href
+https://impulsapp.pl/cookies.html	Polityce Prywatności	polityka-prywatnosci.html	https://impulsapp.pl/polityka-prywatnosci.html	200	a@href
+https://impulsapp.pl/cookies.html	kontakt@impulsapp.pl	mailto:kontakt@impulsapp.pl	mailto:kontakt@impulsapp.pl	non-http (mailto)	a@href
+https://impulsapp.pl/cookies.html	Polityka Prywatności	polityka-prywatnosci.html	https://impulsapp.pl/polityka-prywatnosci.html	200	a@href
+https://impulsapp.pl/cookies.html	Regulamin	regulamin.html	https://impulsapp.pl/regulamin.html	200	a@href
+https://impulsapp.pl/cookies.html	Ciasteczka	cookies.html	https://impulsapp.pl/cookies.html	200	a@href
+https://impulsapp.pl/index.html		https://fonts.googleapis.com	https://fonts.googleapis.com	external (not checked)	link@href
+https://impulsapp.pl/index.html		https://fonts.gstatic.com	https://fonts.gstatic.com	external (not checked)	link@href
+https://impulsapp.pl/index.html		https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap	https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap	external (not checked)	link@href
+https://impulsapp.pl/index.html		https://cdn.tailwindcss.com	https://cdn.tailwindcss.com	external (not checked)	script@src
+https://impulsapp.pl/index.html	1 Impuls	#	https://impulsapp.pl/index.html	FLAG: href="#" (placeholder)	a@href
+https://impulsapp.pl/index.html	Funkcje	#features	https://impulsapp.pl/index.html#features	in-page anchor (id present)	a@href
+https://impulsapp.pl/index.html	Twój Postęp	#progress	https://impulsapp.pl/index.html#progress	in-page anchor (id present)	a@href
+https://impulsapp.pl/index.html	Jak to działa	#benefits	https://impulsapp.pl/index.html#benefits	in-page anchor (id present)	a@href
+https://impulsapp.pl/index.html	Zacznij za darmo	#cta	https://impulsapp.pl/index.html#cta	in-page anchor (id present)	a@href
+https://impulsapp.pl/index.html	Funkcje	#features	https://impulsapp.pl/index.html#features	in-page anchor (id present)	a@href
+https://impulsapp.pl/index.html	Twój Postęp	#progress	https://impulsapp.pl/index.html#progress	in-page anchor (id present)	a@href
+https://impulsapp.pl/index.html	Jak to działa	#benefits	https://impulsapp.pl/index.html#benefits	in-page anchor (id present)	a@href
+https://impulsapp.pl/index.html	Zacznij za darmo	#cta	https://impulsapp.pl/index.html#cta	in-page anchor (id present)	a@href
+https://impulsapp.pl/index.html	Rozpocznij rytuał	#cta	https://impulsapp.pl/index.html#cta	in-page anchor (id present)	a@href
+https://impulsapp.pl/index.html	Zobacz jak działa	#features	https://impulsapp.pl/index.html#features	in-page anchor (id present)	a@href
+https://impulsapp.pl/index.html	Rozpocznij swoją podróż	#	https://impulsapp.pl/index.html	FLAG: href="#" (placeholder)	a@href
+https://impulsapp.pl/index.html	Zobacz demo	#features	https://impulsapp.pl/index.html#features	in-page anchor (id present)	a@href
+https://impulsapp.pl/index.html		#	https://impulsapp.pl/index.html	FLAG: href="#" (placeholder)	a@href
+https://impulsapp.pl/index.html		#	https://impulsapp.pl/index.html	FLAG: href="#" (placeholder)	a@href
+https://impulsapp.pl/index.html		#	https://impulsapp.pl/index.html	FLAG: href="#" (placeholder)	a@href
+https://impulsapp.pl/index.html	Funkcje	#features	https://impulsapp.pl/index.html#features	in-page anchor (id present)	a@href
+https://impulsapp.pl/index.html	Cennik	#	https://impulsapp.pl/index.html	FLAG: href="#" (placeholder)	a@href
+https://impulsapp.pl/index.html	FAQ	#	https://impulsapp.pl/index.html	FLAG: href="#" (placeholder)	a@href
+https://impulsapp.pl/index.html	Roadmapa	#	https://impulsapp.pl/index.html	FLAG: href="#" (placeholder)	a@href
+https://impulsapp.pl/index.html	O nas	#	https://impulsapp.pl/index.html	FLAG: href="#" (placeholder)	a@href
+https://impulsapp.pl/index.html	Blog	#	https://impulsapp.pl/index.html	FLAG: href="#" (placeholder)	a@href
+https://impulsapp.pl/index.html	Kariera	#	https://impulsapp.pl/index.html	FLAG: href="#" (placeholder)	a@href
+https://impulsapp.pl/index.html	Kontakt	#	https://impulsapp.pl/index.html	FLAG: href="#" (placeholder)	a@href
+https://impulsapp.pl/index.html	Polityka Prywatności	polityka-prywatnosci.html	https://impulsapp.pl/polityka-prywatnosci.html	200	a@href
+https://impulsapp.pl/index.html	Regulamin	regulamin.html	https://impulsapp.pl/regulamin.html	200	a@href
+https://impulsapp.pl/index.html	Cookies	cookies.html	https://impulsapp.pl/cookies.html	200	a@href
+https://impulsapp.pl/polityka-prywatnosci.html		https://fonts.googleapis.com	https://fonts.googleapis.com	external (not checked)	link@href
+https://impulsapp.pl/polityka-prywatnosci.html		https://fonts.gstatic.com	https://fonts.gstatic.com	external (not checked)	link@href
+https://impulsapp.pl/polityka-prywatnosci.html		https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap	https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap	external (not checked)	link@href
+https://impulsapp.pl/polityka-prywatnosci.html		https://cdn.tailwindcss.com	https://cdn.tailwindcss.com	external (not checked)	script@src
+https://impulsapp.pl/polityka-prywatnosci.html	1 Impuls	index.html	https://impulsapp.pl/index.html	200	a@href
+https://impulsapp.pl/polityka-prywatnosci.html	Strona Główna	index.html	https://impulsapp.pl/index.html	200	a@href
+https://impulsapp.pl/polityka-prywatnosci.html	Regulamin	regulamin.html	https://impulsapp.pl/regulamin.html	200	a@href
+https://impulsapp.pl/polityka-prywatnosci.html	kontakt@impulsapp.pl	mailto:kontakt@impulsapp.pl	mailto:kontakt@impulsapp.pl	non-http (mailto)	a@href
+https://impulsapp.pl/polityka-prywatnosci.html	Edge	https://support.microsoft.com/pl-pl/help/10607/microsoft-edge-view-delete-browser-history	https://support.microsoft.com/pl-pl/help/10607/microsoft-edge-view-delete-browser-history	external (not checked)	a@href
+https://impulsapp.pl/polityka-prywatnosci.html	Internet Explorer	https://support.microsoft.com/pl-pl/help/278835/how-to-delete-cookie-files-in-internet-explorer	https://support.microsoft.com/pl-pl/help/278835/how-to-delete-cookie-files-in-internet-explorer	external (not checked)	a@href
+https://impulsapp.pl/polityka-prywatnosci.html	Chrome	http://support.google.com/chrome/bin/answer.py?hl=pl&answer=95647	http://support.google.com/chrome/bin/answer.py?hl=pl&answer=95647	external (not checked)	a@href
+https://impulsapp.pl/polityka-prywatnosci.html	Safari	http://support.apple.com/kb/PH5042	http://support.apple.com/kb/PH5042	external (not checked)	a@href
+https://impulsapp.pl/polityka-prywatnosci.html	Firefox	http://support.mozilla.org/pl/kb/W%C5%82%C4%85czanie%20i%20wy%C5%82%C4%85czanie%20obs%C5%82ugi%20ciasteczek	http://support.mozilla.org/pl/kb/W%C5%82%C4%85czanie%20i%20wy%C5%82%C4%85czanie%20obs%C5%82ugi%20ciasteczek	external (not checked)	a@href
+https://impulsapp.pl/polityka-prywatnosci.html	Opera	http://help.opera.com/Windows/12.10/pl/cookies.html	http://help.opera.com/Windows/12.10/pl/cookies.html	external (not checked)	a@href
+https://impulsapp.pl/polityka-prywatnosci.html	Android	http://support.google.com/chrome/bin/answer.py?hl=pl&answer=95647	http://support.google.com/chrome/bin/answer.py?hl=pl&answer=95647	external (not checked)	a@href
+https://impulsapp.pl/polityka-prywatnosci.html	Safari (iOS)	http://support.apple.com/kb/HT1677?viewlocale=pl_PL	http://support.apple.com/kb/HT1677?viewlocale=pl_PL	external (not checked)	a@href
+https://impulsapp.pl/polityka-prywatnosci.html	Windows Phone	http://www.windowsphone.com/pl-pl/how-to/wp7/web/changing-privacy-and-other-browser-settings	http://www.windowsphone.com/pl-pl/how-to/wp7/web/changing-privacy-and-other-browser-settings	external (not checked)	a@href
+https://impulsapp.pl/polityka-prywatnosci.html	kontakt@impulsapp.pl	mailto:kontakt@impulsapp.pl	mailto:kontakt@impulsapp.pl	non-http (mailto)	a@href
+https://impulsapp.pl/polityka-prywatnosci.html	Polityka Prywatności	polityka-prywatnosci.html	https://impulsapp.pl/polityka-prywatnosci.html	200	a@href
+https://impulsapp.pl/polityka-prywatnosci.html	Regulamin	regulamin.html	https://impulsapp.pl/regulamin.html	200	a@href
+https://impulsapp.pl/polityka-prywatnosci.html	Ciasteczka	cookies.html	https://impulsapp.pl/cookies.html	200	a@href
+https://impulsapp.pl/regulamin.html		https://fonts.googleapis.com	https://fonts.googleapis.com	external (not checked)	link@href
+https://impulsapp.pl/regulamin.html		https://fonts.gstatic.com	https://fonts.gstatic.com	external (not checked)	link@href
+https://impulsapp.pl/regulamin.html		https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap	https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap	external (not checked)	link@href
+https://impulsapp.pl/regulamin.html		https://cdn.tailwindcss.com	https://cdn.tailwindcss.com	external (not checked)	script@src
+https://impulsapp.pl/regulamin.html	1 Impuls	index.html	https://impulsapp.pl/index.html	200	a@href
+https://impulsapp.pl/regulamin.html	Strona Główna	index.html	https://impulsapp.pl/index.html	200	a@href
+https://impulsapp.pl/regulamin.html	Prywatność	polityka-prywatnosci.html	https://impulsapp.pl/polityka-prywatnosci.html	200	a@href
+https://impulsapp.pl/regulamin.html	kontakt@impulsapp.pl	mailto:kontakt@impulsapp.pl	mailto:kontakt@impulsapp.pl	non-http (mailto)	a@href
+https://impulsapp.pl/regulamin.html	Polityka Prywatności	polityka-prywatnosci.html	https://impulsapp.pl/polityka-prywatnosci.html	200	a@href
+https://impulsapp.pl/regulamin.html	Regulamin	regulamin.html	https://impulsapp.pl/regulamin.html	200	a@href
+https://impulsapp.pl/regulamin.html	Ciasteczka	cookies.html	https://impulsapp.pl/cookies.html	200	a@href
