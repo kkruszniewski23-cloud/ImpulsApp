@@ -1,10 +1,13 @@
 // audit J10: Vite copies everything under public/ into dist/ verbatim, and
 // Capacitor's `cap sync` copies dist/ wholesale into the native app bundle.
-// The marketing landing page and legal docs (regulamin/polityka/cookies)
-// only exist for the real website (impulsapp.pl) -- every in-app link to
-// them is an absolute https://impulsapp.pl/... URL (see Onboarding.tsx,
-// ProfileView.tsx), so the native app never opens its own bundled copies.
 // app-icon.html is a design-preview tool, not app-facing at all.
+//
+// The impulsapp.pl website (landing page + regulamin/polityka/cookies/
+// usun-konto) lives in website/ and is deployed separately (static files
+// over FTP), so it never enters dist/ -- every in-app link to those
+// documents is an absolute https://impulsapp.pl/... URL. The old copies
+// that used to sit in public/ were removed; their names stay listed below
+// so a stray re-added copy still never ships inside the native apps.
 //
 // Run this between `vite build` and `npx cap sync` -- it only touches
 // dist/, so a plain `npm run build` (used for the real website deploy)

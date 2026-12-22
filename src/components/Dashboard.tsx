@@ -1218,7 +1218,7 @@ function Dashboard({
                 {hasServerPremiumBonus && (
                   <span
                     className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider bg-amber-400/15 text-amber-400 border border-amber-400/30"
-                    title="Konto Premium: +10% do każdego zdobytego XP"
+                    title="Konto Premium: +10% XP za wyzwania"
                   >
                     <Crown className="w-2.5 h-2.5 fill-amber-400" />
                     PRO +10% XP

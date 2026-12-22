@@ -79,12 +79,13 @@ import {
   DocumentData
 } from "firebase/firestore";
 
-// Matches the "Aktualizacja: 8 lipca 2026 r." date shown on both
-// public/regulamin.html and public/polityka-prywatnosci.html -- bump this
+// Matches the "Obowiązuje od 19 grudnia 2026 r." date shown on both
+// website/regulamin.html and website/polityka-prywatnosci.html (the
+// impulsapp.pl site; previous version: 2026-07-08) -- bump this
 // alongside those documents whenever their terms materially change, so a
 // past acceptance record stays tied to the version actually accepted
 // (audit E5).
-const PRIVACY_POLICY_VERSION = "2026-07-08";
+const PRIVACY_POLICY_VERSION = "2026-12-19";
 
 // Fixed reward reasons for the awardRewardXp Cloud Function (see
 // handleAwardXp) -- the server looks up its own XP amount per reason; this
@@ -677,9 +678,15 @@ export default function App() {
   useEffect(() => {
     if (isNativeApp()) {
       import("@capacitor/status-bar")
-        .then(({ StatusBar }) => {
+        .then(({ StatusBar, Style }) => {
           StatusBar.setOverlaysWebView({ overlay: true }).catch(err => {
             console.log("Could not overlay status bar", err);
+          });
+          // The UI is always the light cream palette (src/index.css): without
+          // an explicit style the status bar follows the system theme, and in
+          // dark mode its white text was invisible on the cream background.
+          StatusBar.setStyle({ style: Style.Light }).catch(err => {
+            console.log("Could not set status bar style", err);
           });
           StatusBar.setBackgroundColor({ color: "#00000000" }).catch(err => {
             console.log("Could not set status bar bg to transparent", err);

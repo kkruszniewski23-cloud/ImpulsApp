@@ -8,11 +8,11 @@ import { join, extname, relative } from "node:path";
  * non-UTF-8 bytes replaced with U+FFFD (EF BF BD), which broke the iOS asset
  * catalog compile (CompileAssetCatalogVariant) and would break Android's
  * aapt2 as well. Checks the file signature of every image the native
- * projects and the web app ship.
+ * projects, the web app and the impulsapp.pl website (website/) ship.
  */
 
 const ROOT = join(__dirname, "..");
-const DIRS = ["android/app/src/main/res", "ios/App/App/Assets.xcassets", "public"];
+const DIRS = ["android/app/src/main/res", "ios/App/App/Assets.xcassets", "public", "website"];
 
 const SIGNATURES: Record<string, number[]> = {
   ".png": [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],

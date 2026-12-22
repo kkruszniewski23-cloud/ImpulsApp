@@ -4,6 +4,9 @@ const config: CapacitorConfig = {
   appId: 'com.impuls',
   appName: 'Impuls',
   webDir: 'dist',
+  // Cream app background (src/index.css), so the WebView never flashes white
+  // or dark between the launch screen and the first paint.
+  backgroundColor: '#FAF6F0',
   plugins: {
     FirebaseAuthentication: {
       skipNativeAuth: false,
@@ -25,6 +28,13 @@ const config: CapacitorConfig = {
     // can't send to. This plugin returns an FCM token on both platforms.
     FirebaseMessaging: {
       presentationOptions: ["alert", "badge", "sound"]
+    },
+    // The UI is always light (cream), so the status bar needs dark text from
+    // the very first frame; App.tsx applies the same at runtime.
+    StatusBar: {
+      overlaysWebView: true,
+      style: "LIGHT",
+      backgroundColor: "#00000000"
     }
   },
   // Swift Package Manager derives a local package's identity from its folder

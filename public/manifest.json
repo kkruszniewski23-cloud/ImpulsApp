@@ -3,8 +3,8 @@
   "name": "Impuls - Rozwój i Wyzwania",
   "description": "Rozwijaj się osobiście i zawodowo dzięki codziennym spersonalizowanym wyzwaniom.",
   "start_url": "/",
-  "background_color": "#0b0914",
-  "theme_color": "#6366f1",
+  "background_color": "#FAF6F0",
+  "theme_color": "#FAF6F0",
   "display": "standalone",
   "orientation": "portrait",
   "icons": [

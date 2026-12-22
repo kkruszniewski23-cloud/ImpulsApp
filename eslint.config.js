@@ -98,5 +98,14 @@ export default tseslint.config(
       // support it, not to flag a script that's deliberately CommonJS.
       "@typescript-eslint/no-require-imports": "off",
     },
+  },
+  {
+    // The impulsapp.pl website's own script (website/assets/js/site.js): a
+    // classic, non-module browser script deployed as-is, with no build step.
+    files: ["website/**/*.js"],
+    languageOptions: {
+      sourceType: "script",
+      globals: { ...globals.browser },
+    },
   }
 );
